@@ -3218,7 +3218,7 @@ input, textarea, select { min-width: 0; }
 .carousel-controls .icon-action:hover:not(:disabled) { background: rgba(124,58,237,.65); }
 .comment .action-menu { margin-left: auto; }
 .comment-send { flex: 0 0 auto; align-self: center; color: #f0abfc; }
-.reel-actions button .ui-icon { width: 27px; height: 27px; }
+/* tamanho dos ícones laterais definido no bloco final das ações do vídeo curto */
 .reel-actions .action-menu-trigger { color: #fff; }
 .reel-actions .action-menu { display: block; }
 .reel-comments .comment .action-menu { margin-left: auto; }
@@ -3401,13 +3401,68 @@ html, body { overflow-y: auto; }
 }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
-/* Ações do vídeo curto: ícones maiores e alvo de toque proporcional */
+/* Ações do vídeo curto: círculo de 50px com desenho de 30px visíveis.
+   Atenção: o padding fica DENTRO dos 50px (border-box), então 50 - 2*10 = 30.
+   Não criar outra regra de width para .ui-icon aqui: regra mais específica
+   encolhendo a caixa sem tirar o padding foi o que deixou o desenho com ~5px. */
 .reel-actions { gap: 1rem; bottom: 1.4rem; }
-.reel-actions button { min-width: 56px; min-height: 56px; font-size: .82rem; gap: .25rem; }
-.reel-actions button svg { width: 50px; height: 50px; padding: .68rem; }
+.reel-actions > button { min-width: 56px; min-height: 56px; font-size: .82rem; gap: .25rem; }
+.reel-actions > button svg.ui-icon,
+.reel-actions .action-menu-trigger svg.ui-icon {
+  width: 50px; height: 50px; padding: 10px; flex: 0 0 auto;
+}
 .reel-actions .icon-action { min-width: 56px; min-height: 56px; }
-.reel-actions .icon-action .ui-icon { width: 30px; height: 30px; }
 .reel-actions .icon-action-count { font-size: .85rem; }
+/* Vídeos curtos no celular: ocupar a área entre as barras, sem margem estranha */
+@media (max-width: 760px) {
+  .reels-shell {
+    width: 100%; margin: 0; border-radius: 24px;
+    height: calc(100dvh - var(--mobile-topbar-h) - var(--mobile-nav-h) - var(--safe-top) - var(--safe-bottom) - 36px);
+    min-height: 440px;
+  }
+}
 /* Feed/perfil: mesma escala de ícone de ação */
 .post-actions .icon-action .ui-icon { width: 27px; height: 27px; }
 .post-actions .icon-action-count { font-size: .92rem; }
+
+/* Mídia do feed/carrossel: preencher a largura do card, sem barras laterais.
+   Foto vertical é limitada a 60dvh e enquadrada com cover (corte padrão de
+   rede social, sem deformar); foto horizontal mantém a proporção natural. */
+.media-box { display: block; min-height: 0; }
+.media-box > img, .media-box > video {
+  width: 100%; height: auto; max-height: 60dvh;
+  object-fit: cover; object-position: center; display: block;
+}
+@media (min-width: 761px) {
+  .media-box > img, .media-box > video { max-height: 78vh; }
+}
+/* Indicador de posição do carrossel legível sobre qualquer foto */
+.carousel-controls .badge {
+  background: rgba(0, 0, 0, .62); color: #fff;
+  border: 1px solid rgba(255, 255, 255, .28);
+  padding: .28rem .65rem; font-weight: 900; font-size: .8rem;
+  backdrop-filter: blur(6px); text-shadow: 0 1px 6px rgba(0,0,0,.6);
+}
+
+/* Barra inferior flutuante maior: por cima do conteúdo, com respiro no fim
+   das listas garantido pelo padding inferior da .shell (usa --mobile-nav-h). */
+:root { --mobile-nav-h: 68px; }
+@media (max-width: 1024px) {
+  .mobile-nav {
+    width: min(calc(100% - 1.4rem), 520px);
+    bottom: max(.7rem, var(--safe-bottom));
+    padding: .45rem .6rem;
+    border-radius: 999px;
+    background: rgba(12, 5, 24, .88);
+    backdrop-filter: blur(22px);
+    box-shadow: 0 22px 55px rgba(0, 0, 0, .55);
+  }
+  .mobile-nav button { height: 54px; min-width: 48px; }
+  .mobile-nav button .nav-icon { width: 29px; height: 29px; }
+  .mobile-nav button.create {
+    width: 58px; height: 58px; margin-top: -20px;
+  }
+  .mobile-nav button.create .nav-icon { width: 30px; height: 30px; }
+  .mobile-nav button.active { background: rgba(168, 85, 247, .2); }
+  .mobile-nav button.active::after { bottom: 6px; width: 6px; height: 6px; }
+}
