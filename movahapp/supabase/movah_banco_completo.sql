@@ -6,13 +6,14 @@
 -- 2. Abra SQL Editor > New query.
 -- 3. Cole TODO este arquivo e clique em Run uma única vez.
 --
--- Este arquivo junta, na ordem certa, as 6 migrations da Movah:
+-- Este arquivo junta, na ordem certa, as 7 migrations da Movah:
 -- 1) 20261218000000_movah_schema.sql
 -- 2) 20261218010000_movah_admin_commercial.sql
 -- 3) 20261219000000_movah_manual_pix_whatsapp.sql
 -- 4) 20261220000000_movah_admin_dashboard_audit.sql
 -- 5) 20261221000000_movah_admin_crm_desktop.sql
 -- 6) 20261222000000_movah_google_auth.sql
+-- 7) 20261223000000_movah_story_likes.sql
 --
 -- IMPORTANTE: se rodar este arquivo completo, NÃO rode as migrations
 -- separadas depois. Ele é para um banco novo/vazio; não é para rodar
@@ -5022,3 +5023,58 @@ end;
 $$;
 
 -- FIM: 20261222000000_movah_google_auth.sql
+
+-- INÍCIO: 20261223000000_movah_story_likes.sql
+-- Movah: curtidas em stories
+-- Migration aditiva: pode rodar em projeto que já tem o banco completo.
+-- No Supabase: SQL Editor -> New query -> colar este arquivo inteiro -> Run.
+
+create table if not exists public.story_likes (
+  story_id uuid not null references public.stories(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (story_id, user_id)
+);
+
+create index if not exists story_likes_story_idx on public.story_likes (story_id);
+
+alter table public.story_likes enable row level security;
+
+drop policy if exists story_likes_select on public.story_likes;
+create policy story_likes_select on public.story_likes for select to authenticated
+  using (public.can_view_story(story_id));
+
+drop policy if exists story_likes_insert_own on public.story_likes;
+create policy story_likes_insert_own on public.story_likes for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and public.current_user_active()
+    and public.can_view_story(story_id)
+    and not exists (
+      select 1 from public.stories s
+      where s.id = story_id and s.author_id = auth.uid()
+    )
+  );
+
+drop policy if exists story_likes_delete_own on public.story_likes;
+create policy story_likes_delete_own on public.story_likes for delete to authenticated
+  using (user_id = auth.uid());
+
+create or replace function public.notify_story_like()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare target_author uuid;
+begin
+  select author_id into target_author from public.stories where id = new.story_id;
+  if target_author is not null and target_author <> new.user_id then
+    insert into public.notifications (recipient_id, actor_id, type, entity_type, entity_id, message)
+    select target_author, new.user_id, 'like', 'story', new.story_id, 'curtiu seu story.'
+    where coalesce((select notify_likes from public.user_settings where user_id = target_author), true);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists notify_story_like_trigger on public.story_likes;
+create trigger notify_story_like_trigger after insert on public.story_likes
+  for each row execute function public.notify_story_like();
+-- FIM: 20261223000000_movah_story_likes.sql

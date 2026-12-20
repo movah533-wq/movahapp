@@ -82,6 +82,8 @@ export interface Story {
   author?: Profile;
   url?: string | null;
   viewed?: boolean;
+  liked_by_me?: boolean;
+  likes_count?: number;
 }
 
 export interface NotificationRow {

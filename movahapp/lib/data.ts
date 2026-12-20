@@ -263,17 +263,24 @@ export async function loadStories(meId: string): Promise<Story[]> {
     .limit(80);
   throwIfError(error);
   const stories = (data ?? []) as Story[];
-  const [authors, urls, viewsResult] = await Promise.all([
+  const [authors, urls, viewsResult, likesResult] = await Promise.all([
     getProfiles(stories.map((s) => s.author_id)),
     signedUrls("story-media", stories.map((s) => s.storage_path)),
     supabase.from("story_views").select("story_id").eq("viewer_id", meId),
+    // story_likes entra por migration complementar; sem ela, curtidas vêm zeradas.
+    stories.length
+      ? supabase.from("story_likes").select("story_id, user_id").in("story_id", stories.map((s) => s.id))
+      : Promise.resolve({ data: [] as Array<{ story_id: string; user_id: string }> }),
   ]);
   const viewed = new Set((viewsResult.data ?? []).map((r: { story_id: string }) => r.story_id));
+  const likeRows = (likesResult.data ?? []) as Array<{ story_id: string; user_id: string }>;
   return stories.map((story) => ({
     ...story,
     author: authors.get(story.author_id),
     url: urls.get(story.storage_path) ?? null,
     viewed: viewed.has(story.id),
+    liked_by_me: likeRows.some((r) => r.story_id === story.id && r.user_id === meId),
+    likes_count: likeRows.filter((r) => r.story_id === story.id).length,
   }));
 }
 

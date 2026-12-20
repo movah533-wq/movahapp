@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
 import ReelsFeed from "@/components/ReelsFeed";
 import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/MediaPicker";
+import StoryViewer from "@/components/StoryViewer";
 import { Avatar, Empty, Loading, Modal, PasswordField } from "@/components/ui";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
@@ -132,7 +133,7 @@ export default function SocialApp() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [suggestions, setSuggestions] = useState<Profile[]>([]);
-  const [selectedStory, setSelectedStory] = useState<Story | null>(null);
+  const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [reportTarget, setReportTarget] = useState<{ type: string; id: string } | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -143,6 +144,7 @@ export default function SocialApp() {
   const [ctaProductId, setCtaProductId] = useState<string | null>(null);
   const [profileViewKey, setProfileViewKey] = useState(0);
   const [createInitialMode, setCreateInitialMode] = useState<"feed" | "reel" | "story">("feed");
+  const [createLocked, setCreateLocked] = useState(false);
   const [createKey, setCreateKey] = useState(0);
   const menuCloseRef = useRef<HTMLButtonElement>(null);
 
@@ -308,7 +310,7 @@ export default function SocialApp() {
       setProfileInitialTab("posts");
       setProfileViewKey((key) => key + 1);
     }
-    if (target === "create") { setCreateInitialMode("feed"); setCreateKey((key) => key + 1); }
+    if (target === "create") { setCreateInitialMode("feed"); setCreateLocked(false); setCreateKey((key) => key + 1); }
     if (target === "programs") setCtaProgramId(null);
     if (target === "shop") setCtaProductId(null);
     void changeView(target);
@@ -341,12 +343,8 @@ export default function SocialApp() {
     }
   }
 
-  async function openStory(story: Story) {
-    setSelectedStory(story);
-    if (me && story.author_id !== me.id) {
-      await getSupabase().from("story_views").upsert({ story_id: story.id, viewer_id: me.id });
-      setStories((rows) => rows.map((row) => row.id === story.id ? { ...row, viewed: true } : row));
-    }
+  function openStory(story: Story) {
+    setStoryAuthorId(story.author_id);
   }
 
   async function signOut() {
@@ -445,7 +443,7 @@ export default function SocialApp() {
         {(view === "feed" || view === "explore") && (
           <>
             {view === "feed" && (
-              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateKey((key) => key + 1); void changeView("create"); }} />
+              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
             {view === "explore" && (
               <ExploreSearch me={me} onPosts={setPosts} onOpenProfile={openProfile} onError={setError} />
@@ -482,7 +480,7 @@ export default function SocialApp() {
             error={error}
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
-            onCreate={() => { setCreateInitialMode("reel"); setCreateKey((key) => key + 1); void changeView("create"); }}
+            onCreate={() => { setCreateInitialMode("reel"); setCreateLocked(false); setCreateKey((key) => key + 1); void changeView("create"); }}
             onRetry={() => void changeView("reels")}
             onOpenCta={openPostCta}
             onNotice={setNotice}
@@ -495,6 +493,7 @@ export default function SocialApp() {
             key={createKey}
             me={me}
             initialMode={createInitialMode}
+            lockMode={createLocked}
             onClose={() => void changeView("feed")}
             onDone={async (message) => {
               setNotice(message);
@@ -610,34 +609,19 @@ export default function SocialApp() {
         </div>
       )}
 
-      {selectedStory && (
-        <Modal title={`Story de @${selectedStory.author?.username ?? "usuario"}`} onClose={() => setSelectedStory(null)}>
-          <div className="story-viewer">
-            {selectedStory.media_type === "video"
-              ? selectedStory.url && <video src={selectedStory.url} controls autoPlay playsInline />
-              : selectedStory.url && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={selectedStory.url} alt={selectedStory.caption || "Story"} />
-              )}
-            {selectedStory.caption && <p>{selectedStory.caption}</p>}
-            <p className="muted small">Publicado {timeAgo(selectedStory.created_at)} · expira em {formatDate(selectedStory.expires_at)}</p>
-            <div className="row" style={{ justifyContent: "flex-end" }}>
-              <ActionMenu
-                label="Opções do story"
-                items={selectedStory.author_id === me.id
-                  ? [{ icon: "trash", label: "Excluir story", danger: true, onClick: () => void (async () => {
-                const { error: deleteError } = await getSupabase().from("stories").delete().eq("id", selectedStory.id);
-                if (deleteError) { setError(deleteError.message); return; }
-                await getSupabase().storage.from("story-media").remove([selectedStory.storage_path]);
-                setSelectedStory(null);
-                setStories(await loadStories(me.id));
-                setNotice("Story excluído.");
-                  })() }]
-                  : [{ icon: "flag", label: "Denunciar story", onClick: () => setReportTarget({ type: "story", id: selectedStory.id }) }]}
-              />
-            </div>
-          </div>
-        </Modal>
+      {storyAuthorId && (
+        <StoryViewer
+          stories={stories}
+          initialAuthorId={storyAuthorId}
+          me={me}
+          onClose={() => setStoryAuthorId(null)}
+          onViewed={(storyId) => setStories((rows) => rows.map((row) => row.id === storyId ? { ...row, viewed: true } : row))}
+          onLikeChanged={(storyId, liked, count) => setStories((rows) => rows.map((row) => row.id === storyId ? { ...row, liked_by_me: liked, likes_count: count } : row))}
+          onDeleted={(storyId) => setStories((rows) => rows.filter((row) => row.id !== storyId))}
+          onReport={(storyId) => setReportTarget({ type: "story", id: storyId })}
+          onNotice={setNotice}
+          onError={setError}
+        />
       )}
 
       {reportTarget && (
@@ -656,22 +640,34 @@ export default function SocialApp() {
 function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: Profile; onOpen: (story: Story) => void; onCreate: () => void }) {
   const grouped = useMemo(() => {
     const map = new Map<string, Story>();
-    for (const story of stories) if (!map.has(story.author_id)) map.set(story.author_id, story);
+    for (const story of stories) {
+      if (story.author_id === me.id) continue;
+      const current = map.get(story.author_id);
+      if (!current || (current.viewed && !story.viewed)) map.set(story.author_id, story);
+    }
     return [...map.values()];
-  }, [stories]);
+  }, [stories, me.id]);
+  const ownStory = stories.find((story) => story.author_id === me.id);
   return (
     <section className="card stories" aria-label="Stories">
-      <button className="story" onClick={onCreate}>
-        <span className="story-ring"><Avatar profile={me} /></span>
-        <span className="small">Seu story +</span>
-      </button>
+      <span className="story-own-wrap">
+        <button
+          className="story"
+          onClick={() => (ownStory ? onOpen(ownStory) : onCreate())}
+          aria-label={ownStory ? "Ver seu story" : "Criar story"}
+        >
+          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} /></span>
+          <span className="small">Seu story</span>
+        </button>
+        <button type="button" className="story-add-badge" onClick={onCreate} aria-label="Criar story" title="Criar story">+</button>
+      </span>
       {grouped.map((story) => (
         <button className="story" key={story.id} onClick={() => onOpen(story)}>
           <span className={`story-ring ${story.viewed ? "viewed" : ""}`}><Avatar profile={story.author} /></span>
           <span className="small">@{story.author?.username}</span>
         </button>
       ))}
-      {grouped.length === 0 && <p className="muted">Nenhum story ativo. Publique o primeiro.</p>}
+      {grouped.length === 0 && !ownStory && <p className="muted">Nenhum story ativo. Toque no + pra publicar o primeiro.</p>}
     </section>
   );
 }
@@ -750,10 +746,11 @@ function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; ta
 }
 
 function CreateView({
-  me, initialMode = "feed", onClose, onDone, onError,
+  me, initialMode = "feed", lockMode = false, onClose, onDone, onError,
 }: {
   me: Profile;
   initialMode?: "feed" | "reel" | "story";
+  lockMode?: boolean;
   onClose: () => void;
   onDone: (message: string) => Promise<void>;
   onError: (message: string) => void;
@@ -790,6 +787,7 @@ function CreateView({
   }, []);
 
   function changeMode(nextMode: "feed" | "reel" | "story") {
+    if (lockMode) return;
     setMode(nextMode);
   }
 
@@ -944,7 +942,7 @@ function CreateView({
             onClose={onClose}
             onPick={(file) => acceptFiles([file], false)}
             onFallback={handleFallback}
-            footer={modeTabs}
+            footer={lockMode ? undefined : modeTabs}
           />
         )
       ) : (
