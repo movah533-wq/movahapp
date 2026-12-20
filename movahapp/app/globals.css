@@ -3355,3 +3355,59 @@ input, textarea, select { min-width: 0; }
   border: 2px solid var(--bg, #000); background: linear-gradient(135deg, #7c3aed, #d946ef, #f97316);
   color: #fff; font-size: 1rem; line-height: 1; cursor: pointer; padding: 0;
 }
+
+/* Rolagem: feed e telas rolam com o dedo; só imersivas travam (via lockScroll) */
+html, body { overflow-y: auto; }
+.shell, .main { touch-action: pan-y; }
+.media-box img, .media-box video { touch-action: pan-y; -webkit-user-drag: none; }
+@media (max-width: 760px) {
+  .media-box { min-height: 0; }
+  .media-box img, .media-box video { max-height: 60dvh; object-fit: contain; }
+}
+
+/* Vídeo curto no feed: miniatura compacta; tocar abre a tela imersiva */
+.reel-thumb-box { padding: .8rem; }
+.reel-thumb {
+  position: relative; display: block; width: min(270px, 72vw);
+  aspect-ratio: 9 / 16; max-height: 52dvh; margin: 0 auto;
+  border: 0; padding: 0; border-radius: 18px; overflow: hidden;
+  background: #000; cursor: pointer;
+}
+.reel-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.reel-thumb-badge {
+  position: absolute; top: .6rem; left: .6rem;
+  display: inline-flex; align-items: center; gap: .35rem;
+  padding: .3rem .6rem; border-radius: 999px;
+  background: rgba(0,0,0,.62); color: #fff; font-size: .76rem; font-weight: 850;
+  backdrop-filter: blur(6px);
+}
+.reel-thumb-play {
+  position: absolute; inset: 0; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(180deg, transparent 55%, rgba(0,0,0,.45));
+  text-shadow: 0 2px 14px rgba(0,0,0,.7);
+}
+.reel-thumb-play .ui-icon { filter: drop-shadow(0 4px 16px rgba(0,0,0,.65)); }
+
+/* Aviso de sucesso: toast temporário, sem empurrar layout nem bloquear toque */
+.toast {
+  position: fixed; z-index: 300; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--mobile-nav-h, 58px) + var(--safe-bottom, 0px) + 22px);
+  width: max-content; max-width: min(92vw, 480px);
+  padding: .75rem 1.1rem; border-radius: 999px; text-align: center;
+  background: rgba(16, 7, 30, .94); color: #f3e8ff; font-weight: 800; font-size: .92rem;
+  border: 1px solid rgba(216, 180, 254, .35);
+  box-shadow: 0 18px 50px rgba(0,0,0,.55); backdrop-filter: blur(14px);
+  pointer-events: none; animation: toast-in .25s ease both;
+}
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* Ações do vídeo curto: ícones maiores e alvo de toque proporcional */
+.reel-actions { gap: 1rem; bottom: 1.4rem; }
+.reel-actions button { min-width: 56px; min-height: 56px; font-size: .82rem; gap: .25rem; }
+.reel-actions button svg { width: 50px; height: 50px; padding: .68rem; }
+.reel-actions .icon-action { min-width: 56px; min-height: 56px; }
+.reel-actions .icon-action .ui-icon { width: 30px; height: 30px; }
+.reel-actions .icon-action-count { font-size: .85rem; }
+/* Feed/perfil: mesma escala de ícone de ação */
+.post-actions .icon-action .ui-icon { width: 27px; height: 27px; }
+.post-actions .icon-action-count { font-size: .92rem; }

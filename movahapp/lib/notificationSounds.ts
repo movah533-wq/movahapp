@@ -1,0 +1,66 @@
+// Sons de notificação gerados via WebAudio (sem arquivo externo).
+// Cada tipo de evento tem um padrão próprio e reconhecível.
+// Vale com o app aberto; o áudio só desbloqueia após a primeira interação.
+const PREF_KEY = "movah-notification-sounds";
+let audioContext: AudioContext | null = null;
+let unlocked = false;
+
+export function notificationSoundsEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.localStorage.getItem(PREF_KEY) !== "off";
+}
+
+export function setNotificationSoundsEnabled(enabled: boolean) {
+  window.localStorage.setItem(PREF_KEY, enabled ? "on" : "off");
+}
+
+export function unlockNotificationSounds() {
+  if (unlocked || typeof window === "undefined") return;
+  try {
+    audioContext = audioContext ?? new window.AudioContext();
+    void audioContext.resume();
+    unlocked = true;
+  } catch {
+    // Navegador sem WebAudio: segue sem som, sem quebrar o app.
+  }
+}
+
+type Note = [frequency: number, startMs: number, durationMs: number];
+const PATTERNS: Record<string, Note[]> = {
+  message: [[880, 0, 110], [1174.66, 120, 160]],
+  like: [[659.25, 0, 90], [987.77, 95, 140]],
+  story_like: [[783.99, 0, 90], [1046.5, 95, 90], [1318.51, 190, 150]],
+  comment: [[523.25, 0, 100], [783.99, 110, 100], [1046.5, 220, 160]],
+  follow: [[392, 0, 110], [523.25, 120, 110], [659.25, 240, 180]],
+  follow_request: [[440, 0, 120], [440, 180, 120]],
+  follow_accepted: [[523.25, 0, 100], [659.25, 110, 100], [783.99, 220, 200]],
+  mention: [[1046.5, 0, 90], [1046.5, 140, 90], [1567.98, 280, 170]],
+};
+const DEFAULT_PATTERN: Note[] = [[587.33, 0, 110], [880, 130, 160]];
+
+export function playNotificationSound(type: string) {
+  if (!unlocked || !notificationSoundsEnabled() || typeof window === "undefined") return;
+  try {
+    audioContext = audioContext ?? new window.AudioContext();
+    const ctx = audioContext;
+    if (ctx.state === "suspended") void ctx.resume();
+    const notes = PATTERNS[type] ?? DEFAULT_PATTERN;
+    const start = ctx.currentTime + 0.01;
+    for (const [frequency, offsetMs, durationMs] of notes) {
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      const at = start + offsetMs / 1000;
+      const duration = durationMs / 1000;
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(0.16, at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
+      oscillator.connect(gain).connect(ctx.destination);
+      oscillator.start(at);
+      oscillator.stop(at + duration + 0.02);
+    }
+  } catch {
+    // Sem áudio disponível: ignora.
+  }
+}

@@ -14,11 +14,12 @@ interface Props {
   onReport: (targetType: string, targetId: string) => void;
   onChanged: () => void;
   onOpenCta?: (post: Post) => void;
+  onOpenReel?: (post: Post) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }
 
-export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onNotice, onError }: Props) {
+export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onNotice, onError }: Props) {
   const [index, setIndex] = useState(0);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
   const [likes, setLikes] = useState(post.likes_count ?? 0);
@@ -196,7 +197,15 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         />
       </header>
 
-      {media ? (
+      {media && post.post_type === "reel" && onOpenReel ? (
+        <div className="media-box reel-thumb-box">
+          <button type="button" className="reel-thumb" onClick={() => onOpenReel(post)} aria-label="Abrir vídeo curto">
+            {media.url ? <video src={media.url} muted playsInline preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
+            <span className="reel-thumb-badge"><Icon name="reels" size={15} /> Vídeo curto</span>
+            <span className="reel-thumb-play"><Icon name="play" size={30} /></span>
+          </button>
+        </div>
+      ) : media ? (
         <div className="media-box">
           {media.media_type === "video" ? (
             media.url ? <video src={media.url} controls playsInline preload="metadata" /> : <p className="muted">Vídeo indisponível.</p>

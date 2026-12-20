@@ -17,13 +17,15 @@ interface Props {
   onCreate: () => void;
   onRetry: () => void;
   onOpenCta?: (post: Post) => void;
+  initialPostId?: string | null;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }
 
 
-export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, onNotice, onError }: Props) {
-  const [activeIndex, setActiveIndex] = useState(0);
+export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, initialPostId, onNotice, onError }: Props) {
+  const initialIndex = Math.max(0, posts.findIndex((post) => post.id === initialPostId));
+  const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [muted, setMuted] = useState(true);
   const [manualPaused, setManualPaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -40,8 +42,12 @@ export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, on
   }, []);
 
   useEffect(() => {
-    containerRef.current?.scrollTo({ top: 0 });
-  }, [posts]);
+    const index = Math.max(0, posts.findIndex((post) => post.id === initialPostId));
+    requestAnimationFrame(() => {
+      itemRefs.current[index]?.scrollIntoView({ block: "start" });
+      if (index === 0) containerRef.current?.scrollTo({ top: 0 });
+    });
+  }, [posts, initialPostId]);
 
   useEffect(() => {
     const root = containerRef.current;

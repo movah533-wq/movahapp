@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { Avatar } from "@/components/ui";
 import { ActionMenu, Icon } from "@/components/icons";
 import { getSupabase, timeAgo } from "@/lib/supabase";
+import { lockScroll } from "@/lib/scrollLock";
 import type { Profile, Story } from "@/lib/types";
 
 const IMAGE_MS = 5000;
@@ -156,8 +157,7 @@ export default function StoryViewer({
   }, [paused, story?.id]);
 
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockScroll();
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
       if (event.key === "ArrowRight") goNext();
@@ -165,7 +165,7 @@ export default function StoryViewer({
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
+      unlockScroll();
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose, goNext, goPrev]);

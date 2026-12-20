@@ -6,6 +6,8 @@ import PostCard from "@/components/PostCard";
 import ReelsFeed from "@/components/ReelsFeed";
 import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/MediaPicker";
 import StoryViewer from "@/components/StoryViewer";
+import { lockScroll } from "@/lib/scrollLock";
+import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
 import { Avatar, Empty, Loading, Modal, PasswordField } from "@/components/ui";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
@@ -130,7 +132,22 @@ export default function SocialApp() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 3600);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  useEffect(() => {
+    const unlock = () => unlockNotificationSounds();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [reelStartId, setReelStartId] = useState<string | null>(null);
   const [stories, setStories] = useState<Story[]>([]);
   const [suggestions, setSuggestions] = useState<Profile[]>([]);
   const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
@@ -230,7 +247,9 @@ export default function SocialApp() {
     const supabase = getSupabase();
     const channel = supabase
       .channel(`movah-notifications-${me.id}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, () => {
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, (payload) => {
+        const row = payload.new as { type?: string; actor_id?: string | null };
+        if (row.actor_id !== me.id) playNotificationSound(row.type ?? "default");
         void refreshBadges(me.id);
       })
       .subscribe();
@@ -239,15 +258,14 @@ export default function SocialApp() {
 
   useEffect(() => {
     if (!menuOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockScroll();
     menuCloseRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setMenuOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [menuOpen]);
@@ -437,7 +455,7 @@ export default function SocialApp() {
         </header>
 
         {error && <div className="error" role="alert">{error}</div>}
-        {notice && <div className="success" role="status">{notice}</div>}
+        {notice && <div className="toast" role="status">{notice}</div>}
         {me.is_suspended && <div className="error">Sua conta está suspensa pela moderação. Você pode consultar seu perfil, mas não publicar ou interagir.</div>}
 
         {(view === "feed" || view === "explore") && (
@@ -464,6 +482,7 @@ export default function SocialApp() {
                 onReport={(type, id) => setReportTarget({ type, id })}
                 onChanged={() => void loadMainPosts(me, view)}
                 onOpenCta={openPostCta}
+                onOpenReel={(post) => { setReelStartId(post.id); void changeView("reels"); }}
                 onNotice={setNotice}
                 onError={setError}
               />
@@ -473,7 +492,7 @@ export default function SocialApp() {
 
         {view === "reels" && (
           <ReelsFeed
-            key={`${posts.length}-${posts[0]?.id ?? "empty"}`}
+            key={`${posts.length}-${posts[0]?.id ?? "empty"}-${reelStartId ?? ""}`}
             posts={posts}
             me={me}
             loading={busy}
@@ -483,6 +502,7 @@ export default function SocialApp() {
             onCreate={() => { setCreateInitialMode("reel"); setCreateLocked(false); setCreateKey((key) => key + 1); void changeView("create"); }}
             onRetry={() => void changeView("reels")}
             onOpenCta={openPostCta}
+            initialPostId={reelStartId}
             onNotice={setNotice}
             onError={setError}
           />
@@ -775,13 +795,12 @@ function CreateView({
   );
   useEffect(() => () => previews.forEach((preview) => URL.revokeObjectURL(preview.url)), [previews]);
   useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockScroll();
     const inputs = [galleryRef.current, deviceRef.current].filter(Boolean) as HTMLInputElement[];
     const onCancel = () => setCameraHidden(false);
     inputs.forEach((input) => input.addEventListener("cancel", onCancel));
     return () => {
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       inputs.forEach((input) => input.removeEventListener("cancel", onCancel));
     };
   }, []);
@@ -3094,6 +3113,7 @@ function SettingsView({
     notify_messages: true,
     show_evolution_to_followers: false,
   });
+  const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
   const [avatar, setAvatar] = useState<File | null>(null);
   const avatarFiles = useMemo(() => avatar ? [avatar] : [], [avatar]);
   const [password, setPassword] = useState("");
@@ -3244,6 +3264,10 @@ function SettingsView({
               {label}
             </label>
           ))}
+          <label className="checkbox">
+            <input type="checkbox" checked={soundsOn} onChange={(e) => { setSoundsOn(e.target.checked); setNotificationSoundsEnabled(e.target.checked); }} />
+            Sons de notificação (um som para cada tipo: mensagem, curtida, comentário, seguidor)
+          </label>
           <div className="notice">A linha do tempo de evolução continua privada por padrão. O compartilhamento é definido registro a registro no seu perfil.</div>
           <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar configurações"}</button>
         </form>

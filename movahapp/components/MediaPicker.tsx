@@ -2,6 +2,7 @@
 
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
+import { lockScroll } from "@/lib/scrollLock";
 
 export type CaptureMode = "photo" | "video";
 type FacingMode = "user" | "environment";
@@ -157,10 +158,9 @@ export function CameraCapture({
   }, [stopTracks]);
 
   useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockScroll();
     return () => {
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       startTokenRef.current += 1;
       clearTimer();
       if (recorderRef.current?.state === "recording") {
