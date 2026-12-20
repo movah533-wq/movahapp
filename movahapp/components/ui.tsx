@@ -1,7 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type InputHTMLAttributes, type ReactNode } from "react";
 import type { Profile } from "@/lib/types";
+import { IconButton } from "@/components/icons";
 
 export function Avatar({ profile, size }: { profile?: Profile | null; size?: number }) {
   const initials = (profile?.display_name || profile?.username || "M")
@@ -47,7 +48,7 @@ export function Modal({
       <section className={`card modal ${wide ? "" : "story-viewer"}`}>
         <div className="row">
           <h2 className="grow">{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Fechar">Fechar</button>
+          <IconButton icon="close" label="Fechar" onClick={onClose} />
         </div>
         {children}
       </section>
@@ -57,4 +58,25 @@ export function Modal({
 
 export function Loading({ text = "Carregando..." }: { text?: string }) {
   return <section className="card empty">{text}</section>;
+}
+
+export function PasswordField({
+  label,
+  ...props
+}: { label: string } & Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label>
+      {label}
+      <span className="password-field">
+        <input {...props} type={visible ? "text" : "password"} />
+        <IconButton
+          icon={visible ? "eyeOff" : "eye"}
+          label={visible ? "Ocultar senha" : "Mostrar senha"}
+          active={visible}
+          onClick={() => setVisible((value) => !value)}
+        />
+      </span>
+    </label>
+  );
 }

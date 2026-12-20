@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
+import { PasswordField } from "@/components/ui";
 import { APP_NAME, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function CadastroPage() {
@@ -42,7 +43,7 @@ export default function CadastroPage() {
       <label>Nome<input required value={displayName} onChange={(e) => setDisplayName(e.target.value)} autoComplete="name" /></label>
       <label>Nome de usuário<input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="seu.usuario" autoComplete="username" /></label>
       <label>E-mail<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
-      <label>Senha<input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
+      <PasswordField label="Senha" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
       <button className="btn" disabled={loading}>{loading ? "Criando..." : "Criar conta"}</button>
     </form>
     <p className="muted">Já tem conta? <Link href="/login"><strong>Entrar</strong></Link></p>

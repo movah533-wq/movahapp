@@ -1,11 +1,12 @@
 "use client";
 
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
 import ReelsFeed from "@/components/ReelsFeed";
-import MediaPicker from "@/components/MediaPicker";
-import { Avatar, Empty, Loading, Modal } from "@/components/ui";
+import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/MediaPicker";
+import { Avatar, Empty, Loading, Modal, PasswordField } from "@/components/ui";
+import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
   getProfile,
   getProfiles,
@@ -106,29 +107,14 @@ const BOTTOM_NAV: NavItem[] = [
 ];
 
 function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
-  const paths: Record<string, ReactNode> = {
-    feed: <><path d="m3 10.5 9-7.5 9 7.5" /><path d="M5.5 9.5V21h13V9.5" /><path d="M9.5 21v-6h5v6" /></>,
-    explore: <><circle cx="11" cy="11" r="7" /><path d="m20.5 20.5-4.6-4.6" /></>,
-    reels: <><rect x="4" y="4" width="16" height="16" rx="4.5" /><path d="m10 9 5 3-5 3Z" /></>,
-    create: <><rect x="4" y="4" width="16" height="16" rx="4.5" /><path d="M12 8v8M8 12h8" /></>,
-    programs: <><path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11" /></>,
-    shop: <><path d="M5.5 8h13l-1 12.5h-11Z" /><path d="M9 10V6.5a3 3 0 0 1 6 0V10" /></>,
-    cart: <><path d="M3 4h2l2.4 11.2a1.8 1.8 0 0 0 1.8 1.4h7.9a1.8 1.8 0 0 0 1.8-1.4L20.5 8H6" /><circle cx="9.5" cy="20.5" r="1" /><circle cx="17.5" cy="20.5" r="1" /></>,
-    purchases: <><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21Z" /><path d="M9 8h6M9 12h6" /></>,
-    messages: <><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z" /><path d="M8.5 11h.01M12.5 11h.01M16.5 11h.01" /></>,
-    notifications: <><path d="M18 16.5H6c1.2-1.4 1.8-3 1.8-5.5a4.7 4.7 0 0 1 8.4 0c0 2.5.6 4.1 1.8 5.5Z" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
-    profile: <><circle cx="12" cy="8" r="4" /><path d="M4.5 21c1.4-3.6 4.1-5.4 7.5-5.4s6.1 1.8 7.5 5.4" /></>,
-    settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></>,
-    admin: <><path d="M12 3 5 5.8v5.4c0 4.6 2.9 7.9 7 9.8 4.1-1.9 7-5.2 7-9.8V5.8Z" /><path d="m9 11.8 2.1 2.1L15.5 9.5" /></>,
-    evolution: <><path d="m4 17 5-6 4 3 7-8" /><path d="M15 6h5v5" /></>,
-    menu: <><path d="M4 7h16M4 12h16M4 17h10" /></>,
-    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+  const names: Record<string, IconName> = {
+    feed: "home", explore: "compass", reels: "reels", create: "create",
+    programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
+    messages: "message", notifications: "bell", profile: "profile",
+    settings: "settings", admin: "shield", evolution: "chart",
+    menu: "menu", close: "close",
   };
-  return (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      {paths[target]}
-    </svg>
-  );
+  return <Icon name={names[target]} size={22} className="nav-icon" />;
 }
 
 function errorMessage(err: unknown): string {
@@ -156,6 +142,8 @@ export default function SocialApp() {
   const [ctaProgramId, setCtaProgramId] = useState<string | null>(null);
   const [ctaProductId, setCtaProductId] = useState<string | null>(null);
   const [profileViewKey, setProfileViewKey] = useState(0);
+  const [createInitialMode, setCreateInitialMode] = useState<"feed" | "reel" | "story">("feed");
+  const [createKey, setCreateKey] = useState(0);
   const menuCloseRef = useRef<HTMLButtonElement>(null);
 
   const refreshBadges = useCallback(async (profileId: string) => {
@@ -320,6 +308,7 @@ export default function SocialApp() {
       setProfileInitialTab("posts");
       setProfileViewKey((key) => key + 1);
     }
+    if (target === "create") { setCreateInitialMode("feed"); setCreateKey((key) => key + 1); }
     if (target === "programs") setCtaProgramId(null);
     if (target === "shop") setCtaProductId(null);
     void changeView(target);
@@ -421,7 +410,7 @@ export default function SocialApp() {
             <div className="muted small">{me.display_name}</div>
           </div>
         </div>
-        <button className="btn secondary" onClick={signOut}>Sair</button>
+        <button className="btn secondary" onClick={signOut}><Icon name="logout" size={19} />Sair</button>
       </aside>
 
       <main className="main">
@@ -456,7 +445,7 @@ export default function SocialApp() {
         {(view === "feed" || view === "explore") && (
           <>
             {view === "feed" && (
-              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => void changeView("create")} />
+              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
             {view === "explore" && (
               <ExploreSearch me={me} onPosts={setPosts} onOpenProfile={openProfile} onError={setError} />
@@ -465,7 +454,7 @@ export default function SocialApp() {
             {!busy && posts.length === 0 && (
               <Empty title="Nada por aqui ainda">
                 <p>{view === "feed" ? "Siga pessoas ou faça sua primeira publicação para movimentar seu feed." : "Quando houver publicações visíveis para você, elas aparecerão aqui."}</p>
-                <button className="btn" onClick={() => void changeView("create")}>Criar publicação</button>
+                <button className="btn" onClick={() => navigate("create")}>Criar publicação</button>
               </Empty>
             )}
             {posts.map((post) => (
@@ -493,7 +482,7 @@ export default function SocialApp() {
             error={error}
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
-            onCreate={() => void changeView("create")}
+            onCreate={() => { setCreateInitialMode("reel"); setCreateKey((key) => key + 1); void changeView("create"); }}
             onRetry={() => void changeView("reels")}
             onOpenCta={openPostCta}
             onNotice={setNotice}
@@ -503,7 +492,10 @@ export default function SocialApp() {
 
         {view === "create" && (
           <CreateView
+            key={createKey}
             me={me}
+            initialMode={createInitialMode}
+            onClose={() => void changeView("feed")}
             onDone={async (message) => {
               setNotice(message);
               setStories(await loadStories(me.id));
@@ -567,7 +559,7 @@ export default function SocialApp() {
                   <strong>@{profile.username}</strong>
                   <div className="muted small">{profile.display_name}</div>
                 </button>
-                <button className="btn small" disabled={busy} onClick={() => void followSuggestion(profile)}>Seguir</button>
+                <button className="btn small" disabled={busy} onClick={() => void followSuggestion(profile)}><Icon name="userPlus" size={17} />Seguir</button>
               </div>
             ))}
           </div>
@@ -575,7 +567,7 @@ export default function SocialApp() {
         <section className="card panel">
           <h2>Sua evolução</h2>
           <p className="muted">Registre fotos, peso e medidas em uma linha do tempo privada por padrão. Você escolhe o que compartilhar.</p>
-          <button className="btn secondary" onClick={() => navigate("evolution")}>Abrir minha evolução</button>
+          <button className="btn secondary" onClick={() => navigate("evolution")}><Icon name="chart" size={19} />Abrir minha evolução</button>
         </section>
       </aside>
 
@@ -613,7 +605,7 @@ export default function SocialApp() {
               </span>
             </button>
             <div className="drawer-scroll">{renderNavSections()}</div>
-            <button type="button" className="btn secondary drawer-signout" onClick={signOut}>Sair</button>
+            <button type="button" className="btn secondary drawer-signout" onClick={signOut}><Icon name="logout" size={19} />Sair</button>
           </aside>
         </div>
       )}
@@ -629,19 +621,21 @@ export default function SocialApp() {
               )}
             {selectedStory.caption && <p>{selectedStory.caption}</p>}
             <p className="muted small">Publicado {timeAgo(selectedStory.created_at)} · expira em {formatDate(selectedStory.expires_at)}</p>
-            {selectedStory.author_id === me.id && (
-              <button className="btn danger" onClick={async () => {
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <ActionMenu
+                label="Opções do story"
+                items={selectedStory.author_id === me.id
+                  ? [{ icon: "trash", label: "Excluir story", danger: true, onClick: () => void (async () => {
                 const { error: deleteError } = await getSupabase().from("stories").delete().eq("id", selectedStory.id);
                 if (deleteError) { setError(deleteError.message); return; }
                 await getSupabase().storage.from("story-media").remove([selectedStory.storage_path]);
                 setSelectedStory(null);
                 setStories(await loadStories(me.id));
                 setNotice("Story excluído.");
-              }}>Excluir story</button>
-            )}
-            {selectedStory.author_id !== me.id && (
-              <button className="btn secondary" onClick={() => setReportTarget({ type: "story", id: selectedStory.id })}>Denunciar story</button>
-            )}
+                  })() }]
+                  : [{ icon: "flag", label: "Denunciar story", onClick: () => setReportTarget({ type: "story", id: selectedStory.id }) }]}
+              />
+            </div>
           </div>
         </Modal>
       )}
@@ -704,7 +698,7 @@ function ExploreSearch({ me, onPosts, onOpenProfile, onError }: { me: Profile; o
       <h1>Explorar</h1>
       <form className="inline-form" onSubmit={submit}>
         <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Busque pessoas, legendas ou #hashtags" />
-        <button className="btn" disabled={busy}>{busy ? "Buscando..." : "Buscar"}</button>
+        <IconButton icon="search" label={busy ? "Buscando" : "Buscar"} className="search-submit" type="submit" disabled={busy} />
       </form>
       {profiles.length > 0 && (
         <div className="list">
@@ -712,7 +706,7 @@ function ExploreSearch({ me, onPosts, onOpenProfile, onError }: { me: Profile; o
             <button className="list-item" key={profile.id} onClick={() => onOpenProfile(profile.id)} style={{ color: "inherit", textAlign: "left" }}>
               <Avatar profile={profile} />
               <span className="grow"><strong>@{profile.username}</strong><span className="muted small" style={{ display: "block" }}>{profile.display_name}{profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}</span></span>
-              {profile.is_private && <span className="badge">Privado</span>}
+              {profile.is_private && <span className="badge"><Icon name="lock" size={14} />Privado</span>}
             </button>
           ))}
         </div>
@@ -749,27 +743,82 @@ function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; ta
           </select>
         </label>
         <label>Detalhes<textarea rows={4} value={details} onChange={(e) => setDetails(e.target.value)} maxLength={2000} /></label>
-        <button className="btn" disabled={busy}>{busy ? "Enviando..." : "Enviar para moderação"}</button>
+        <button className="btn" disabled={busy}><Icon name="send" size={18} />{busy ? "Enviando..." : "Enviar para moderação"}</button>
       </form>
     </Modal>
   );
 }
 
-function CreateView({ me, onDone, onError }: { me: Profile; onDone: (message: string) => Promise<void>; onError: (message: string) => void }) {
-  const [mode, setMode] = useState<"feed" | "reel" | "story">("feed");
+function CreateView({
+  me, initialMode = "feed", onClose, onDone, onError,
+}: {
+  me: Profile;
+  initialMode?: "feed" | "reel" | "story";
+  onClose: () => void;
+  onDone: (message: string) => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const [mode, setMode] = useState<"feed" | "reel" | "story">(initialMode);
+  const [step, setStep] = useState<"capture" | "details">("capture");
   const [caption, setCaption] = useState("");
   const [location, setLocation] = useState("");
   const [allowComments, setAllowComments] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [cameraHidden, setCameraHidden] = useState(false);
+  const galleryRef = useRef<HTMLInputElement | null>(null);
+  const deviceRef = useRef<HTMLInputElement | null>(null);
+  const appendRef = useRef(false);
+
+  const maxFiles = mode === "feed" ? 10 : 1;
+  const maxSizeMb = mode === "story" ? 100 : 200;
+  const previews = useMemo(
+    () => files.map((file) => ({ file, url: URL.createObjectURL(file) })),
+    [files],
+  );
+  useEffect(() => () => previews.forEach((preview) => URL.revokeObjectURL(preview.url)), [previews]);
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const inputs = [galleryRef.current, deviceRef.current].filter(Boolean) as HTMLInputElement[];
+    const onCancel = () => setCameraHidden(false);
+    inputs.forEach((input) => input.addEventListener("cancel", onCancel));
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      inputs.forEach((input) => input.removeEventListener("cancel", onCancel));
+    };
+  }, []);
 
   function changeMode(nextMode: "feed" | "reel" | "story") {
     setMode(nextMode);
-    setFiles((current) => {
-      if (nextMode === "reel") return current.filter((file) => file.type.startsWith("video/")).slice(0, 1);
-      if (nextMode === "story") return current.slice(0, 1);
-      return current.slice(0, 10);
-    });
+  }
+
+  function acceptFiles(incoming: File[], append = false) {
+    const valid: File[] = [];
+    for (const file of incoming) {
+      const isPhoto = file.type.startsWith("image/");
+      const isVideo = file.type.startsWith("video/");
+      if (!isPhoto && !isVideo) { onError(`“${file.name}” não é foto nem vídeo.`); continue; }
+      if (mode === "reel" && !isVideo) { onError("Vídeo curto precisa ser um vídeo."); continue; }
+      if (file.size > maxSizeMb * 1024 * 1024) { onError(`“${file.name}” passa de ${maxSizeMb} MB.`); continue; }
+      valid.push(file);
+    }
+    if (!valid.length) return;
+    setFiles((current) => (append ? [...current, ...valid] : valid).slice(0, maxFiles));
+    setStep("details");
+  }
+
+  function openGallery(append = false) {
+    appendRef.current = append;
+    setCameraHidden(true);
+    window.setTimeout(() => galleryRef.current?.click(), 60);
+  }
+
+  function handleFallback(kind: CaptureMode | "gallery") {
+    if (kind === "gallery") { openGallery(false); return; }
+    appendRef.current = false;
+    setCameraHidden(true);
+    window.setTimeout(() => deviceRef.current?.click(), 60);
   }
 
   async function submit(event: FormEvent) {
@@ -837,38 +886,156 @@ function CreateView({ me, onDone, onError }: { me: Profile; onDone: (message: st
     }
   }
 
+  const modeTabs = (
+    <div className="create-mode-tabs" role="tablist" aria-label="Tipo de criação">
+      <button type="button" role="tab" aria-selected={mode === "feed"} className={mode === "feed" ? "active" : ""} onClick={() => changeMode("feed")}>Publicação</button>
+      <button type="button" role="tab" aria-selected={mode === "story"} className={mode === "story" ? "active" : ""} onClick={() => changeMode("story")}>Story</button>
+      <button type="button" role="tab" aria-selected={mode === "reel"} className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Vídeo curto</button>
+    </div>
+  );
+
   return (
-    <section className="card panel">
-      <h1>Publicar na Movah</h1>
-      <div className="tabs" role="tablist" aria-label="Tipo de publicação">
-        <button className={mode === "feed" ? "active" : ""} onClick={() => changeMode("feed")}>Foto / carrossel</button>
-        <button className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Vídeo curto</button>
-        <button className={mode === "story" ? "active" : ""} onClick={() => changeMode("story")}>Story 24h</button>
-      </div>
-      <form className="form" onSubmit={submit} style={{ marginTop: "1rem" }}>
-        <MediaPicker
-          label={mode === "story" ? "Foto ou vídeo do story" : mode === "reel" ? "Vídeo curto" : "Fotos e vídeos (vários arquivos viram carrossel)"}
-          files={files}
-          onChange={setFiles}
-          allowPhoto={mode !== "reel"}
-          allowVideo
-          multiple={mode === "feed"}
-          maxFiles={mode === "feed" ? 10 : 1}
-          maxSizeMb={mode === "story" ? 100 : 200}
-          maxVideoSeconds={mode === "reel" ? 90 : 60}
-          disabled={busy || me.is_suspended}
-          onError={onError}
-        />
-        <label>Legenda<textarea rows={5} value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={2200} placeholder="Conte sobre seu treino... use #hashtags" /></label>
-        {mode !== "story" && (
-          <>
-            <label>Localização<input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} /></label>
-            <label className="checkbox"><input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} /> Permitir comentários</label>
-          </>
-        )}
-        <button className="btn" disabled={busy || me.is_suspended}>{busy ? "Publicando..." : "Publicar"}</button>
-      </form>
-    </section>
+    <div className="create-studio" role="dialog" aria-modal="true" aria-label="Criar na Movah">
+      <input
+        ref={galleryRef}
+        className="sr-only"
+        type="file"
+        accept={mode === "reel" ? "video/mp4,video/quicktime,video/webm" : "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"}
+        multiple={mode === "feed"}
+        disabled={busy}
+        onChange={(event) => {
+          acceptFiles([...(event.target.files ?? [])], appendRef.current);
+          event.target.value = "";
+          setCameraHidden(false);
+        }}
+      />
+      <input
+        ref={deviceRef}
+        className="sr-only"
+        type="file"
+        accept={mode === "reel" ? "video/*" : "image/*,video/*"}
+        capture="environment"
+        disabled={busy}
+        onChange={(event) => {
+          acceptFiles([...(event.target.files ?? [])], false);
+          event.target.value = "";
+          setCameraHidden(false);
+        }}
+      />
+
+      {me.is_suspended ? (
+        <div className="create-suspended">
+          <button type="button" className="camera-glass-btn" onClick={onClose} aria-label="Fechar"><NavIcon target="close" /></button>
+          <h1>Conta suspensa</h1>
+          <p>Você não pode publicar enquanto a suspensão estiver ativa.</p>
+        </div>
+      ) : step === "capture" ? (
+        cameraHidden ? (
+          <div className="create-suspended"><p>Abrindo a galeria…</p></div>
+        ) : (
+          <CameraCapture
+            key={mode}
+            embedded
+            initialMode={mode === "reel" ? "video" : "photo"}
+            allowPhoto={mode !== "reel"}
+            allowVideo
+            hideModeTabs={mode === "reel"}
+            maxVideoSeconds={mode === "reel" ? 90 : 60}
+            onClose={onClose}
+            onPick={(file) => acceptFiles([file], false)}
+            onFallback={handleFallback}
+            footer={modeTabs}
+          />
+        )
+      ) : (
+        <form className="create-details" onSubmit={submit}>
+          <header className="create-details-head">
+            <button
+              type="button"
+              className="camera-glass-btn"
+              aria-label="Voltar para a câmera"
+              disabled={busy}
+              onClick={() => { setFiles([]); setStep("capture"); }}
+            >
+<Icon name="back" />
+            </button>
+            <strong>{mode === "story" ? "Novo story" : mode === "reel" ? "Novo vídeo curto" : "Nova publicação"}</strong>
+            <button type="submit" className="create-publish-link" disabled={busy}>
+              {busy ? "Publicando…" : "Publicar"}
+            </button>
+          </header>
+
+          <div className="create-details-scroll">
+            <div className="create-preview-main">
+              {previews[0] && (previews[0].file.type.startsWith("video/")
+                ? <video src={previews[0].url} controls playsInline preload="metadata" />
+                // eslint-disable-next-line @next/next/no-img-element
+                : <img src={previews[0].url} alt="Prévia da publicação" />)}
+              {files.length > 1 && <span className="create-preview-count">1/{files.length}</span>}
+            </div>
+
+            {mode === "feed" && (
+              <div className="create-thumbs" aria-label="Mídias selecionadas">
+                {previews.map(({ file, url }, index) => (
+                  <span className="create-thumb" key={`${file.name}-${file.lastModified}-${index}`}>
+                    {file.type.startsWith("video/")
+                      ? <video src={url} muted playsInline preload="metadata" />
+                      // eslint-disable-next-line @next/next/no-img-element
+                      : <img src={url} alt="" />}
+                    <button
+                      type="button"
+                      aria-label={`Remover mídia ${index + 1}`}
+                      disabled={busy}
+                      onClick={() => {
+                        const next = files.filter((_, fileIndex) => fileIndex !== index);
+                        setFiles(next);
+                        if (!next.length) setStep("capture");
+                      }}
+                    >
+                      <NavIcon target="close" />
+                    </button>
+                  </span>
+                ))}
+                {files.length < maxFiles && (
+                  <button type="button" className="create-thumb add" disabled={busy} onClick={() => openGallery(true)} aria-label="Adicionar mais fotos ou vídeos">
+                    <NavIcon target="create" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <label className="create-field">
+              <span>{mode === "story" ? "Texto do story (opcional)" : "Legenda"}</span>
+              <textarea
+                rows={3}
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                maxLength={2200}
+                placeholder={mode === "story" ? "Escreva algo…" : "Conte sobre seu treino… #hashtags"}
+              />
+            </label>
+            {mode !== "story" && (
+              <>
+                <label className="create-field">
+                  <span>Localização</span>
+                  <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} placeholder="Adicionar localização" />
+                </label>
+                <label className="create-toggle-row">
+                  <span>Permitir comentários</span>
+                  <input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} />
+                </label>
+              </>
+            )}
+          </div>
+
+          <footer className="create-details-foot">
+            <button type="submit" className="btn create-publish-btn" disabled={busy}>
+              {busy ? "Publicando…" : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
+            </button>
+          </footer>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -1016,15 +1183,20 @@ function ProfileView({
             <button className="btn" onClick={toggleFollow} disabled={busy || blocked}>
               {followStatus === "accepted" ? "Deixar de seguir" : followStatus === "pending" ? "Cancelar solicitação" : profile.is_private ? "Solicitar seguir" : "Seguir"}
             </button>
-            <button className="btn secondary" onClick={() => void onMessage(profile.id)} disabled={blocked}>Mensagem</button>
-            <button className="btn secondary" onClick={toggleBlock} disabled={busy}>{blocked ? "Desbloquear" : "Bloquear"}</button>
-            <button className="btn secondary" onClick={() => onReport("profile", profile.id)}>Denunciar</button>
+            <IconButton icon="message" label="Enviar mensagem" onClick={() => void onMessage(profile.id)} disabled={blocked} />
+            <ActionMenu
+              label="Opções do perfil"
+              items={[
+                { icon: "ban", label: blocked ? "Desbloquear perfil" : "Bloquear perfil", danger: !blocked, disabled: busy, onClick: () => void toggleBlock() },
+                { icon: "flag", label: "Denunciar perfil", onClick: () => onReport("profile", profile.id) },
+              ]}
+            />
           </div>
         )}
-        <div className="tabs">
-          <button className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}>Publicações</button>
-          {isMine && <button className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}>Salvos</button>}
-          <button className={tab === "evolution" ? "active" : ""} onClick={() => setTab("evolution")}>Evolução</button>
+        <div className="tabs icon-tabs" role="tablist" aria-label="Seções do perfil">
+          <button role="tab" aria-selected={tab === "posts"} aria-label="Publicações" title="Publicações" className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}><Icon name="grid" /></button>
+          {isMine && <button role="tab" aria-selected={tab === "saved"} aria-label="Salvos" title="Salvos" className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}><Icon name="bookmark" filled={tab === "saved"} /></button>}
+          <button role="tab" aria-selected={tab === "evolution"} aria-label="Evolução" title="Evolução" className={tab === "evolution" ? "active" : ""} onClick={() => setTab("evolution")}><Icon name="chart" /></button>
         </div>
       </section>
 
@@ -1046,7 +1218,7 @@ function ProfileView({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={media.url} alt={post.caption || "Publicação"} />
                   ))}
-                <span>{post.post_type === "reel" ? "Vídeo" : `♥ ${post.likes_count ?? 0}`}</span>
+                <span className="grid-item-meta">{post.post_type === "reel" ? <Icon name="reels" /> : <><Icon name="heart" filled />{post.likes_count ?? 0}</>}</span>
               </button>
             );
           })}
@@ -1196,9 +1368,14 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
               <strong>{formatDate(currentFrame.recorded_on)}</strong>
               {currentFrame.weight_kg && <span className="badge">{currentFrame.weight_kg} kg</span>}
               <span className="badge">{Math.min(frame + 1, photoEntries.length)}/{photoEntries.length}</span>
-              <button className="btn small" onClick={() => setPlaying((v) => !v)} disabled={photoEntries.length < 2}>
-                {playing ? "Pausar sequência" : "Ver sequência de fotos"}
-              </button>
+              <IconButton
+                icon={playing ? "pause" : "play"}
+                label={playing ? "Pausar sequência de fotos" : "Ver sequência de fotos"}
+                className="timelapse-play"
+                active={playing}
+                onClick={() => setPlaying((v) => !v)}
+                disabled={photoEntries.length < 2}
+              />
             </div>
             <input
               aria-label="Navegar pelas fotos de evolução"
@@ -1269,7 +1446,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
                 <div className="row" style={{ flexWrap: "wrap" }}>
                   <strong>{entry.title || formatDate(entry.recorded_on)}</strong>
                   <span className="badge">{formatDate(entry.recorded_on)}</span>
-                  {isMine && <span className="badge green">{entry.visibility === "private" ? "Privado" : entry.visibility === "followers" ? "Seguidores" : "Público"}</span>}
+                  {isMine && <span className="badge green"><Icon name={entry.visibility === "private" ? "lock" : entry.visibility === "followers" ? "users" : "globe"} size={14} />{entry.visibility === "private" ? "Privado" : entry.visibility === "followers" ? "Seguidores" : "Público"}</span>}
                 </div>
                 <div className="row" style={{ flexWrap: "wrap" }}>
                   {entry.weight_kg && <span className="badge">Peso: {entry.weight_kg} kg</span>}
@@ -1280,18 +1457,16 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
                 </div>
                 {entry.notes && <p className="caption">{entry.notes}</p>}
                 {isMine && (
-                  <div className="row" style={{ flexWrap: "wrap" }}>
-                    <select
-                      aria-label="Privacidade do registro"
-                      value={entry.visibility}
-                      onChange={(e) => void changeVisibility(entry, e.target.value as EvolutionEntry["visibility"])}
-                      style={{ maxWidth: 260 }}
-                    >
-                      <option value="private">Privado</option>
-                      <option value="followers">Seguidores</option>
-                      <option value="public">Público</option>
-                    </select>
-                    <button className="btn danger small" onClick={() => void remove(entry)}>Excluir</button>
+                  <div className="row evolution-item-actions">
+                    <ActionMenu
+                      label="Opções do registro de evolução"
+                      items={[
+                        { icon: "lock", label: "Privado — só eu", selected: entry.visibility === "private", onClick: () => void changeVisibility(entry, "private") },
+                        { icon: "users", label: "Seguidores aceitos", selected: entry.visibility === "followers", onClick: () => void changeVisibility(entry, "followers") },
+                        { icon: "globe", label: "Público na Movah", selected: entry.visibility === "public", onClick: () => void changeVisibility(entry, "public") },
+                        { icon: "trash", label: "Excluir registro", danger: true, onClick: () => void remove(entry) },
+                      ]}
+                    />
                   </div>
                 )}
               </div>
@@ -1377,7 +1552,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
                 <h2 style={{ margin: 0 }}>{program.title}</h2>
                 {program.subtitle && <p className="muted" style={{ margin: 0 }}>{program.subtitle}</p>}
                 <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
-                <button className="btn" onClick={() => setSelected(program)}>Ver programa</button>
+                <button className="btn" onClick={() => setSelected(program)}><Icon name="eye" size={19} />Ver programa</button>
               </div>
             </article>
           ))}
@@ -1534,7 +1709,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const hasAccess = enrolled || me.role === "admin";
   return (
     <div className="list">
-      <button className="btn secondary" onClick={onBack} style={{ justifySelf: "start" }}>← Voltar aos programas</button>
+      <button className="btn secondary" onClick={onBack} style={{ justifySelf: "start" }}><Icon name="back" size={19} />Voltar aos programas</button>
       <section className="card program-card">
         <div className="cover">
           {program.cover_url ? (
@@ -1592,7 +1767,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
               return (
                 <div className="list-item" key={lesson.id}>
                   <div className="grow">
-                    <strong>{lesson.completed ? "✓ " : ""}{lesson.title}</strong>
+                    <strong>{lesson.title}</strong>
                     <div className="muted small">
                       {lesson.lesson_type}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
                       {lesson.is_preview ? " · prévia gratuita" : ""}
@@ -1601,13 +1776,19 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
                   </div>
                   {canOpen ? (
                     <>
-                      <button className="btn small" onClick={() => void openLesson(lesson)} disabled={busy}>Abrir</button>
-                      <button className="btn secondary small" onClick={() => void toggleProgress(lesson)}>
-                        {lesson.completed ? "Desmarcar" : "Concluir"}
-                      </button>
+                      <span className="lesson-actions">
+                        <IconButton icon="play" label={`Abrir aula ${lesson.title}`} onClick={() => void openLesson(lesson)} disabled={busy} />
+                        <IconButton
+                          icon="checkCircle"
+                          label={lesson.completed ? "Desmarcar aula como concluída" : "Marcar aula como concluída"}
+                          active={Boolean(lesson.completed)}
+                          filled={Boolean(lesson.completed)}
+                          onClick={() => void toggleProgress(lesson)}
+                        />
+                      </span>
                     </>
                   ) : (
-                    <span className="badge">🔒 Pago via Pix</span>
+                    <span className="badge"><Icon name="lock" size={14} />Pago via Pix</span>
                   )}
                 </div>
               );
@@ -1622,11 +1803,11 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
           {busy && <Loading text="Carregando aula..." />}
           {content?.video_url && <video src={content.video_url} controls playsInline style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
           {!content?.video_url && content?.external_video_url && (
-            <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer">Abrir vídeo da aula</a></p>
+            <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer"><Icon name="play" size={18} />Abrir vídeo da aula</a></p>
           )}
           {content?.body && <div className="caption" style={{ marginTop: "1rem" }}>{content.body}</div>}
           {content?.attachment_url && (
-            <p><a className="btn secondary" href={content.attachment_url} target="_blank" rel="noreferrer">Baixar material da aula</a></p>
+            <p><a className="btn secondary" href={content.attachment_url} target="_blank" rel="noreferrer"><Icon name="download" size={18} />Baixar material da aula</a></p>
           )}
           {!busy && !content && <p className="muted">Conteúdo indisponível.</p>}
         </Modal>
@@ -1764,7 +1945,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                   <div className="price">{formatMoney(product.price_cents, product.currency)}</div>
                   <span className="muted small">{stock > 0 ? `${stock} em estoque` : "Esgotado"}{product.status !== "active" ? ` · ${product.status}` : ""}</span>
                   <button className="btn" onClick={() => { setSelected(product); setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? ""); setQuantity(1); }}>
-                    Ver produto
+                    <Icon name="eye" size={19} />Ver produto
                   </button>
                 </div>
               </article>
@@ -1802,7 +1983,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
               <input type="number" min={1} max={99} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))} />
             </label>
             <button className="btn" disabled={busy} onClick={() => void addToCart(selected)}>
-              {busy ? "Adicionando..." : "Adicionar ao carrinho"}
+              <Icon name="cart" size={19} />{busy ? "Adicionando..." : "Adicionar ao carrinho"}
             </button>
             <p className="muted small">A finalização é pelo WhatsApp com Pix manual, sem cartão nesta etapa.</p>
           </div>
@@ -1912,8 +2093,8 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
         <Empty title="Carrinho vazio">
           <p>Adicione suplementos, roupas ou acessórios da loja Movah.</p>
           <div className="row">
-            <button className="btn" onClick={onShop}>Ir para a loja</button>
-            <button className="btn secondary" onClick={onPurchases}>Minhas compras</button>
+            <button className="btn" onClick={onShop}><Icon name="shop" size={19} />Ir para a loja</button>
+            <button className="btn secondary" onClick={onPurchases}><Icon name="receipt" size={19} />Minhas compras</button>
           </div>
         </Empty>
       ) : (
@@ -1928,11 +2109,11 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
                     {item.variant && <div className="muted small">{item.variant.name}</div>}
                     <div className="price" style={{ fontSize: "1.05rem" }}>{formatMoney(price * item.quantity, item.product?.currency ?? "BRL")}</div>
                   </div>
-                  <div className="row">
-                    <button className="icon-btn" disabled={busy} onClick={() => void updateQuantity(item, item.quantity - 1)}>−</button>
-                    <strong>{item.quantity}</strong>
-                    <button className="icon-btn" disabled={busy} onClick={() => void updateQuantity(item, item.quantity + 1)}>+</button>
-                    <button className="btn danger small" disabled={busy} onClick={() => void updateQuantity(item, 0)}>Remover</button>
+                  <div className="quantity-controls">
+                    <IconButton icon="minus" label="Diminuir quantidade" disabled={busy} onClick={() => void updateQuantity(item, item.quantity - 1)} />
+                    <strong aria-label={`Quantidade: ${item.quantity}`}>{item.quantity}</strong>
+                    <IconButton icon="plus" label="Aumentar quantidade" disabled={busy} onClick={() => void updateQuantity(item, item.quantity + 1)} />
+                    <IconButton icon="trash" label="Remover do carrinho" danger disabled={busy} onClick={() => void updateQuantity(item, 0)} />
                   </div>
                 </article>
               );
@@ -2100,7 +2281,7 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
         <Empty title="Nenhuma compra por aqui">
           <p>Quando você comprar um programa ou produto pelo WhatsApp, o código e o status aparecem aqui.</p>
           <div className="row">
-            <button className="btn" onClick={onPrograms}>Ver programas</button>
+            <button className="btn" onClick={onPrograms}><Icon name="dumbbell" size={19} />Ver programas</button>
             <button className="btn secondary" onClick={onShop}>Ir para a loja</button>
           </div>
         </Empty>
@@ -2176,9 +2357,9 @@ function messagePreview(conversation: Conversation, meId: string) {
       ? `${sender.display_name.split(/\s+/)[0]}: `
       : "";
   if (message.body) return `${prefix}${message.body}`;
-  if (message.media_type === "image") return `${prefix}📷 Foto`;
-  if (message.media_type === "video") return `${prefix}🎬 Vídeo`;
-  if (message.media_type === "file") return `${prefix}📎 Arquivo`;
+  if (message.media_type === "image") return `${prefix}Foto`;
+  if (message.media_type === "video") return `${prefix}Vídeo`;
+  if (message.media_type === "file") return `${prefix}Arquivo`;
   return `${prefix}Mensagem`;
 }
 
@@ -2521,9 +2702,10 @@ function MessagesView({
       <div className="conversation-list">
         <div className="messages-list-head">
           <h1>Mensagens</h1>
-          <button type="button" className="btn small" onClick={() => setShowGroup(true)}>Novo grupo</button>
+          <IconButton icon="usersPlus" label="Novo grupo" onClick={() => setShowGroup(true)} />
         </div>
         <label className="messages-search">
+          <Icon name="search" size={19} />
           <span className="sr-only">Buscar conversa</span>
           <input
             value={search}
@@ -2593,7 +2775,7 @@ function MessagesView({
 
       <div className="chat">
         <header className="chat-head">
-          <button type="button" className="chat-back" onClick={closeMobileChat} aria-label="Voltar para conversas">←</button>
+          <button type="button" className="chat-back" onClick={closeMobileChat} aria-label="Voltar para conversas" title="Voltar"><Icon name="back" /></button>
           {selected && (selected.type === "group"
             ? <span className="avatar group-avatar" aria-hidden="true">{(selected.title || "G").slice(0, 1).toUpperCase()}</span>
             : (
@@ -2613,12 +2795,12 @@ function MessagesView({
           </div>
           {selected && (
             <details className="chat-menu">
-              <summary aria-label="Opções da conversa">•••</summary>
+              <summary aria-label="Opções da conversa" title="Opções da conversa"><Icon name="more" /></summary>
               <div className="chat-menu-popover">
                 {otherParticipants[0] && selected.type === "direct" && (
-                  <button type="button" onClick={() => onOpenProfile(otherParticipants[0].id)}>Ver perfil</button>
+                  <button type="button" onClick={() => onOpenProfile(otherParticipants[0].id)}><Icon name="profile" size={19} />Ver perfil</button>
                 )}
-                <button type="button" onClick={() => void leaveConversation()}>Sair da conversa</button>
+                <button type="button" onClick={() => void leaveConversation()}><Icon name="logout" size={19} />Sair da conversa</button>
               </div>
             </details>
           )}
@@ -2671,7 +2853,7 @@ function MessagesView({
                   {message.media_url && message.media_type === "video" && <video src={message.media_url} controls playsInline preload="metadata" />}
                   {message.media_url && message.media_type === "file" && (
                     <a className="bubble-file" href={message.media_url} target="_blank" rel="noreferrer">
-                      <span aria-hidden="true">📎</span>
+                      <Icon name="paperclip" size={21} />
                       <span><strong>Arquivo</strong><small>Toque para abrir</small></span>
                     </a>
                   )}
@@ -2681,11 +2863,11 @@ function MessagesView({
                     <time>{new Date(message.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>
                     <MessageTicks conversation={selected} message={message} meId={me.id} />
                     <details className="bubble-menu">
-                      <summary aria-label="Opções da mensagem">⌄</summary>
+                      <summary aria-label="Opções da mensagem" title="Opções da mensagem"><Icon name="chevronDown" size={17} /></summary>
                       <div className="bubble-menu-popover">
                         {mine
-                          ? <button type="button" onClick={() => void deleteMessage(message)}>Excluir</button>
-                          : <button type="button" onClick={() => onReport("message", message.id)}>Denunciar</button>}
+                          ? <button type="button" onClick={() => void deleteMessage(message)}><Icon name="trash" size={18} />Excluir mensagem</button>
+                          : <button type="button" onClick={() => onReport("message", message.id)}><Icon name="flag" size={18} />Denunciar mensagem</button>}
                       </div>
                     </details>
                   </div>
@@ -2733,7 +2915,7 @@ function MessagesView({
               disabled={busy || !selected || (!body.trim() && !file)}
               aria-label={busy ? "Enviando mensagem" : "Enviar mensagem"}
             >
-              {busy ? "…" : "➤"}
+              {busy ? <Icon name="refresh" size={20} /> : <Icon name="send" size={21} />}
             </button>
           </div>
         </form>
@@ -2745,17 +2927,17 @@ function MessagesView({
             <label>Nome do grupo<input required value={groupTitle} onChange={(event) => setGroupTitle(event.target.value)} maxLength={100} /></label>
             <div className="inline-form">
               <input value={groupSearch} onChange={(event) => setGroupSearch(event.target.value)} placeholder="Buscar pessoa pelo nome ou @usuário" />
-              <button type="button" className="btn secondary" onClick={() => void searchGroupCandidates()}>Buscar</button>
+              <IconButton icon="search" label="Buscar pessoa" className="search-submit" onClick={() => void searchGroupCandidates()} />
             </div>
             <div className="list">
               {groupCandidates.map((profile) => (
                 <div className="list-item" key={profile.id}>
                   <Avatar profile={profile} />
                   <span className="grow"><strong>@{profile.username}</strong><span className="muted small" style={{ display: "block" }}>{profile.display_name}</span></span>
-                  <button type="button" className="btn small" onClick={() => {
+                  <button type="button" className="icon-action" onClick={() => {
                     setGroupMembers((rows) => [...rows, profile]);
                     setGroupCandidates((rows) => rows.filter((row) => row.id !== profile.id));
-                  }}>Adicionar</button>
+                  }} aria-label={`Adicionar @${profile.username} ao grupo`} title="Adicionar ao grupo"><Icon name="userPlus" size={19} /></button>
                 </div>
               ))}
             </div>
@@ -2763,7 +2945,7 @@ function MessagesView({
               <div className="row" style={{ flexWrap: "wrap" }}>
                 {groupMembers.map((member) => (
                   <button type="button" className="badge green" key={member.id} onClick={() => setGroupMembers((rows) => rows.filter((row) => row.id !== member.id))}>
-                    @{member.username} ×
+                    @{member.username}<Icon name="close" size={14} />
                   </button>
                 ))}
               </div>
@@ -2837,7 +3019,7 @@ function NotificationsView({
     <div className="list">
       <section className="card panel row">
         <h1 className="grow" style={{ margin: 0 }}>Notificações</h1>
-        <button className="btn secondary" onClick={markAllRead}>Marcar todas como lidas</button>
+        <IconButton icon="checks" label="Marcar todas como lidas" onClick={markAllRead} />
       </section>
       {requests.length > 0 && (
         <section className="card panel">
@@ -2850,8 +3032,10 @@ function NotificationsView({
                   <strong>@{profile.username}</strong>
                   <span className="muted small" style={{ display: "block" }}>{profile.display_name}</span>
                 </button>
-                <button className="btn small" onClick={() => void answerRequest(profile, true)}>Aceitar</button>
-                <button className="btn secondary small" onClick={() => void answerRequest(profile, false)}>Recusar</button>
+                <span className="request-actions">
+                  <IconButton icon="check" label={`Aceitar solicitação de @${profile.username}`} className="accept" onClick={() => void answerRequest(profile, true)} />
+                  <IconButton icon="close" label={`Recusar solicitação de @${profile.username}`} danger onClick={() => void answerRequest(profile, false)} />
+                </span>
               </div>
             ))}
           </div>
@@ -2874,11 +3058,11 @@ function NotificationsView({
                 <div className="muted small">{timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"}</div>
               </div>
               {!notification.read_at && (
-                <button className="icon-btn" onClick={async () => {
+                <span className="notification-actions"><IconButton icon="check" label="Marcar notificação como lida" onClick={async () => {
                   await getSupabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notification.id);
                   await load();
                   await onRead();
-                }}>Lida</button>
+                }} /></span>
               )}
             </article>
           ))}
@@ -3070,8 +3254,8 @@ function SettingsView({
       <section className="card panel">
         <h2>Segurança</h2>
         <form className="form" onSubmit={changePassword}>
-          <label>Nova senha<input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
-          <button className="btn secondary" disabled={busy}>Alterar senha</button>
+          <PasswordField label="Nova senha" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+          <button className="btn secondary" disabled={busy}><Icon name="key" size={18} />Alterar senha</button>
         </form>
       </section>
 
@@ -3079,8 +3263,8 @@ function SettingsView({
         <h2>Seus dados</h2>
         <p className="muted">Baixe um arquivo JSON com seu perfil, publicações, evolução, matrículas, pedidos e carrinho.</p>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <button className="btn secondary" onClick={exportData} disabled={busy}>Exportar meus dados</button>
-          <button className="btn danger" onClick={() => void onSignOut()}>Sair da conta</button>
+          <button className="btn secondary" onClick={exportData} disabled={busy}><Icon name="download" size={18} />Exportar meus dados</button>
+          <button className="btn danger" onClick={() => void onSignOut()}><Icon name="logout" size={18} />Sair da conta</button>
         </div>
         <p className="muted small">A exclusão definitiva da conta exige uma função de backend com service_role para remover também o usuário do Supabase Auth; ela não é simulada aqui.</p>
       </section>

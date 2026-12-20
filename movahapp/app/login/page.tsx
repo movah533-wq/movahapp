@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
+import { PasswordField } from "@/components/ui";
 import { APP_NAME, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function LoginPage() {
@@ -29,7 +30,7 @@ export default function LoginPage() {
     <form className="form" onSubmit={submit}>
       {error && <div className="error">{error}</div>}
       <label>E-mail<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
-      <label>Senha<input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
+      <PasswordField label="Senha" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
       <button className="btn" disabled={loading}>{loading ? "Entrando..." : "Entrar"}</button>
     </form>
     <p className="muted"><Link href="/recuperar-senha">Esqueci minha senha</Link></p>

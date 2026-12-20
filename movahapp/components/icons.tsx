@@ -1,0 +1,234 @@
+"use client";
+
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+
+export type IconName =
+  | "heart" | "comment" | "share" | "bookmark" | "edit" | "trash" | "more"
+  | "flag" | "ban" | "eye" | "eyeOff" | "users" | "globe" | "lock" | "cart"
+  | "bell" | "search" | "back" | "close" | "send" | "camera" | "gallery"
+  | "video" | "play" | "pause" | "volume" | "mute" | "check" | "checkCircle"
+  | "checks" | "plus" | "minus" | "download" | "external" | "refresh"
+  | "chevronLeft" | "chevronRight" | "chevronDown" | "grid" | "chart"
+  | "message" | "userPlus" | "userCheck" | "logout" | "key" | "file"
+  | "paperclip" | "usersPlus" | "pin" | "home" | "compass" | "reels"
+  | "create" | "profile" | "menu" | "settings" | "shop" | "receipt"
+  | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle";
+
+const PATHS: Record<IconName, ReactNode> = {
+  heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
+  comment: <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z" />,
+  share: <><path d="M22 2 11 13" /><path d="M22 2l-7 20-4-9-9-4Z" /></>,
+  bookmark: <path d="M6 3.5h12V21l-6-4.2L6 21Z" />,
+  edit: <><path d="M16.9 4.6a2.1 2.1 0 0 1 3 3L8.5 19l-4.2 1.2L5.5 16Z" /><path d="m14.8 6.7 2.5 2.5" /></>,
+  trash: <><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" /><path d="M10 11v5.5M14 11v5.5" /></>,
+  more: <><circle cx="5" cy="12" r="1.15" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.15" fill="currentColor" stroke="none" /></>,
+  flag: <><path d="M5.5 21V4" /><path d="M5.5 4.8c4-2.2 7 1.8 12 .2v8c-5 1.6-8-2.4-12-.2" /></>,
+  ban: <><circle cx="12" cy="12" r="8.5" /><path d="m6 6 12 12" /></>,
+  eye: <><path d="M2.8 12S6 5.5 12 5.5 21.2 12 21.2 12 18 18.5 12 18.5 2.8 12 2.8 12Z" /><circle cx="12" cy="12" r="3" /></>,
+  eyeOff: <><path d="m4 4 16 16" /><path d="M10.6 6.2A9.6 9.6 0 0 1 12 6c6 0 9.2 6 9.2 6a17.4 17.4 0 0 1-3 3.7M6.6 7.3A16.8 16.8 0 0 0 2.8 12S6 18 12 18c1.5 0 2.8-.4 4-1" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
+  users: <><circle cx="9" cy="8.5" r="3.5" /><path d="M3.5 20c.8-3.2 2.8-4.8 5.5-4.8s4.7 1.6 5.5 4.8" /><path d="M15.5 5.6a3.5 3.5 0 0 1 0 5.8M17.8 15.6c1.5.7 2.4 2.1 2.9 4.4" /></>,
+  globe: <><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5s1.2-6.2 3.6-8.5Z" /></>,
+  lock: <><rect x="5.5" y="10.5" width="13" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /><circle cx="12" cy="15.2" r="1.15" fill="currentColor" stroke="none" /></>,
+  cart: <><path d="M3 4h2l2.4 11.2a1.8 1.8 0 0 0 1.8 1.4h7.9a1.8 1.8 0 0 0 1.8-1.4L20.5 8H6" /><circle cx="9.5" cy="20.5" r="1" /><circle cx="17.5" cy="20.5" r="1" /></>,
+  bell: <><path d="M18 16.5H6c1.2-1.4 1.8-3 1.8-5.5a4.7 4.7 0 0 1 8.4 0c0 2.5.6 4.1 1.8 5.5Z" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
+  search: <><circle cx="11" cy="11" r="7" /><path d="m20.5 20.5-4.6-4.6" /></>,
+  back: <path d="m14.5 5.5-6 6.5 6 6.5" />,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
+  send: <><path d="M21.5 2.5 11 13" /><path d="M21.5 2.5 14.8 21.5l-3.8-8.5-8.5-3.8Z" /></>,
+  camera: <><path d="M4 8h2.2l1.7-2.5h8.2L17.8 8H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 8Z" /><circle cx="12" cy="13.5" r="3.6" /></>,
+  gallery: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="9.5" r="1.6" /><path d="m4.5 18 5-5 3.5 3.5 2.5-2.5 4 4" /></>,
+  video: <><rect x="3" y="6.5" width="12.5" height="11" rx="2.5" /><path d="m15.5 10.8 5.5-3.3v9l-5.5-3.3" /></>,
+  play: <path d="m9 7 8 5-8 5Z" fill="currentColor" stroke="none" />,
+  pause: <path d="M8 5v14M16 5v14" />,
+  volume: <><path d="M4 10v4h4l5 4.5v-13L8 10H4Z" /><path d="M16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></>,
+  mute: <><path d="M4 10v4h4l5 4.5v-13L8 10H4Z" /><path d="m16.5 9.5 5 5m0-5-5 5" /></>,
+  check: <path d="m4.5 12.5 5 5 10-11" />,
+  checkCircle: <><circle cx="12" cy="12" r="8.5" /><path d="m8.3 12.4 2.6 2.6 5-5.6" /></>,
+  checks: <><path d="m2.8 13.2 4.2 4.2L15 9.4" /><path d="m11.5 17.4 1.6 1.6 8-8" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  download: <><path d="M12 4v11m0 0 4.5-4.5M12 15 7.5 10.5" /><path d="M4.5 19.5h15" /></>,
+  external: <><path d="M13.5 4.5H20V11" /><path d="M19.5 5 11 13.5" /><path d="M20 14v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V6A1.5 1.5 0 0 1 5.5 4.5H10" /></>,
+  refresh: <><path d="M20 12a8 8 0 1 1-2.3-5.6" /><path d="M20 3.8v4h-4" /></>,
+  chevronLeft: <path d="m14.5 5.5-6 6.5 6 6.5" />,
+  chevronRight: <path d="m9.5 5.5 6 6.5-6 6.5" />,
+  chevronDown: <path d="m5.5 9.5 6.5 6 6.5-6" />,
+  grid: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>,
+  chart: <><path d="m4 17 5-6 4 3 7-8" /><path d="M15 6h5v5" /></>,
+  message: <><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z" /><path d="M8.5 11h.01M12.5 11h.01M16.5 11h.01" /></>,
+  userPlus: <><circle cx="10" cy="8.5" r="3.5" /><path d="M4.5 20c.8-3.2 2.8-4.8 5.5-4.8 1.5 0 2.8.5 3.8 1.6" /><path d="M18.5 15v6M15.5 18h6" /></>,
+  userCheck: <><circle cx="10" cy="8.5" r="3.5" /><path d="M4.5 20c.8-3.2 2.8-4.8 5.5-4.8 1.4 0 2.6.4 3.6 1.4" /><path d="m15.5 18.5 2 2 4-4.5" /></>,
+  logout: <><path d="M14.5 4H7A2.5 2.5 0 0 0 4.5 6.5v11A2.5 2.5 0 0 0 7 20h7.5" /><path d="M10 12h10.5m0 0-3.5-3.5M20.5 12 17 15.5" /></>,
+  key: <><circle cx="8" cy="15.5" r="4.5" /><path d="m11.2 12.3 8.3-8.3M16.5 7l3 3M13.8 9.7l2.2 2.2" /></>,
+  file: <><path d="M7 3.5h7L19 8.5v12H7Z" /><path d="M14 3.5v5h5" /></>,
+  paperclip: <path d="m20.5 11.5-8.8 8.8a5.2 5.2 0 0 1-7.4-7.4l9.2-9.2a3.5 3.5 0 0 1 4.9 4.9l-9 9a1.8 1.8 0 0 1-2.5-2.5l8-8" />,
+  usersPlus: <><circle cx="9" cy="8.5" r="3.5" /><path d="M3.5 20c.8-3.2 2.8-4.8 5.5-4.8s4.7 1.6 5.5 4.8" /><path d="M18 5v6M15 8h6" /></>,
+  pin: <><path d="M9 4h6l-.8 6 3.3 3.5H6.5L9.8 10Z" /><path d="M12 13.5V21" /></>,
+  home: <><path d="m3 10.5 9-7.5 9 7.5" /><path d="M5.5 9.5V21h13V9.5" /><path d="M9.5 21v-6h5v6" /></>,
+  compass: <><circle cx="12" cy="12" r="8.5" /><path d="m15.5 8.5-2 5-5 2 2-5Z" /></>,
+  reels: <><rect x="4" y="4" width="16" height="16" rx="4.5" /><path d="m10 9 5 3-5 3Z" /></>,
+  create: <><rect x="4" y="4" width="16" height="16" rx="4.5" /><path d="M12 8v8M8 12h8" /></>,
+  profile: <><circle cx="12" cy="8" r="4" /><path d="M4.5 21c1.4-3.6 4.1-5.4 7.5-5.4s6.1 1.8 7.5 5.4" /></>,
+  menu: <path d="M4 7h16M4 12h16M4 17h10" />,
+  settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></>,
+  shop: <><path d="M5.5 8h13l-1 12.5h-11Z" /><path d="M9 10V6.5a3 3 0 0 1 6 0V10" /></>,
+  receipt: <><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21Z" /><path d="M9 8h6M9 12h6" /></>,
+  dumbbell: <path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11" />,
+  shield: <><path d="M12 3 5 5.8v5.4c0 4.6 2.9 7.9 7 9.8 4.1-1.9 7-5.2 7-9.8V5.8Z" /><path d="m9 11.8 2.1 2.1L15.5 9.5" /></>,
+  flash: <path d="M13 2.5 4.8 13.5H11L9.8 21.5 18.5 10H12Z" />,
+  flashOff: <><path d="m4 4 16 16" /><path d="M13 2.5 7.8 9.5M9.8 21.5l1-6.5H5.5l2.3-3" /></>,
+  switchCamera: <><path d="M20 8.5A8 8 0 0 0 5.6 5.2L4 7" /><path d="M4 3.8V7h3.2" /><path d="M4 15.5a8 8 0 0 0 14.4 3.3L20 17" /><path d="M20 20.2V17h-3.2" /></>,
+  xCircle: <><circle cx="12" cy="12" r="8.5" /><path d="m9 9 6 6m0-6-6 6" /></>,
+};
+
+export function Icon({
+  name,
+  size = 24,
+  filled = false,
+  className = "",
+}: {
+  name: IconName;
+  size?: number;
+  filled?: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={`ui-icon ${className}`.trim()}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> {
+  icon: IconName;
+  label: string;
+  count?: number;
+  active?: boolean;
+  filled?: boolean;
+  danger?: boolean;
+  size?: number;
+}
+
+export function IconButton({
+  icon,
+  label,
+  count,
+  active = false,
+  filled = false,
+  danger = false,
+  size = 24,
+  className = "",
+  type = "button",
+  ...props
+}: IconButtonProps) {
+  return (
+    <button
+      type={type}
+      className={`icon-action ${active ? "active" : ""} ${danger ? "danger" : ""} ${className}`.trim()}
+      aria-label={count === undefined ? label : `${label}: ${count}`}
+      aria-pressed={active || undefined}
+      title={label}
+      {...props}
+    >
+      <Icon name={icon} size={size} filled={filled} />
+      {count !== undefined && <span className="icon-action-count">{count}</span>}
+    </button>
+  );
+}
+
+export interface ActionMenuItem {
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  selected?: boolean;
+}
+
+export function ActionMenu({
+  label = "Mais opções",
+  items,
+  className = "",
+  align = "right",
+}: {
+  label?: string;
+  items: ActionMenuItem[];
+  className?: string;
+  align?: "left" | "right";
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  if (!items.length) return null;
+
+  return (
+    <span className={`action-menu ${className}`.trim()} ref={rootRef}>
+      <button
+        type="button"
+        className="icon-action action-menu-trigger"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={label}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Icon name="more" size={24} />
+      </button>
+      {open && (
+        <>
+          <button
+            type="button"
+            className="action-menu-backdrop"
+            aria-label="Fechar opções"
+            onClick={() => setOpen(false)}
+          />
+          <span className={`action-menu-sheet align-${align}`} role="menu" aria-label={label}>
+            <span className="action-menu-handle" aria-hidden="true" />
+            {items.map((item) => (
+              <button
+                type="button"
+                role={item.selected === undefined ? "menuitem" : "menuitemradio"}
+                key={item.label}
+                className={`action-menu-item ${item.danger ? "danger" : ""}`}
+                disabled={item.disabled}
+                aria-checked={item.selected}
+                onClick={() => {
+                  setOpen(false);
+                  item.onClick();
+                }}
+              >
+                <Icon name={item.icon} size={21} />
+                <span>{item.label}</span>
+                {item.selected && <Icon name="check" size={19} className="action-menu-selected" />}
+              </button>
+            ))}
+            <button type="button" className="action-menu-cancel" onClick={() => setOpen(false)}>
+              Cancelar
+            </button>
+          </span>
+        </>
+      )}
+    </span>
+  );
+}

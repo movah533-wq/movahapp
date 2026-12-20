@@ -5,6 +5,7 @@ import { getProfiles } from "@/lib/data";
 import { formatMoney, getSupabase, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type CommentRow, type Post, type Profile } from "@/lib/types";
 import { Avatar, Empty, Loading } from "@/components/ui";
+import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
 interface Props {
   posts: Post[];
@@ -20,25 +21,6 @@ interface Props {
   onError: (message: string) => void;
 }
 
-function Icon({ name }: { name: "heart" | "comment" | "share" | "save" | "sound" | "mute" | "play" | "pause" | "close" | "report" }) {
-  const paths = {
-    heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
-    comment: <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z" />,
-    share: <><path d="M22 2 11 13" /><path d="M22 2l-7 20-4-9-9-4Z" /></>,
-    save: <path d="M6 3.5h12V21l-6-4.2L6 21Z" />,
-    sound: <><path d="M4 10v4h4l5 4.5v-13L8 10H4Z" /><path d="M16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></>,
-    mute: <><path d="M4 10v4h4l5 4.5v-13L8 10H4Z" /><path d="m16.5 9.5 5 5m0-5-5 5" /></>,
-    play: <path d="m9 7 8 5-8 5Z" fill="currentColor" stroke="none" />,
-    pause: <><path d="M8 5v14M16 5v14" /></>,
-    close: <path d="m6 6 12 12M18 6 6 18" />,
-    report: <><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5h.01" /></>,
-  };
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      {paths[name]}
-    </svg>
-  );
-}
 
 export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, onNotice, onError }: Props) {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -426,7 +408,7 @@ function ReelItem({
         aria-pressed={!muted}
         tabIndex={active ? 0 : -1}
       >
-        <Icon name={muted ? "mute" : "sound"} />
+        <Icon name={muted ? "mute" : "volume"} />
       </button>
 
       <div className="reel-info">
@@ -489,28 +471,29 @@ function ReelItem({
                     : ""}
               </small>
             </span>
-            <span aria-hidden="true">→</span>
+            <Icon name="chevronRight" size={20} />
           </button>
         )}
       </div>
 
       <div className="reel-actions" aria-label="Ações do vídeo">
-        <button type="button" className={liked ? "active" : ""} onClick={toggleLike} disabled={busy} aria-label={liked ? "Descurtir vídeo" : "Curtir vídeo"} aria-pressed={liked} tabIndex={active ? 0 : -1}>
-          <Icon name="heart" /><span>{likes}</span>
+        <button type="button" className={liked ? "active" : ""} onClick={toggleLike} disabled={busy} aria-label={liked ? "Descurtir vídeo" : "Curtir vídeo"} title={liked ? "Descurtir" : "Curtir"} aria-pressed={liked} tabIndex={active ? 0 : -1}>
+          <Icon name="heart" filled={liked} /><span>{likes}</span>
         </button>
-        <button type="button" onClick={openComments} disabled={busy} aria-label="Abrir comentários" tabIndex={active ? 0 : -1}>
+        <button type="button" onClick={openComments} disabled={busy} aria-label="Abrir comentários" title="Comentários" tabIndex={active ? 0 : -1}>
           <Icon name="comment" /><span>{commentsCount}</span>
         </button>
-        <button type="button" onClick={sharePost} disabled={busy} aria-label="Compartilhar vídeo" tabIndex={active ? 0 : -1}>
+        <button type="button" onClick={sharePost} disabled={busy} aria-label="Compartilhar vídeo" title="Compartilhar" tabIndex={active ? 0 : -1}>
           <Icon name="share" /><span>{shares}</span>
         </button>
-        <button type="button" className={saved ? "active" : ""} onClick={toggleSaved} disabled={busy} aria-label={saved ? "Remover dos salvos" : "Salvar vídeo"} aria-pressed={saved} tabIndex={active ? 0 : -1}>
-          <Icon name="save" /><span>{saved ? "Salvo" : "Salvar"}</span>
+        <button type="button" className={saved ? "active" : ""} onClick={toggleSaved} disabled={busy} aria-label={saved ? "Remover dos salvos" : "Salvar vídeo"} title={saved ? "Salvo" : "Salvar"} aria-pressed={saved} tabIndex={active ? 0 : -1}>
+          <Icon name="bookmark" filled={saved} />
         </button>
         {!isMine && (
-          <button type="button" onClick={() => onReport("post", post.id)} aria-label="Denunciar vídeo" tabIndex={active ? 0 : -1}>
-            <Icon name="report" /><span>Denunciar</span>
-          </button>
+          <ActionMenu
+            label="Opções do vídeo"
+            items={[{ icon: "flag", label: "Denunciar vídeo", onClick: () => onReport("post", post.id) }]}
+          />
         )}
       </div>
 
@@ -519,7 +502,7 @@ function ReelItem({
       {showComments && active && (
         <section className="reel-comments" aria-label="Comentários do vídeo">
           <header>
-            <strong>Comentários · {commentsCount}</strong>
+            <strong>Comentários</strong><span className="badge">{commentsCount}</span>
             <button type="button" onClick={() => setShowComments(false)} aria-label="Fechar comentários">
               <Icon name="close" />
             </button>
@@ -535,12 +518,17 @@ function ReelItem({
                   <span className="muted small">{timeAgo(comment.created_at)}</span>
                   <div>{comment.body}</div>
                 </div>
-                {(comment.author_id === me.id || isMine || me.role !== "user") && (
-                  <button className="icon-btn" onClick={() => deleteComment(comment)}>Excluir</button>
-                )}
-                {comment.author_id !== me.id && (
-                  <button className="icon-btn" onClick={() => onReport("comment", comment.id)}>Denunciar</button>
-                )}
+                <ActionMenu
+                  label="Opções do comentário"
+                  items={[
+                    ...((comment.author_id === me.id || isMine || me.role !== "user")
+                      ? [{ icon: "trash" as const, label: "Excluir comentário", danger: true, onClick: () => void deleteComment(comment) }]
+                      : []),
+                    ...(comment.author_id !== me.id
+                      ? [{ icon: "flag" as const, label: "Denunciar comentário", onClick: () => onReport("comment", comment.id) }]
+                      : []),
+                  ]}
+                />
               </div>
             ))}
           </div>
@@ -553,7 +541,7 @@ function ReelItem({
                 maxLength={1000}
                 aria-label="Escrever comentário"
               />
-              <button className="btn small" disabled={busy || !commentBody.trim()}>Enviar</button>
+              <IconButton icon="send" label="Enviar comentário" className="comment-send" type="submit" disabled={busy || !commentBody.trim()} />
             </form>
           ) : (
             <p className="muted">Os comentários estão desativados neste vídeo.</p>

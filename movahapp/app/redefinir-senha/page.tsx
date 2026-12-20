@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
+import { PasswordField } from "@/components/ui";
 import { APP_NAME, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 export default function RedefinirSenhaPage() {
   const router = useRouter(); const [password, setPassword] = useState(""); const [error, setError] = useState(""); const [ready, setReady] = useState(false); const [loading, setLoading] = useState(false);
@@ -21,7 +22,7 @@ export default function RedefinirSenhaPage() {
     <p className="tagline">Defina uma nova senha.</p>
     {!ready && <div className="notice">Abra esta página pelo link enviado ao seu e-mail. Se o link expirou, solicite outro.</div>}
     <form className="form" onSubmit={submit}>{error && <div className="error">{error}</div>}
-      <label>Nova senha<input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
+      <PasswordField label="Nova senha" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
       <button className="btn" disabled={loading || !ready}>{loading ? "Salvando..." : "Salvar nova senha"}</button></form>
     <p className="muted"><Link href="/recuperar-senha">Solicitar novo link</Link></p></section></main>;
 }

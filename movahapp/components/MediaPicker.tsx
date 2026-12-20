@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "@/components/icons";
 
-type CaptureMode = "photo" | "video";
+export type CaptureMode = "photo" | "video";
 type FacingMode = "user" | "environment";
 
 export interface MediaPickerProps {
@@ -33,24 +34,6 @@ function formatTimer(seconds: number) {
   return `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
 }
 
-function Icon({ name }: { name: "camera" | "video" | "gallery" | "switch" | "close" | "trash" | "check" | "refresh" | "file" }) {
-  const paths = {
-    camera: <><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1L9 3.8h6L16.5 6h1A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z" /><circle cx="12" cy="12.5" r="3.6" /></>,
-    video: <><rect x="3" y="6" width="13" height="12" rx="2.5" /><path d="m16 10.5 5-3v9l-5-3Z" /></>,
-    gallery: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="10" r="1.7" /><path d="m5 18 5-5 3.5 3.5L16 14l3 4" /></>,
-    switch: <><path d="M20 12a8 8 0 1 1-2.3-5.6" /><path d="M20 3v4h-4" /><path d="M4 12a8 8 0 0 0 2.3 5.6" /><path d="M4 21v-4h4" /></>,
-    close: <path d="m6 6 12 12M18 6 6 18" />,
-    trash: <><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" /><path d="M10 11v5M14 11v5" /></>,
-    check: <path d="m4.5 12.5 5 5L19.5 7" />,
-    refresh: <><path d="M20 12a8 8 0 1 1-2.3-5.6" /><path d="M20 3v4h-4" /></>,
-    file: <><path d="M6 3h8l4 4v14H6Z" /><path d="M14 3v5h5" /></>,
-  };
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      {paths[name]}
-    </svg>
-  );
-}
 
 function pickVideoMimeType() {
   if (typeof MediaRecorder === "undefined") return "";
@@ -64,7 +47,7 @@ function pickVideoMimeType() {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 
-function CameraCapture({
+export function CameraCapture({
   initialMode,
   allowPhoto,
   allowVideo,
@@ -72,6 +55,9 @@ function CameraCapture({
   onClose,
   onPick,
   onFallback,
+  embedded = false,
+  footer,
+  hideModeTabs = false,
 }: {
   initialMode: CaptureMode;
   allowPhoto: boolean;
@@ -80,6 +66,9 @@ function CameraCapture({
   onClose: () => void;
   onPick: (file: File) => void;
   onFallback: (mode: CaptureMode | "gallery") => void;
+  embedded?: boolean;
+  footer?: ReactNode;
+  hideModeTabs?: boolean;
 }) {
   const [mode, setMode] = useState<CaptureMode>(initialMode);
   const [facingMode, setFacingMode] = useState<FacingMode>("environment");
@@ -88,6 +77,8 @@ function CameraCapture({
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [review, setReview] = useState<{ file: File; url: string } | null>(null);
+  const [flashOn, setFlashOn] = useState(false);
+  const [flashSupported, setFlashSupported] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -97,6 +88,8 @@ function CameraCapture({
   const startTokenRef = useRef(0);
 
   const stopTracks = useCallback(() => {
+    setFlashOn(false);
+    setFlashSupported(false);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -141,6 +134,9 @@ function CameraCapture({
         return;
       }
       streamRef.current = stream;
+      const videoTrack = stream.getVideoTracks()[0];
+      const capabilities = videoTrack?.getCapabilities?.() as { torch?: boolean } | undefined;
+      setFlashSupported(Boolean(capabilities?.torch));
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => undefined);
@@ -285,13 +281,25 @@ function CameraCapture({
       setRecording(true);
       timerRef.current = window.setInterval(() => {
         setSeconds((current) => {
-          const next = current + 1;
+          const next = current + 0.25;
           if (next >= maxVideoSeconds) stopRecording(false);
           return Math.min(next, maxVideoSeconds);
         });
-      }, 1000);
+      }, 250);
     } catch {
       setError("Não foi possível iniciar a gravação neste navegador. Use a câmera do aparelho abaixo.");
+    }
+  }
+
+  async function toggleFlash() {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !flashOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
+      setFlashOn(next);
+    } catch {
+      setFlashSupported(false);
     }
   }
 
@@ -308,19 +316,12 @@ function CameraCapture({
     onClose();
   }
 
-  return (
-    <div className="camera-layer" role="dialog" aria-modal="true" aria-label={mode === "photo" ? "Tirar foto" : "Gravar vídeo"}>
-      <div className="camera-panel">
-        <header className="camera-head">
-          <div>
-            <strong>{review ? "Confira antes de usar" : mode === "photo" ? "Tirar foto" : "Gravar vídeo"}</strong>
-            <span>{review ? `${review.file.name} · ${formatBytes(review.file.size)}` : facingMode === "environment" ? "Câmera traseira" : "Câmera frontal"}</span>
-          </div>
-          <button type="button" className="camera-icon-btn" onClick={onClose} disabled={recording} aria-label="Fechar câmera">
-            <Icon name="close" />
-          </button>
-        </header>
+  const progress = Math.min(1, seconds / Math.max(1, maxVideoSeconds));
+  const ring = 2 * Math.PI * 34;
 
+  return (
+    <div className={`camera-layer${embedded ? " embedded" : ""}`} role="dialog" aria-modal="true" aria-label={mode === "photo" ? "Tirar foto" : "Gravar vídeo"}>
+      <div className="camera-panel">
         <div className="camera-stage">
           {review ? (
             review.file.type.startsWith("video/")
@@ -336,73 +337,128 @@ function CameraCapture({
                 muted
                 playsInline
               />
-              {starting && <div className="camera-overlay-message">Abrindo a câmera...</div>}
-              {recording && (
-                <div className="camera-recording" aria-live="polite">
-                  <span /> {formatTimer(seconds)} / {formatTimer(maxVideoSeconds)}
+              {starting && !error && <div className="camera-overlay-message">Abrindo a câmera…</div>}
+            </>
+          )}
+          <div className="camera-shade top" aria-hidden="true" />
+          <div className="camera-shade bottom" aria-hidden="true" />
+        </div>
+
+        <header className="camera-head">
+          <button type="button" className="camera-glass-btn" onClick={onClose} disabled={recording} aria-label="Fechar câmera" title="Fechar câmera">
+            <Icon name="close" />
+          </button>
+          {recording ? (
+            <div className="camera-recording" aria-live="polite">
+              <span /> {formatTimer(Math.floor(seconds))}
+            </div>
+          ) : (
+            <span className="camera-head-title">{review ? "Confira" : mode === "photo" ? "Foto" : "Vídeo"}</span>
+          )}
+          {!review && flashSupported ? (
+            <button
+              type="button"
+              className={`camera-glass-btn${flashOn ? " active" : ""}`}
+              disabled={starting || recording}
+              onClick={() => void toggleFlash()}
+              aria-label={flashOn ? "Desligar flash" : "Ligar flash"}
+              aria-pressed={flashOn}
+            >
+              <Icon name={flashOn ? "flash" : "flashOff"} />
+            </button>
+          ) : (
+            <span className="camera-head-spacer" aria-hidden="true" />
+          )}
+        </header>
+
+        {error && (
+          <div className="camera-error-box" role="alert">
+            <p>{error}</p>
+            <div className="camera-fallbacks">
+              <button type="button" className="btn small" disabled={recording} onClick={() => onFallback(mode)}>
+                <Icon name="camera" size={18} />Câmera do aparelho
+              </button>
+              <button type="button" className="btn secondary small" disabled={recording} onClick={() => onFallback("gallery")}>
+                <Icon name="gallery" size={18} />Galeria
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="camera-bottom">
+          {review ? (
+            <div className="camera-actions review">
+              <button type="button" className="camera-review-btn" onClick={discardReview}>
+                <span><Icon name="trash" /></span>Descartar
+              </button>
+              <button type="button" className="camera-review-btn" onClick={retake}>
+                <span><Icon name="refresh" /></span>Refazer
+              </button>
+              <button type="button" className="camera-review-btn primary" onClick={() => onPick(review.file)}>
+                <span><Icon name="check" /></span>Usar
+              </button>
+            </div>
+          ) : (
+            <>
+              {!hideModeTabs && allowPhoto && allowVideo && (
+                <div className="camera-mode-tabs" role="tablist" aria-label="Modo da câmera">
+                  <button type="button" role="tab" aria-selected={mode === "photo"} className={mode === "photo" ? "active" : ""} disabled={recording} onClick={() => setMode("photo")}>
+                    Foto
+                  </button>
+                  <button type="button" role="tab" aria-selected={mode === "video"} className={mode === "video" ? "active" : ""} disabled={recording} onClick={() => setMode("video")}>
+                    Vídeo
+                  </button>
                 </div>
               )}
+              <div className="camera-controls">
+                <button
+                  type="button"
+                  className="camera-gallery-btn"
+                  disabled={recording}
+                  onClick={() => onFallback("gallery")}
+                  aria-label="Escolher da galeria" title="Escolher da galeria"
+                >
+                  <Icon name="gallery" />
+                </button>
+                <span className="camera-shutter-wrap">
+                  {mode === "video" && (
+                    <svg className="camera-progress-ring" viewBox="0 0 76 76" aria-hidden="true">
+                      <circle cx="38" cy="38" r="34" className="track" />
+                      <circle
+                        cx="38" cy="38" r="34" className="value"
+                        strokeDasharray={ring}
+                        strokeDashoffset={ring * (1 - progress)}
+                      />
+                    </svg>
+                  )}
+                  {mode === "photo" ? (
+                    <button type="button" className="camera-shutter" disabled={starting || Boolean(error)} onClick={capturePhoto} aria-label="Tirar foto" title="Tirar foto">
+                      <span />
+                    </button>
+                  ) : recording ? (
+                    <button type="button" className="camera-shutter recording" onClick={() => stopRecording(false)} aria-label="Parar gravação" title="Parar gravação">
+                      <span />
+                    </button>
+                  ) : (
+                    <button type="button" className="camera-shutter video" disabled={starting || Boolean(error)} onClick={startRecording} aria-label="Começar a gravar vídeo" title="Começar a gravar vídeo">
+                      <span />
+                    </button>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="camera-glass-btn large"
+                  disabled={starting || recording}
+                  onClick={() => setFacingMode((current) => current === "environment" ? "user" : "environment")}
+                  aria-label="Trocar câmera frontal/traseira" title="Trocar câmera frontal/traseira"
+                >
+                  <Icon name="switchCamera" />
+                </button>
+              </div>
+              {footer}
             </>
           )}
         </div>
-
-        {error && <div className="error camera-error" role="alert">{error}</div>}
-
-        {!review && allowPhoto && allowVideo && (
-          <div className="camera-mode-tabs" role="tablist" aria-label="Modo da câmera">
-            <button type="button" className={mode === "photo" ? "active" : ""} disabled={recording} onClick={() => setMode("photo")}>
-              <Icon name="camera" /> Foto
-            </button>
-            <button type="button" className={mode === "video" ? "active" : ""} disabled={recording} onClick={() => setMode("video")}>
-              <Icon name="video" /> Vídeo
-            </button>
-          </div>
-        )}
-
-        {review ? (
-          <div className="camera-actions review">
-            <button type="button" className="btn secondary" onClick={discardReview}><Icon name="trash" /> Descartar</button>
-            <button type="button" className="btn secondary" onClick={retake}><Icon name="refresh" /> Refazer</button>
-            <button type="button" className="btn" onClick={() => onPick(review.file)}><Icon name="check" /> Usar {review.file.type.startsWith("video/") ? "vídeo" : "foto"}</button>
-          </div>
-        ) : (
-          <>
-            <div className="camera-controls">
-              <button
-                type="button"
-                className="camera-side-btn"
-                disabled={starting || recording}
-                onClick={() => setFacingMode((current) => current === "environment" ? "user" : "environment")}
-                aria-label="Trocar câmera frontal/traseira"
-              >
-                <Icon name="switch" />
-                <span>Virar</span>
-              </button>
-              {mode === "photo" ? (
-                <button type="button" className="camera-shutter" disabled={starting || Boolean(error)} onClick={capturePhoto} aria-label="Tirar foto">
-                  <span />
-                </button>
-              ) : recording ? (
-                <button type="button" className="camera-shutter recording" onClick={() => stopRecording(false)} aria-label="Parar gravação">
-                  <span />
-                </button>
-              ) : (
-                <button type="button" className="camera-shutter video" disabled={starting || Boolean(error)} onClick={startRecording} aria-label="Começar a gravar vídeo">
-                  <span />
-                </button>
-              )}
-              <span className="camera-side-spacer" aria-hidden="true" />
-            </div>
-            <div className="camera-fallbacks">
-              <button type="button" className="btn secondary small" disabled={recording} onClick={() => onFallback(mode)}>
-                Câmera do aparelho
-              </button>
-              <button type="button" className="btn secondary small" disabled={recording} onClick={() => onFallback("gallery")}>
-                Galeria
-              </button>
-            </div>
-          </>
-        )}
       </div>
     </div>
   );
@@ -496,25 +552,21 @@ export default function MediaPicker({
 
       <div className="media-picker-actions">
         {allowPhoto && (
-          <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => setCameraMode("photo")}>
-            <Icon name="camera" />
-            <span>Câmera</span>
-            <small>Tirar foto agora</small>
+          <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => setCameraMode("photo")} aria-label="Tirar foto com a câmera">
+            <span className="media-picker-action-icon"><Icon name="camera" /></span>
+            <span className="media-picker-action-label">Câmera</span>
           </button>
         )}
         {allowVideo && (
-          <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => setCameraMode("video")}>
-            <Icon name="video" />
-            <span>Gravar vídeo</span>
-            <small>Até {formatTimer(maxVideoSeconds)}</small>
+          <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => setCameraMode("video")} aria-label={`Gravar vídeo de até ${formatTimer(maxVideoSeconds)}`}>
+            <span className="media-picker-action-icon"><Icon name="video" /></span>
+            <span className="media-picker-action-label">Vídeo</span>
           </button>
         )}
-        <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => galleryRef.current?.click()}>
-          <Icon name="gallery" />
-          <span>Galeria/arquivos</span>
-          <small>{allowPdf ? "Foto, vídeo ou PDF" : "Escolher do aparelho"}</small>
-        </button>
-      </div>
+        <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => galleryRef.current?.click()} aria-label={allowPdf ? "Escolher foto, vídeo ou PDF da galeria" : "Escolher da galeria"}>
+          <span className="media-picker-action-icon"><Icon name="gallery" /></span>
+          <span className="media-picker-action-label">Galeria</span>
+        </button>      </div>
 
       <input
         ref={galleryRef}
@@ -558,33 +610,34 @@ export default function MediaPicker({
       {previews.length > 0 && (
         <div className="media-picker-previews" aria-label="Arquivos selecionados">
           {previews.map(({ file, url }, index) => (
-            <div className="media-picker-preview" key={`${file.name}-${file.lastModified}-${index}`}>
+            <div className="media-picker-preview" key={`${file.name}-${file.lastModified}-${index}`} title={`${file.name} · ${formatBytes(file.size)}`}>
               {url && file.type.startsWith("image/") && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={url} alt={`Prévia de ${file.name}`} />
               )}
-              {url && file.type.startsWith("video/") && <video src={url} controls playsInline preload="metadata" />}
-              {!url && <span className="media-picker-file-icon"><Icon name="file" /></span>}
-              <span className="media-picker-file-meta">
-                <strong>{file.name}</strong>
-                <small>{file.type.startsWith("video/") ? "Vídeo" : file.type.startsWith("image/") ? "Foto" : "Arquivo"} · {formatBytes(file.size)}</small>
-              </span>
+              {url && file.type.startsWith("video/") && (
+                <>
+                  <video src={url} muted playsInline preload="metadata" />
+                  <span className="media-picker-video-badge"><Icon name="video" /></span>
+                </>
+              )}
+              {!url && (
+                <span className="media-picker-file-icon">
+                  <Icon name="file" />
+                  <small>PDF</small>
+                </span>
+              )}
               <button
                 type="button"
-                className="camera-icon-btn"
+                className="media-picker-remove"
                 disabled={disabled}
                 aria-label={`Remover ${file.name}`}
                 onClick={() => onChange(files.filter((_, fileIndex) => fileIndex !== index))}
               >
-                <Icon name="trash" />
+                <Icon name="close" />
               </button>
             </div>
           ))}
-          {files.length > 1 && (
-            <button type="button" className="btn secondary small media-picker-clear" disabled={disabled} onClick={() => onChange([])}>
-              Remover todos
-            </button>
-          )}
         </div>
       )}
 

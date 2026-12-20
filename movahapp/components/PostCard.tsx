@@ -5,6 +5,7 @@ import { getProfiles } from "@/lib/data";
 import { formatMoney, getSupabase, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type CommentRow, type Post, type Profile } from "@/lib/types";
 import { Avatar } from "@/components/ui";
+import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
 interface Props {
   post: Post;
@@ -182,14 +183,17 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
             </div>
           )}
         </div>
-        {isMine ? (
-          <>
-            <button className="icon-btn" onClick={() => setEditing((v) => !v)}>Editar</button>
-            <button className="icon-btn" onClick={deletePost} disabled={busy}>Excluir</button>
-          </>
-        ) : (
-          <button className="icon-btn" onClick={() => onReport("post", post.id)}>Denunciar</button>
-        )}
+        <ActionMenu
+          label="Opções da publicação"
+          items={isMine
+            ? [
+                { icon: "edit", label: editing ? "Fechar edição" : "Editar legenda", onClick: () => setEditing((v) => !v), disabled: busy },
+                { icon: "trash", label: "Excluir publicação", onClick: () => void deletePost(), danger: true, disabled: busy },
+              ]
+            : [
+                { icon: "flag", label: "Denunciar publicação", onClick: () => onReport("post", post.id) },
+              ]}
+        />
       </header>
 
       {media ? (
@@ -204,9 +208,9 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           )}
           {(post.media?.length ?? 0) > 1 && (
             <div className="carousel-controls">
-              <button className="icon-btn" onClick={() => setIndex((v) => (v - 1 + (post.media?.length ?? 1)) % (post.media?.length ?? 1))}>Anterior</button>
+              <IconButton icon="chevronLeft" label="Mídia anterior" onClick={() => setIndex((v) => (v - 1 + (post.media?.length ?? 1)) % (post.media?.length ?? 1))} />
               <span className="badge">{index + 1}/{post.media?.length}</span>
-              <button className="icon-btn" onClick={() => setIndex((v) => (v + 1) % (post.media?.length ?? 1))}>Próxima</button>
+              <IconButton icon="chevronRight" label="Próxima mídia" onClick={() => setIndex((v) => (v + 1) % (post.media?.length ?? 1))} />
             </div>
           )}
         </div>
@@ -216,16 +220,33 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
 
       <div className="post-body">
         <div className="post-actions">
-          <button className={`icon-btn ${liked ? "active" : ""}`} onClick={toggleLike} disabled={busy}>
-            {liked ? "♥ Curtido" : "♡ Curtir"} · {likes}
-          </button>
-          <button className="icon-btn" onClick={toggleComments} disabled={busy}>
-            Comentários · {showComments ? comments.length : post.comments_count ?? 0}
-          </button>
-          <button className="icon-btn" onClick={sharePost} disabled={busy}>Compartilhar · {shares}</button>
-          <button className={`icon-btn ${saved ? "active" : ""}`} onClick={toggleSaved} disabled={busy}>
-            {saved ? "Salvo" : "Salvar"}
-          </button>
+          <IconButton
+            icon="heart"
+            label={liked ? "Descurtir" : "Curtir"}
+            count={likes}
+            active={liked}
+            filled={liked}
+            onClick={toggleLike}
+            disabled={busy}
+          />
+          <IconButton
+            icon="comment"
+            label={showComments ? "Fechar comentários" : "Comentários"}
+            count={showComments ? comments.length : post.comments_count ?? 0}
+            active={showComments}
+            onClick={toggleComments}
+            disabled={busy}
+          />
+          <IconButton icon="share" label="Compartilhar" count={shares} onClick={sharePost} disabled={busy} />
+          <IconButton
+            icon="bookmark"
+            label={saved ? "Remover dos salvos" : "Salvar"}
+            active={saved}
+            filled={saved}
+            className="save-action"
+            onClick={toggleSaved}
+            disabled={busy}
+          />
         </div>
 
         {hasCta && (
@@ -240,7 +261,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
                     : ""}
               </small>
             </span>
-            <span aria-hidden="true">→</span>
+            <Icon name="chevronRight" size={20} />
           </button>
         )}
 
@@ -267,18 +288,23 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
                   <span className="muted small">{timeAgo(comment.created_at)}</span>
                   <div>{comment.body}</div>
                 </div>
-                {(comment.author_id === me.id || isMine || me.role !== "user") && (
-                  <button className="icon-btn" onClick={() => deleteComment(comment)}>Excluir</button>
-                )}
-                {comment.author_id !== me.id && (
-                  <button className="icon-btn" onClick={() => onReport("comment", comment.id)}>Denunciar</button>
-                )}
+                <ActionMenu
+                  label="Opções do comentário"
+                  items={[
+                    ...((comment.author_id === me.id || isMine || me.role !== "user")
+                      ? [{ icon: "trash" as const, label: "Excluir comentário", danger: true, onClick: () => void deleteComment(comment) }]
+                      : []),
+                    ...(comment.author_id !== me.id
+                      ? [{ icon: "flag" as const, label: "Denunciar comentário", onClick: () => onReport("comment", comment.id) }]
+                      : []),
+                  ]}
+                />
               </div>
             ))}
             {post.allow_comments || isMine ? (
               <form className="inline-form" onSubmit={submitComment}>
                 <input value={commentBody} onChange={(e) => setCommentBody(e.target.value)} placeholder="Adicione um comentário..." maxLength={1000} />
-                <button className="btn small" disabled={busy || !commentBody.trim()}>Enviar</button>
+                <IconButton icon="send" label="Enviar comentário" className="comment-send" type="submit" disabled={busy || !commentBody.trim()} />
               </form>
             ) : (
               <p className="muted">Os comentários estão desativados nesta publicação.</p>
