@@ -1,0 +1,2999 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { Avatar, Empty, Loading, Modal } from "@/components/ui";
+import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
+import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
+import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
+import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
+import { logAdminAction } from "@/lib/admin";
+import { isWhatsappSalesActive, purchaseStatusLabel } from "@/lib/commerce";
+import type {
+  CommentRow,
+  FulfillmentStatus,
+  LessonContent,
+  Order,
+  OrderItem,
+  Payment,
+  PlatformSettings,
+  Post,
+  Product,
+  ProductCategory,
+  ProductVariant,
+  Profile,
+  ProgramLesson,
+  ProgramModule,
+  ReportRow,
+  Story,
+  TrainingProgram,
+} from "@/lib/types";
+
+export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "programs" | "products" | "orders" | "reports" | "audit";
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "Algo não saiu como esperado.";
+}
+
+export default function AdminPanel({
+  me,
+  section,
+  onSectionChange,
+  globalQuery,
+  onNotice,
+  onError,
+  onOpenProfile,
+}: {
+  me: Profile;
+  section: AdminSection;
+  onSectionChange: (section: AdminSection) => void;
+  globalQuery: string;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+  onOpenProfile: (id: string) => void;
+}) {
+  const isAdmin = me.role === "admin";
+  const tab = section;
+  const setTab = onSectionChange;
+  const [reports, setReports] = useState<ReportRow[]>([]);
+  const [programs, setPrograms] = useState<TrainingProgram[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [officialPosts, setOfficialPosts] = useState<Post[]>([]);
+  const [contentPosts, setContentPosts] = useState<Post[]>([]);
+  const [contentStories, setContentStories] = useState<Story[]>([]);
+  const [contentComments, setContentComments] = useState<CommentRow[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [salesSettings, setSalesSettings] = useState<PlatformSettings | null>(null);
+  const [editingUser, setEditingUser] = useState<Profile | null>(null);
+  const [userForm, setUserForm] = useState({
+    username: "", display_name: "", bio: "", website: "", fitness_goal: "",
+    is_private: false, role: "user" as Profile["role"], is_suspended: false,
+  });
+  const [deletingUser, setDeletingUser] = useState<Profile | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [reportsView, setReportsView] = useState<"kanban" | "list">("kanban");
+
+  const load = useCallback(async () => {
+    try {
+      const supabase = getSupabase();
+      if (isAdmin) await supabase.rpc("expire_manual_pix_requests");
+      const [
+        reportRows,
+        programRows,
+        productRows,
+        categoryResult,
+        officialRows,
+        allPostRows,
+        storyResult,
+        commentResult,
+        orderResult,
+        paymentResult,
+        settingsResult,
+      ] = await Promise.all([
+        loadReports(300),
+        isAdmin ? loadPrograms(me.id) : Promise.resolve([]),
+        isAdmin ? loadProducts() : Promise.resolve([]),
+        isAdmin
+          ? supabase.from("product_categories").select("*").order("position")
+          : Promise.resolve({ data: [], error: null }),
+        isAdmin
+          ? supabase.from("posts").select("*").eq("is_official", true)
+            .order("is_pinned", { ascending: false })
+            .order("promotion_priority", { ascending: false })
+            .order("created_at", { ascending: false })
+            .limit(100)
+            .then(async ({ data, error }) => {
+              if (error) throw error;
+              return hydratePosts((data ?? []) as Post[], me.id);
+            })
+          : Promise.resolve([]),
+        supabase.from("posts").select("*").order("created_at", { ascending: false }).limit(100)
+          .then(async ({ data, error }) => {
+            if (error) throw error;
+            return hydratePosts((data ?? []) as Post[], me.id);
+          }),
+        supabase.from("stories").select("*").order("created_at", { ascending: false }).limit(100),
+        supabase.from("comments").select("*").order("created_at", { ascending: false }).limit(100),
+        isAdmin
+          ? supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(300)
+          : Promise.resolve({ data: [], error: null }),
+        isAdmin
+          ? supabase.from("payments").select("*").order("created_at", { ascending: false }).limit(300)
+          : Promise.resolve({ data: [], error: null }),
+        isAdmin
+          ? supabase.from("platform_settings")
+            .select("id,sales_whatsapp_number,sales_whatsapp_display_name,pix_instructions,sales_whatsapp_enabled,created_at,updated_at")
+            .order("created_at").limit(1).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      if (categoryResult.error) throw categoryResult.error;
+      if (storyResult.error) throw storyResult.error;
+      if (commentResult.error) throw commentResult.error;
+      if (orderResult.error) throw orderResult.error;
+      if (paymentResult.error) throw paymentResult.error;
+
+      const storyRows = (storyResult.data ?? []) as Story[];
+      const commentRows = (commentResult.data ?? []) as CommentRow[];
+      const orderRows = (orderResult.data ?? []) as Order[];
+      const paymentRows = (paymentResult.data ?? []) as Payment[];
+
+      const [storyAuthors, storyUrls, commentAuthors, buyerProfiles, orderItemsResult, paymentProgramsResult] = await Promise.all([
+        getProfiles(storyRows.map((story) => story.author_id)),
+        signedUrls("story-media", storyRows.map((story) => story.storage_path)),
+        getProfiles(commentRows.map((comment) => comment.author_id)),
+        getProfiles([
+          ...orderRows.map((order) => order.user_id ?? ""),
+          ...paymentRows.map((payment) => payment.user_id ?? ""),
+        ]),
+        orderRows.length
+          ? supabase.from("order_items").select("*").in("order_id", orderRows.map((order) => order.id)).order("created_at")
+          : Promise.resolve({ data: [], error: null }),
+        paymentRows.some((payment) => payment.program_id)
+          ? supabase.from("training_programs").select("id,title")
+            .in("id", [...new Set(paymentRows.map((payment) => payment.program_id).filter(Boolean) as string[])])
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (orderItemsResult.error) throw orderItemsResult.error;
+      if (paymentProgramsResult.error) throw paymentProgramsResult.error;
+
+      const hydratedPayments = paymentRows.map((payment) => ({
+        ...payment,
+        buyer: payment.user_id ? buyerProfiles.get(payment.user_id) ?? null : null,
+        program: (paymentProgramsResult.data ?? []).find(
+          (program: { id: string }) => program.id === payment.program_id,
+        ) ?? null,
+      }));
+
+      setReports(reportRows);
+      setPrograms(programRows);
+      setProducts(productRows);
+      setCategories((categoryResult.data ?? []) as ProductCategory[]);
+      setOfficialPosts(officialRows);
+      setContentPosts(allPostRows);
+      setContentStories(storyRows.map((story) => ({
+        ...story,
+        author: storyAuthors.get(story.author_id),
+        url: storyUrls.get(story.storage_path) ?? null,
+      })));
+      setContentComments(commentRows.map((comment) => ({
+        ...comment,
+        author: commentAuthors.get(comment.author_id),
+      })));
+      setPayments(hydratedPayments);
+      setSalesSettings((settingsResult.data as PlatformSettings | null) ?? null);
+      setOrders(orderRows.map((order) => ({
+        ...order,
+        fulfillment_status: order.fulfillment_status ?? "not_started",
+        buyer: order.user_id ? buyerProfiles.get(order.user_id) ?? null : null,
+        items: ((orderItemsResult.data ?? []) as OrderItem[]).filter((item) => item.order_id === order.id),
+        payments: hydratedPayments.filter((payment) => payment.order_id === order.id),
+      })));
+
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin, me.id, onError]);
+
+  // Busca de dados no Supabase ao montar; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  async function logAction(
+    action: string,
+    targetType: string,
+    targetId: string,
+    details: Record<string, unknown> = {},
+  ) {
+    await logAdminAction(me.id, action, targetType, targetId, details);
+  }
+
+  async function updateReport(report: ReportRow, status: ReportRow["status"]) {
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("reports").update({
+        status,
+        reviewed_by: me.id,
+        reviewed_at: new Date().toISOString(),
+      }).eq("id", report.id);
+      if (error) throw error;
+      await logAction(`report_${status}`, report.target_type, report.target_id, { report_id: report.id });
+      onNotice("Denúncia atualizada.");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteReportedContent(report: ReportRow) {
+    const tableByType: Record<string, string> = {
+      post: "posts",
+      comment: "comments",
+      story: "stories",
+      message: "messages",
+    };
+    const table = tableByType[report.target_type];
+    if (!table) {
+      onError("Este tipo de alvo não pode ser excluído por aqui. Use a aba Conteúdo, suspender perfil ou alterar o status do programa/produto.");
+      return;
+    }
+    if (!window.confirm("Excluir definitivamente o conteúdo denunciado?")) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      let storageBucket = "";
+      let storagePaths: string[] = [];
+      if (report.target_type === "post") {
+        const { data } = await supabase.from("post_media").select("storage_path").eq("post_id", report.target_id);
+        storageBucket = "post-media";
+        storagePaths = (data ?? []).map((item: { storage_path: string }) => item.storage_path);
+      } else if (report.target_type === "story") {
+        const { data } = await supabase.from("stories").select("storage_path").eq("id", report.target_id).maybeSingle();
+        storageBucket = "story-media";
+        storagePaths = data?.storage_path ? [data.storage_path] : [];
+      }
+
+      const { error } = await supabase.from(table).delete().eq("id", report.target_id);
+      if (error) throw error;
+      if (storageBucket && storagePaths.length) {
+        await supabase.storage.from(storageBucket).remove(storagePaths);
+      }
+      await logAction("delete_reported_content", report.target_type, report.target_id, { report_id: report.id });
+      await updateReport(report, "resolved");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateUser(user: Profile, patch: Partial<Profile>, action = "update_user") {
+    if (!isAdmin) return;
+    if (user.id === me.id && (patch.role !== undefined || patch.is_suspended !== undefined)) {
+      onError("Você não pode alterar o próprio papel ou suspender a própria conta.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("profiles").update(patch).eq("id", user.id);
+      if (error) throw error;
+      await logAction(action, "profile", user.id, {
+        username: user.username,
+        changed_fields: Object.keys(patch),
+        role: patch.role,
+        is_suspended: patch.is_suspended,
+      });
+      onNotice(`Usuário @${patch.username ?? user.username} atualizado.`);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEditUser(user: Profile) {
+    setEditingUser(user);
+    setUserForm({
+      username: user.username,
+      display_name: user.display_name,
+      bio: user.bio,
+      website: user.website ?? "",
+      fitness_goal: user.fitness_goal ?? "",
+      is_private: user.is_private,
+      role: user.role,
+      is_suspended: user.is_suspended,
+    });
+  }
+
+  async function saveUser(event: FormEvent) {
+    event.preventDefault();
+    if (!editingUser) return;
+    const patch: Partial<Profile> = {
+      username: userForm.username.trim().toLowerCase().replace(/^@/, ""),
+      display_name: userForm.display_name.trim(),
+      bio: userForm.bio,
+      website: userForm.website.trim() || null,
+      fitness_goal: userForm.fitness_goal.trim() || null,
+      is_private: userForm.is_private,
+    };
+    if (editingUser.id !== me.id) {
+      patch.role = userForm.role;
+      patch.is_suspended = userForm.is_suspended;
+    }
+    await updateUser(editingUser, patch, "admin_edit_user");
+    setEditingUser(null);
+  }
+
+  async function deleteUser(event: FormEvent) {
+    event.preventDefault();
+    if (!deletingUser || !isAdmin) return;
+    if (deleteConfirmation.trim().replace(/^@/, "") !== deletingUser.username) {
+      onError("Digite exatamente o nome de usuário para confirmar.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data: sessionData, error: sessionError } = await getSupabase().auth.getSession();
+      if (sessionError) throw sessionError;
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sua sessão expirou. Entre novamente.");
+
+      const response = await fetch(`/api/admin/users/${deletingUser.id}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          confirmationUsername: deleteConfirmation,
+          reason: deleteReason,
+        }),
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        error?: string;
+        warnings?: string[];
+      };
+      if (!response.ok) {
+        throw new Error(payload.error || "Não foi possível excluir o usuário.");
+      }
+      onNotice(
+        payload.warnings?.length
+          ? `Usuário @${deletingUser.username} excluído. Avisos: ${payload.warnings.join(" ")}`
+          : `Usuário @${deletingUser.username} excluído definitivamente.`,
+      );
+      setDeletingUser(null);
+      setDeleteConfirmation("");
+      setDeleteReason("");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const visibleReports = reports.filter((report) => {
+    const query = globalQuery.trim().toLowerCase().replace(/^@/, "");
+    if (!query) return true;
+    return [
+      report.id, report.reason, report.details, report.target_type, report.target_id,
+      report.status, report.reporter?.username, report.reporter?.display_name,
+    ].some((value) => value?.toLowerCase().includes(query));
+  });
+
+  function exportOrdersCsv() {
+    downloadCsv(
+      `movah-pedidos-pix-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["tipo", "codigo", "comprador", "status", "operacao", "valor_centavos", "moeda", "criado_em", "confirmado_em"],
+      [
+        ...orders.map((order) => [
+          "pedido_loja", order.request_code, order.buyer?.username, order.status,
+          order.fulfillment_status, order.total_cents, order.currency, order.created_at, order.confirmed_at,
+        ]),
+        ...payments.map((payment) => [
+          payment.program_id ? "solicitacao_programa" : "pagamento_pedido",
+          payment.request_code, payment.buyer?.username, payment.status,
+          payment.provider, payment.amount_cents, payment.currency, payment.created_at, payment.confirmed_at,
+        ]),
+      ],
+    );
+    onNotice(`CSV de pedidos/Pix exportado com ${orders.length + payments.length} linhas carregadas.`);
+  }
+
+  return (
+    <div className="list admin-panel-content">
+      {loading && tab !== "dashboard" && tab !== "users" && tab !== "audit" && (
+        <Loading text="Carregando área administrativa..." />
+      )}
+
+      {isAdmin && tab === "dashboard" && (
+        <AdminDashboard
+          onNavigate={setTab}
+          onOpenUser={onOpenProfile}
+          onError={onError}
+        />
+      )}
+
+      {!loading && isAdmin && tab === "official" && (
+        <AdminOfficialPosts
+          me={me}
+          globalQuery={globalQuery}
+          posts={officialPosts}
+          programs={programs}
+          products={products}
+          reload={load}
+          onNotice={onNotice}
+          onError={onError}
+        />
+      )}
+
+      {!loading && tab === "content" && (
+        <AdminContent
+          me={me}
+          globalQuery={globalQuery}
+          posts={contentPosts}
+          stories={contentStories}
+          comments={contentComments}
+          reload={load}
+          onOpenProfile={onOpenProfile}
+          onNotice={onNotice}
+          onError={onError}
+        />
+      )}
+
+      {!loading && tab === "reports" && (
+        <div className="list">
+          <div className="row admin-view-toggle" role="tablist" aria-label="Visualização das denúncias">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportsView === "kanban"}
+              className={reportsView === "kanban" ? "btn small" : "btn secondary small"}
+              onClick={() => setReportsView("kanban")}
+            >
+              Kanban
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportsView === "list"}
+              className={reportsView === "list" ? "btn small" : "btn secondary small"}
+              onClick={() => setReportsView("list")}
+            >
+              Lista
+            </button>
+            <span className="muted small">No computador, arraste os cards. No celular, use “Mover para”.</span>
+          </div>
+
+          {reportsView === "kanban" ? (
+            <AdminReportsKanban
+              reports={reports}
+              globalQuery={globalQuery}
+              busy={busy}
+              onUpdate={updateReport}
+              onDeleteContent={deleteReportedContent}
+              onOpenProfile={onOpenProfile}
+              onOpenContent={() => setTab("content")}
+            />
+          ) : (
+            <section className="list">
+              {visibleReports.length === 0 && <Empty title="Nenhuma denúncia neste filtro"><p>Denúncias dos usuários aparecerão aqui. Limpe a busca global para ver todas.</p></Empty>}
+              {visibleReports.map((report) => (
+                <article className="card panel" key={report.id}>
+                  <div className="row" style={{ flexWrap: "wrap" }}>
+                    <strong>{report.reason}</strong>
+                    <span className="badge">{report.target_type}</span>
+                    <span className="badge green">{report.status}</span>
+                    <span className="muted small">{timeAgo(report.created_at)} · por @{report.reporter?.username ?? "usuario"}</span>
+                  </div>
+                  <p className="muted small">Alvo: {report.target_id}</p>
+                  {report.details && <p>{report.details}</p>}
+                  <div className="row" style={{ flexWrap: "wrap" }}>
+                    <button className="btn secondary small" disabled={busy} onClick={() => void updateReport(report, "reviewing")}>Em análise</button>
+                    <button className="btn small" disabled={busy} onClick={() => void updateReport(report, "resolved")}>Resolver</button>
+                    <button className="btn secondary small" disabled={busy} onClick={() => void updateReport(report, "dismissed")}>Descartar</button>
+                    {["post", "comment", "story", "message"].includes(report.target_type) && (
+                      <button className="btn danger small" disabled={busy} onClick={() => void deleteReportedContent(report)}>Excluir conteúdo</button>
+                    )}
+                    {report.target_type === "profile" && (
+                      <button className="icon-btn" onClick={() => onOpenProfile(report.target_id)}>Ver perfil</button>
+                    )}
+                    {["post", "comment", "story"].includes(report.target_type) && (
+                      <button className="icon-btn" onClick={() => setTab("content")}>Abrir em Conteúdo</button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+        </div>
+      )}
+
+      {isAdmin && tab === "users" && (
+        <AdminUserDirectory
+          me={me}
+          globalQuery={globalQuery}
+          busy={busy}
+          onOpenProfile={onOpenProfile}
+          onEditUser={startEditUser}
+          onDeleteUser={(user) => {
+            setDeletingUser(user);
+            setDeleteConfirmation("");
+            setDeleteReason("");
+          }}
+          onUpdateUser={updateUser}
+          onError={onError}
+          onNotice={onNotice}
+        />
+      )}
+
+      {tab === "audit" && (
+        <AdminActivityFeed
+          isAdmin={isAdmin}
+          globalQuery={globalQuery}
+          onOpenUser={onOpenProfile}
+          onError={onError}
+          onNotice={onNotice}
+        />
+      )}
+
+      {!loading && isAdmin && tab === "programs" && (
+        <AdminPrograms me={me} globalQuery={globalQuery} programs={programs} reload={load} onNotice={onNotice} onError={onError} />
+      )}
+      {!loading && isAdmin && tab === "products" && (
+        <AdminProducts me={me} globalQuery={globalQuery} products={products} categories={categories} reload={load} onNotice={onNotice} onError={onError} />
+      )}
+
+      {!loading && isAdmin && (tab === "orders" || tab === "crm") && (
+        <>
+          <div className="row admin-orders-toolbar">
+            <div className="grow">
+              <h2>{tab === "crm" ? "CRM / Funil comercial" : "Pedidos e Pix manual"}</h2>
+              <p className="muted small">
+                {tab === "crm"
+                  ? "Kanban de vendas do WhatsApp Business. Confirmar Pix continua exigindo conferir o dinheiro na conta."
+                  : "Confirme somente depois de conferir o Pix na conta."}
+              </p>
+            </div>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={tab === "crm" ? "btn small" : "btn secondary small"}
+                onClick={() => setTab("crm")}
+              >
+                Kanban CRM
+              </button>
+              <button
+                type="button"
+                className={tab === "orders" ? "btn small" : "btn secondary small"}
+                onClick={() => setTab("orders")}
+              >
+                Lista e configuração
+              </button>
+              <button className="btn secondary small" onClick={exportOrdersCsv}>Exportar CSV</button>
+            </div>
+          </div>
+          <AdminOrders
+            me={me}
+            view={tab === "crm" ? "crm" : "orders"}
+            globalQuery={globalQuery}
+            orders={orders}
+            payments={payments}
+            settings={salesSettings}
+            reload={load}
+            onNavigate={setTab}
+            onNotice={onNotice}
+            onError={onError}
+          />
+        </>
+      )}
+
+      {editingUser && (
+        <Modal title={`Editar @${editingUser.username}`} onClose={() => setEditingUser(null)} wide>
+          <form className="form" onSubmit={saveUser}>
+            <div className="form-row">
+              <label>Nome de usuário
+                <input required pattern="[a-z0-9_.]{3,30}" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} />
+              </label>
+              <label>Nome exibido
+                <input required maxLength={80} value={userForm.display_name} onChange={(e) => setUserForm({ ...userForm, display_name: e.target.value })} />
+              </label>
+            </div>
+            <label>Bio<textarea rows={4} maxLength={300} value={userForm.bio} onChange={(e) => setUserForm({ ...userForm, bio: e.target.value })} /></label>
+            <div className="form-row">
+              <label>Site<input type="url" value={userForm.website} onChange={(e) => setUserForm({ ...userForm, website: e.target.value })} placeholder="https://..." /></label>
+              <label>Meta fitness<input maxLength={120} value={userForm.fitness_goal} onChange={(e) => setUserForm({ ...userForm, fitness_goal: e.target.value })} /></label>
+            </div>
+            <div className="form-row">
+              <label>Papel
+                <select
+                  value={userForm.role}
+                  disabled={editingUser.id === me.id}
+                  onChange={(e) => setUserForm({ ...userForm, role: e.target.value as Profile["role"] })}
+                >
+                  <option value="user">Usuário</option>
+                  <option value="moderator">Moderador</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </label>
+              <label className="checkbox">
+                <input type="checkbox" checked={userForm.is_private} onChange={(e) => setUserForm({ ...userForm, is_private: e.target.checked })} />
+                Perfil privado
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={userForm.is_suspended}
+                  disabled={editingUser.id === me.id}
+                  onChange={(e) => setUserForm({ ...userForm, is_suspended: e.target.checked })}
+                />
+                Conta suspensa
+              </label>
+            </div>
+            <div className="row">
+              <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar usuário"}</button>
+              <button type="button" className="btn secondary" onClick={() => setEditingUser(null)}>Cancelar</button>
+              <button type="button" className="btn secondary" onClick={() => { setEditingUser(null); onOpenProfile(editingUser.id); }}>Ver perfil</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {deletingUser && (
+        <Modal title={`Excluir @${deletingUser.username} definitivamente`} onClose={() => setDeletingUser(null)} wide>
+          <form className="form" onSubmit={deleteUser}>
+            <div className="error">
+              Esta ação exclui a conta do Supabase Auth e os dados relacionados em cascata:
+              perfil, publicações, stories, mensagens, evolução, matrículas e carrinho.
+              Pedidos, pagamentos, programas, produtos e auditoria comerciais são preservados
+              de forma anonimizada quando existirem. Não há desfazer.
+            </div>
+            <p className="muted">
+              A exclusão só funciona com <code>SUPABASE_SERVICE_ROLE_KEY</code> configurada
+              somente no servidor. Se ela não estiver configurada, nada será excluído.
+            </p>
+            <label>
+              Digite exatamente <strong>{deletingUser.username}</strong> para confirmar
+              <input
+                required
+                autoComplete="off"
+                value={deleteConfirmation}
+                onChange={(e) => setDeleteConfirmation(e.target.value)}
+                placeholder={deletingUser.username}
+              />
+            </label>
+            <label>
+              Motivo administrativo (opcional, fica na auditoria)
+              <textarea rows={3} maxLength={500} value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} />
+            </label>
+            <div className="row">
+              <button
+                className="btn danger"
+                disabled={busy || deleteConfirmation.trim().replace(/^@/, "") !== deletingUser.username}
+              >
+                {busy ? "Excluindo..." : "Excluir usuário definitivamente"}
+              </button>
+              <button type="button" className="btn secondary" disabled={busy} onClick={() => setDeletingUser(null)}>Cancelar</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function toDateTimeLocal(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+function officialStatus(post: Post): "active" | "scheduled" | "ended" {
+  const now = Date.now();
+  if (post.promotion_starts_at && new Date(post.promotion_starts_at).getTime() > now) return "scheduled";
+  if (post.promotion_ends_at && new Date(post.promotion_ends_at).getTime() <= now) return "ended";
+  return "active";
+}
+
+function AdminOfficialPosts({
+  me, globalQuery, posts, programs, products, reload, onNotice, onError,
+}: {
+  me: Profile;
+  globalQuery: string;
+  posts: Post[];
+  programs: TrainingProgram[];
+  products: Product[];
+  reload: () => Promise<void>;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [editing, setEditing] = useState<Post | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState(globalQuery);
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "scheduled" | "ended">("all");
+  // Sincroniza o filtro local com a busca global do topo do Admin.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { setSearch(globalQuery); }, [globalQuery]);
+  const [form, setForm] = useState({
+    post_type: "feed" as Post["post_type"],
+    caption: "",
+    location: "",
+    allow_comments: true,
+    is_pinned: false,
+    promotion_priority: "50",
+    promotion_starts_at: "",
+    promotion_ends_at: "",
+    cta_target: "",
+    cta_label: "",
+  });
+
+  const publishedPrograms = programs.filter((program) => program.status === "published");
+  const activeProducts = products.filter((product) => product.status === "active");
+  const visible = posts.filter((post) =>
+    (statusFilter === "all" || officialStatus(post) === statusFilter)
+    && `${post.caption} ${post.location ?? ""} ${post.cta_program?.title ?? ""} ${post.cta_product?.name ?? ""}`
+      .toLowerCase().includes(search.toLowerCase()),
+  );
+
+  function startEdit(post?: Post) {
+    setEditing(post ?? null);
+    setFiles([]);
+    setForm(post ? {
+      post_type: post.post_type,
+      caption: post.caption,
+      location: post.location ?? "",
+      allow_comments: post.allow_comments,
+      is_pinned: post.is_pinned,
+      promotion_priority: String(post.promotion_priority),
+      promotion_starts_at: toDateTimeLocal(post.promotion_starts_at),
+      promotion_ends_at: toDateTimeLocal(post.promotion_ends_at),
+      cta_target: post.cta_program_id
+        ? `program:${post.cta_program_id}`
+        : post.cta_product_id
+          ? `product:${post.cta_product_id}`
+          : "",
+      cta_label: post.cta_label ?? "",
+    } : {
+      post_type: "feed",
+      caption: "",
+      location: "",
+      allow_comments: true,
+      is_pinned: false,
+      promotion_priority: "50",
+      promotion_starts_at: "",
+      promotion_ends_at: "",
+      cta_target: "",
+      cta_label: "",
+    });
+  }
+
+  function payload() {
+    const [ctaType, ctaId] = form.cta_target.split(":");
+    return {
+      caption: form.caption,
+      location: form.location.trim() || null,
+      allow_comments: form.allow_comments,
+      is_official: true,
+      is_pinned: form.is_pinned,
+      promotion_priority: Math.min(100, Math.max(0, Number(form.promotion_priority) || 0)),
+      promotion_starts_at: form.promotion_starts_at ? new Date(form.promotion_starts_at).toISOString() : null,
+      promotion_ends_at: form.promotion_ends_at ? new Date(form.promotion_ends_at).toISOString() : null,
+      cta_label: form.cta_target ? form.cta_label.trim() || null : null,
+      cta_program_id: ctaType === "program" ? ctaId : null,
+      cta_product_id: ctaType === "product" ? ctaId : null,
+    };
+  }
+
+  async function uploadMedia(postId: string, startPosition: number) {
+    const supabase = getSupabase();
+    const uploadedPaths: string[] = [];
+    try {
+      for (const [offset, file] of files.entries()) {
+        const path = `${me.id}/${postId}/${safeFileName(file.name)}`;
+        const { error: uploadError } = await supabase.storage
+          .from("post-media")
+          .upload(path, file, { contentType: file.type });
+        if (uploadError) throw uploadError;
+        uploadedPaths.push(path);
+        const { error: mediaError } = await supabase.from("post_media").insert({
+          post_id: postId,
+          storage_path: path,
+          media_type: file.type.startsWith("video/") ? "video" : "image",
+          position: startPosition + offset,
+        });
+        if (mediaError) throw mediaError;
+      }
+    } catch (err) {
+      if (uploadedPaths.length) await supabase.storage.from("post-media").remove(uploadedPaths);
+      throw err;
+    }
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!editing && files.length === 0) {
+      onError("Selecione pelo menos uma foto ou vídeo para a publicação oficial.");
+      return;
+    }
+    if (form.post_type === "reel" && files.some((file) => !file.type.startsWith("video/"))) {
+      onError("Vídeo curto oficial precisa ser um arquivo de vídeo.");
+      return;
+    }
+    if (form.promotion_starts_at && form.promotion_ends_at
+      && new Date(form.promotion_ends_at) <= new Date(form.promotion_starts_at)) {
+      onError("O fim da divulgação precisa ser depois do início.");
+      return;
+    }
+
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      if (editing) {
+        const { error } = await supabase.from("posts").update(payload()).eq("id", editing.id);
+        if (error) throw error;
+        if (files.length) {
+          const nextPosition = Math.max(-1, ...(editing.media ?? []).map((media) => media.position)) + 1;
+          await uploadMedia(editing.id, nextPosition);
+        }
+        await logAdminAction(me.id, "update_official_post", "post", editing.id, {
+          post_type: editing.post_type,
+          added_media: files.length,
+        });
+        onNotice("Publicação oficial atualizada.");
+      } else {
+        const { data: post, error } = await supabase.from("posts").insert({
+          ...payload(),
+          author_id: me.id,
+          post_type: form.post_type,
+        }).select("*").single();
+        if (error) throw error;
+        try {
+          await uploadMedia(post.id, 0);
+        } catch (err) {
+          await supabase.from("posts").delete().eq("id", post.id);
+          throw err;
+        }
+        await logAdminAction(me.id, "create_official_post", "post", post.id, {
+          post_type: form.post_type,
+          media_count: files.length,
+          cta_program_id: payload().cta_program_id,
+          cta_product_id: payload().cta_product_id,
+        });
+        onNotice("Publicação oficial criada. Ela aparece para todos durante o período ativo.");
+      }
+      startEdit(undefined);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateOfficial(post: Post, patch: Partial<Post>, action: string, message: string) {
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("posts").update(patch).eq("id", post.id);
+      if (error) throw error;
+      await logAdminAction(me.id, action, "post", post.id, { patch });
+      onNotice(message);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(post: Post) {
+    if (!window.confirm("Excluir definitivamente esta publicação oficial e suas mídias?")) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const paths = post.media?.map((media) => media.storage_path) ?? [];
+      const { error } = await supabase.from("posts").delete().eq("id", post.id);
+      if (error) throw error;
+      if (paths.length) await supabase.storage.from("post-media").remove(paths);
+      await logAdminAction(me.id, "delete_official_post", "post", post.id, {
+        caption: post.caption.slice(0, 160),
+        post_type: post.post_type,
+      });
+      if (editing?.id === post.id) startEdit(undefined);
+      onNotice("Publicação oficial excluída.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMedia(post: Post, mediaId: string, storagePath: string) {
+    if ((post.media?.length ?? 0) <= 1) {
+      onError("A publicação precisa manter pelo menos uma mídia. Exclua a publicação inteira se necessário.");
+      return;
+    }
+    if (!window.confirm("Excluir esta mídia da publicação oficial?")) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.from("post_media").delete().eq("id", mediaId);
+      if (error) throw error;
+      await supabase.storage.from("post-media").remove([storagePath]);
+      await logAdminAction(me.id, "delete_official_post_media", "post", post.id, { media_id: mediaId });
+      onNotice("Mídia removida.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const statusLabels = { active: "Ativa para todos", scheduled: "Agendada", ended: "Encerrada" };
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h2>{editing ? "Editar publicação oficial" : "Nova publicação oficial para todos"}</h2>
+        <p className="muted">
+          Durante o período ativo, ela entra no feed de todos os usuários, mesmo de quem não segue você.
+          Vídeos curtos oficiais também são priorizados na aba de vídeos. Use o CTA para divulgar um programa ou produto real.
+        </p>
+        <form className="form" onSubmit={save}>
+          <div className="tabs" role="tablist" aria-label="Tipo da publicação oficial">
+            <button
+              type="button"
+              className={form.post_type === "feed" ? "active" : ""}
+              disabled={Boolean(editing)}
+              onClick={() => setForm({ ...form, post_type: "feed" })}
+            >
+              Foto / carrossel
+            </button>
+            <button
+              type="button"
+              className={form.post_type === "reel" ? "active" : ""}
+              disabled={Boolean(editing)}
+              onClick={() => setForm({ ...form, post_type: "reel" })}
+            >
+              Vídeo curto
+            </button>
+          </div>
+          <label>
+            {editing ? "Adicionar mídia (opcional)" : form.post_type === "reel" ? "Vídeo" : "Fotos e vídeos"}
+            <input
+              type="file"
+              accept={form.post_type === "reel" ? "video/*" : "image/*,video/*"}
+              multiple={form.post_type === "feed"}
+              onChange={(e) => setFiles([...(e.target.files ?? [])])}
+            />
+          </label>
+          {files.length > 0 && <p className="muted small">{files.map((file) => file.name).join(", ")}</p>}
+          <label>Legenda
+            <textarea rows={5} maxLength={2200} value={form.caption} onChange={(e) => setForm({ ...form, caption: e.target.value })} placeholder="Divulgue o projeto, programa ou produto..." />
+          </label>
+          <div className="form-row">
+            <label>Localização<input maxLength={120} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></label>
+            <label>Prioridade (0 a 100)
+              <input type="number" min={0} max={100} value={form.promotion_priority} onChange={(e) => setForm({ ...form, promotion_priority: e.target.value })} />
+            </label>
+            <label>Início da divulgação
+              <input type="datetime-local" value={form.promotion_starts_at} onChange={(e) => setForm({ ...form, promotion_starts_at: e.target.value })} />
+            </label>
+            <label>Fim da divulgação
+              <input type="datetime-local" value={form.promotion_ends_at} onChange={(e) => setForm({ ...form, promotion_ends_at: e.target.value })} />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>Botão de ação (CTA)
+              <select value={form.cta_target} onChange={(e) => setForm({ ...form, cta_target: e.target.value })}>
+                <option value="">Sem CTA</option>
+                <optgroup label="Programas publicados">
+                  {publishedPrograms.map((program) => (
+                    <option key={program.id} value={`program:${program.id}`}>{program.title}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Produtos ativos">
+                  {activeProducts.map((product) => (
+                    <option key={product.id} value={`product:${product.id}`}>{product.name}</option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+            <label>Texto do botão
+              <input maxLength={60} value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} placeholder="Ex.: Participar do desafio" disabled={!form.cta_target} />
+            </label>
+          </div>
+          {publishedPrograms.length === 0 && activeProducts.length === 0 && (
+            <p className="muted small">Publique um programa ou ative um produto para poder ligar um CTA.</p>
+          )}
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <label className="checkbox">
+              <input type="checkbox" checked={form.is_pinned} onChange={(e) => setForm({ ...form, is_pinned: e.target.checked })} />
+              Fixar no topo do feed
+            </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={form.allow_comments} onChange={(e) => setForm({ ...form, allow_comments: e.target.checked })} />
+              Permitir comentários
+            </label>
+          </div>
+          <div className="row">
+            <button className="btn" disabled={busy}>{busy ? "Salvando..." : editing ? "Salvar oficial" : "Publicar para todos"}</button>
+            {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
+          </div>
+        </form>
+      </section>
+
+      <section className="card panel">
+        <div className="form-row">
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar publicação oficial" />
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
+            <option value="all">Todas</option>
+            <option value="active">Ativas</option>
+            <option value="scheduled">Agendadas</option>
+            <option value="ended">Encerradas</option>
+          </select>
+        </div>
+      </section>
+
+      <section className="list">
+        {visible.length === 0 && (
+          <Empty title="Nenhuma publicação oficial">
+            <p>Crie a primeira divulgação para aparecer no feed de todos.</p>
+          </Empty>
+        )}
+        {visible.map((post) => {
+          const status = officialStatus(post);
+          const firstMedia = post.media?.[0];
+          return (
+            <article className="card panel admin-content-card" key={post.id}>
+              <div className="admin-thumb">
+                {firstMedia?.url && firstMedia.media_type === "image" ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={firstMedia.url} alt={post.caption || "Publicação oficial"} />
+                ) : firstMedia?.url && firstMedia.media_type === "video" ? (
+                  <video src={firstMedia.url} muted playsInline preload="metadata" />
+                ) : (
+                  <span>Sem mídia</span>
+                )}
+              </div>
+              <div className="grow">
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  <span className="badge official-badge">{post.cta_program || post.cta_product ? "Patrocinado pela Movah" : "Oficial Movah"}</span>
+                  <span className="badge">{statusLabels[status]}</span>
+                  {post.is_pinned && <span className="badge">Fixada</span>}
+                  <span className="badge">{post.post_type === "reel" ? "Vídeo curto" : "Feed"}</span>
+                  <span className="muted small">Prioridade {post.promotion_priority} · {timeAgo(post.created_at)}</span>
+                </div>
+                <p className="caption">{post.caption || "Sem legenda."}</p>
+                <p className="muted small">
+                  {post.promotion_starts_at ? `Início: ${formatDate(post.promotion_starts_at)}` : "Início imediato"}
+                  {" · "}
+                  {post.promotion_ends_at ? `Fim: ${formatDate(post.promotion_ends_at)}` : "Sem data de fim"}
+                  {post.cta_program ? ` · CTA: ${post.cta_program.title}` : ""}
+                  {post.cta_product ? ` · CTA: ${post.cta_product.name}` : ""}
+                </p>
+                {(post.media?.length ?? 0) > 1 && (
+                  <div className="row" style={{ flexWrap: "wrap" }}>
+                    {post.media?.map((media, index) => (
+                      <button
+                        key={media.id}
+                        type="button"
+                        className="icon-btn"
+                        disabled={busy}
+                        onClick={() => void removeMedia(post, media.id, media.storage_path)}
+                      >
+                        Excluir mídia {index + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="row admin-row-actions" style={{ flexWrap: "wrap", marginTop: ".7rem" }}>
+                  <button className="btn secondary small" disabled={busy} onClick={() => startEdit(post)}>Editar</button>
+                  <button
+                    className="btn secondary small"
+                    disabled={busy}
+                    onClick={() => void updateOfficial(
+                      post,
+                      { is_pinned: !post.is_pinned },
+                      post.is_pinned ? "unpin_official_post" : "pin_official_post",
+                      post.is_pinned ? "Publicação desafixada." : "Publicação fixada.",
+                    )}
+                  >
+                    {post.is_pinned ? "Desafixar" : "Fixar"}
+                  </button>
+                  {status === "active" && (
+                    <button
+                      className="btn secondary small"
+                      disabled={busy}
+                      onClick={() => void updateOfficial(
+                        post,
+                        { promotion_ends_at: new Date().toISOString() },
+                        "end_official_post",
+                        "Divulgação encerrada.",
+                      )}
+                    >
+                      Encerrar agora
+                    </button>
+                  )}
+                  {status !== "active" && (
+                    <button
+                      className="btn small"
+                      disabled={busy}
+                      onClick={() => void updateOfficial(
+                        post,
+                        { promotion_starts_at: new Date().toISOString(), promotion_ends_at: null },
+                        "reactivate_official_post",
+                        "Publicação oficial reativada para todos.",
+                      )}
+                    >
+                      Reativar
+                    </button>
+                  )}
+                  <button className="btn danger small" disabled={busy} onClick={() => void remove(post)}>Excluir</button>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+    </div>
+  );
+}
+
+type AdminContentKind = "post" | "story" | "comment";
+
+function AdminContent({
+  me, globalQuery, posts, stories, comments, reload, onOpenProfile, onNotice, onError,
+}: {
+  me: Profile;
+  globalQuery: string;
+  posts: Post[];
+  stories: Story[];
+  comments: CommentRow[];
+  reload: () => Promise<void>;
+  onOpenProfile: (id: string) => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [filter, setFilter] = useState<"all" | "feed" | "reel" | "official" | "story" | "comment">("all");
+  const [search, setSearch] = useState(globalQuery);
+  const [busy, setBusy] = useState(false);
+  // Sincroniza o filtro local com a busca global do topo do Admin.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { setSearch(globalQuery); }, [globalQuery]);
+  const [editing, setEditing] = useState<{
+    kind: AdminContentKind;
+    id: string;
+    title: string;
+    text: string;
+    expiresAt: string;
+  } | null>(null);
+
+  const term = search.toLowerCase();
+  const visiblePosts = posts.filter((post) =>
+    (filter === "all" || filter === post.post_type || (filter === "official" && post.is_official))
+    && `${post.caption} ${post.author?.username ?? ""} ${post.location ?? ""}`.toLowerCase().includes(term),
+  );
+  const visibleStories = stories.filter((story) =>
+    (filter === "all" || filter === "story")
+    && `${story.caption} ${story.author?.username ?? ""}`.toLowerCase().includes(term),
+  );
+  const visibleComments = comments.filter((comment) =>
+    (filter === "all" || filter === "comment")
+    && `${comment.body} ${comment.author?.username ?? ""}`.toLowerCase().includes(term),
+  );
+
+  async function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      let error: { message: string } | null = null;
+      if (editing.kind === "post") {
+        ({ error } = await supabase.from("posts").update({ caption: editing.text }).eq("id", editing.id));
+      } else if (editing.kind === "story") {
+        ({ error } = await supabase.from("stories").update({
+          caption: editing.text,
+          expires_at: editing.expiresAt ? new Date(editing.expiresAt).toISOString() : undefined,
+        }).eq("id", editing.id));
+      } else {
+        ({ error } = await supabase.from("comments").update({ body: editing.text.trim() }).eq("id", editing.id));
+      }
+      if (error) throw error;
+      await logAdminAction(me.id, `edit_${editing.kind}`, editing.kind, editing.id);
+      onNotice("Conteúdo atualizado.");
+      setEditing(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(kind: AdminContentKind, id: string, storageBucket = "", storagePaths: string[] = []) {
+    if (!window.confirm("Excluir definitivamente este conteúdo?")) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const table = kind === "post" ? "posts" : kind === "story" ? "stories" : "comments";
+      const { error } = await supabase.from(table).delete().eq("id", id);
+      if (error) throw error;
+      if (storageBucket && storagePaths.length) {
+        await supabase.storage.from(storageBucket).remove(storagePaths);
+      }
+      await logAdminAction(me.id, `delete_${kind}`, kind, id);
+      onNotice("Conteúdo excluído.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h2>Conteúdo da plataforma</h2>
+        <p className="muted">Publicações, vídeos curtos, stories e comentários recentes, com autor, edição e exclusão auditadas.</p>
+        <div className="form-row">
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar texto ou @usuário" />
+          <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+            <option value="all">Tudo</option>
+            <option value="feed">Publicações do feed</option>
+            <option value="reel">Vídeos curtos</option>
+            <option value="official">Oficiais</option>
+            <option value="story">Stories</option>
+            <option value="comment">Comentários</option>
+          </select>
+        </div>
+      </section>
+
+      {visiblePosts.map((post) => {
+        const firstMedia = post.media?.[0];
+        return (
+          <article className="card panel admin-content-card" key={`post-${post.id}`}>
+            <div className="admin-thumb">
+              {firstMedia?.url && firstMedia.media_type === "image" ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={firstMedia.url} alt={post.caption || "Publicação"} />
+              ) : firstMedia?.url && firstMedia.media_type === "video" ? (
+                <video src={firstMedia.url} muted playsInline preload="metadata" />
+              ) : <span>Sem mídia</span>}
+            </div>
+            <div className="grow">
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                <button className="username" style={{ background: "none", border: 0, color: "inherit", padding: 0 }} onClick={() => onOpenProfile(post.author_id)}>
+                  @{post.author?.username ?? "usuario"}
+                </button>
+                <span className="badge">{post.post_type === "reel" ? "Vídeo curto" : "Publicação"}</span>
+                {post.is_official && <span className="badge official-badge">Oficial Movah</span>}
+                <span className="muted small">{timeAgo(post.created_at)} · ♥ {post.likes_count ?? 0} · comentários {post.comments_count ?? 0}</span>
+              </div>
+              <p className="caption">{post.caption || "Sem legenda."}</p>
+              {post.is_official && me.role !== "admin" ? (
+                <p className="muted small">Publicação oficial: somente o admin pode editar ou excluir.</p>
+              ) : (
+                <div className="row admin-row-actions" style={{ flexWrap: "wrap" }}>
+                  <button className="btn secondary small" disabled={busy} onClick={() => setEditing({ kind: "post", id: post.id, title: "Editar legenda", text: post.caption, expiresAt: "" })}>Editar legenda</button>
+                  <button className="btn danger small" disabled={busy} onClick={() => void remove("post", post.id, "post-media", post.media?.map((media) => media.storage_path) ?? [])}>Excluir</button>
+                </div>
+              )}
+            </div>
+          </article>
+        );
+      })}
+
+      {visibleStories.map((story) => (
+        <article className="card panel admin-content-card" key={`story-${story.id}`}>
+          <div className="admin-thumb">
+            {story.url && story.media_type === "image" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={story.url} alt={story.caption || "Story"} />
+            ) : story.url && story.media_type === "video" ? (
+              <video src={story.url} muted playsInline preload="metadata" />
+            ) : <span>Story</span>}
+          </div>
+          <div className="grow">
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <button className="username" style={{ background: "none", border: 0, color: "inherit", padding: 0 }} onClick={() => onOpenProfile(story.author_id)}>
+                @{story.author?.username ?? "usuario"}
+              </button>
+              <span className="badge">Story</span>
+              <span className="muted small">{timeAgo(story.created_at)} · expira em {formatDate(story.expires_at)}</span>
+            </div>
+            <p className="caption">{story.caption || "Sem legenda."}</p>
+            <div className="row admin-row-actions" style={{ flexWrap: "wrap" }}>
+              <button className="btn secondary small" disabled={busy} onClick={() => setEditing({ kind: "story", id: story.id, title: "Editar story", text: story.caption, expiresAt: toDateTimeLocal(story.expires_at) })}>Editar</button>
+              <button className="btn danger small" disabled={busy} onClick={() => void remove("story", story.id, "story-media", [story.storage_path])}>Excluir</button>
+            </div>
+          </div>
+        </article>
+      ))}
+
+      {visibleComments.map((comment) => (
+        <article className="card panel" key={`comment-${comment.id}`}>
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <Avatar profile={comment.author} size={36} />
+            <button className="username" style={{ background: "none", border: 0, color: "inherit", padding: 0 }} onClick={() => onOpenProfile(comment.author_id)}>
+              @{comment.author?.username ?? "usuario"}
+            </button>
+            <span className="badge">Comentário</span>
+            <span className="muted small">{timeAgo(comment.created_at)} · publicação {comment.post_id.slice(0, 8)}</span>
+          </div>
+          <p className="caption">{comment.body}</p>
+          <div className="row admin-row-actions" style={{ flexWrap: "wrap" }}>
+            <button className="btn secondary small" disabled={busy} onClick={() => setEditing({ kind: "comment", id: comment.id, title: "Editar comentário", text: comment.body, expiresAt: "" })}>Editar texto</button>
+            <button className="btn danger small" disabled={busy} onClick={() => void remove("comment", comment.id)}>Excluir</button>
+          </div>
+        </article>
+      ))}
+
+      {visiblePosts.length === 0 && visibleStories.length === 0 && visibleComments.length === 0 && (
+        <Empty title="Nenhum conteúdo encontrado"><p>Ajuste a busca ou o filtro.</p></Empty>
+      )}
+
+      {editing && (
+        <Modal title={editing.title} onClose={() => setEditing(null)}>
+          <form className="form" onSubmit={saveEdit}>
+            <label>Texto
+              <textarea
+                rows={6}
+                required={editing.kind === "comment"}
+                maxLength={editing.kind === "comment" ? 1000 : editing.kind === "story" ? 300 : 2200}
+                value={editing.text}
+                onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+              />
+            </label>
+            {editing.kind === "story" && (
+              <label>Expiração do story
+                <input type="datetime-local" value={editing.expiresAt} onChange={(e) => setEditing({ ...editing, expiresAt: e.target.value })} />
+              </label>
+            )}
+            <div className="row">
+              <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar conteúdo"}</button>
+              <button type="button" className="btn secondary" onClick={() => setEditing(null)}>Cancelar</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function AdminOrders({
+  me, view, globalQuery, orders, payments, settings, reload, onNavigate, onNotice, onError,
+}: {
+  me: Profile;
+  view: "crm" | "orders";
+  globalQuery: string;
+  orders: Order[];
+  payments: Payment[];
+  settings: PlatformSettings | null;
+  reload: () => Promise<void>;
+  onNavigate: (section: AdminSection) => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [selected, setSelected] = useState<Order | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<"pending" | "approved" | "closed" | "all">("pending");
+  const [settingsForm, setSettingsForm] = useState({
+    number: settings?.sales_whatsapp_number ?? "",
+    displayName: settings?.sales_whatsapp_display_name ?? "Movah",
+    instructions: settings?.pix_instructions ?? "",
+    enabled: settings?.sales_whatsapp_enabled ?? false,
+  });
+  const [fulfillment, setFulfillment] = useState({
+    status: "not_started" as FulfillmentStatus,
+    tracking_code: "",
+    admin_notes: "",
+  });
+
+  const orderLabels: Record<string, string> = {
+    pending_payment: "Aguardando Pix",
+    paid: "Pago",
+    processing: "Em preparação",
+    shipped: "Enviado",
+    delivered: "Entregue",
+    cancelled: "Cancelado",
+    expired: "Expirado",
+    refunded: "Reembolsado",
+  };
+  const fulfillmentLabels: Record<FulfillmentStatus, string> = {
+    not_started: "Não iniciado",
+    preparing: "Preparando",
+    shipped: "Enviado",
+    delivered: "Entregue",
+    cancelled: "Operação cancelada",
+  };
+
+  const manualPayments = payments.filter((payment) => payment.provider === "manual_whatsapp");
+  const orderById = new Map(orders.map((order) => [order.id, order]));
+  const normalizedQuery = globalQuery.trim().toLowerCase().replace(/^@/, "");
+  const matchesQuery = (values: Array<string | null | undefined>) =>
+    !normalizedQuery || values.some((value) => value?.toLowerCase().includes(normalizedQuery));
+  const visiblePayments = manualPayments.filter((payment) => {
+    const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+    if (!matchesQuery([
+      payment.request_code, payment.buyer?.username, payment.buyer?.display_name,
+      payment.program?.title, order?.request_code,
+      ...(order?.items ?? []).map((item) => item.product_name),
+    ])) return false;
+    if (normalizedQuery) return true;
+    if (filter === "pending") return payment.status === "pending";
+    if (filter === "approved") return payment.status === "approved";
+    if (filter === "closed") return ["cancelled", "expired", "rejected", "refunded"].includes(payment.status);
+    return true;
+  });
+  const visibleOrders = orders.filter((order) => matchesQuery([
+    order.request_code, order.buyer?.username, order.buyer?.display_name,
+    ...(order.items ?? []).map((item) => item.product_name),
+  ]));
+  const visibleAllPayments = payments.filter((payment) => matchesQuery([
+    payment.request_code, payment.provider_payment_id, payment.buyer?.username,
+    payment.buyer?.display_name, payment.program?.title,
+  ]));
+
+  async function saveSettings(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("update_platform_sales_settings", {
+        next_whatsapp_number: settingsForm.number,
+        next_display_name: settingsForm.displayName,
+        next_pix_instructions: settingsForm.instructions,
+        next_enabled: settingsForm.enabled,
+      });
+      if (error) throw error;
+      onNotice(
+        settingsForm.enabled
+          ? "Vendas pelo WhatsApp ativadas. Comprar pelo WhatsApp já aparece para programas e loja."
+          : "Configuração salva. Vendas pelo WhatsApp desativadas.",
+      );
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmManualPix(payment: Payment) {
+    const target = payment.program
+      ? `o programa "${payment.program.title}"`
+      : `o pedido ${payment.request_code}`;
+    if (!window.confirm(
+      `Você conferiu o Pix de ${formatMoney(payment.amount_cents, payment.currency)} ` +
+      `na sua conta, referente a ${target} (${payment.request_code})?\n\n` +
+      "Só confirme se o dinheiro realmente caiu. Ao confirmar, " +
+      (payment.program
+        ? "o acesso do usuário é liberado imediatamente."
+        : "o pedido é marcado como pago e o estoque é baixado."),
+    )) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("admin_confirm_manual_pix", {
+        target_payment_id: payment.id,
+      });
+      if (error) throw error;
+      const result = data as { expired?: boolean; already_confirmed?: boolean };
+      if (result.expired) {
+        onError(`A solicitação ${payment.request_code} expirou e não foi confirmada. Peça uma nova solicitação ao usuário.`);
+      } else {
+        onNotice(
+          result.already_confirmed
+            ? `Solicitação ${payment.request_code} já estava confirmada. Nada foi liberado em duplicidade.`
+            : `Pix manual ${payment.request_code} confirmado e registrado.`,
+        );
+      }
+      setSelected(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelManualPix(payment: Payment) {
+    const reason = window.prompt(
+      `Motivo do cancelamento da solicitação ${payment.request_code} (opcional). ` +
+      "Ele aparece para o usuário na notificação e em Minhas compras.",
+      "",
+    );
+    if (reason === null) return;
+    if (!window.confirm(`Cancelar a solicitação ${payment.request_code}? O usuário precisará fazer uma nova se quiser comprar.`)) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("admin_cancel_manual_pix", {
+        target_payment_id: payment.id,
+        cancellation_reason_input: reason.trim() || null,
+      });
+      if (error) throw error;
+      const result = data as { expired?: boolean };
+      onNotice(
+        result.expired
+          ? `Solicitação ${payment.request_code} já tinha expirado.`
+          : `Solicitação ${payment.request_code} cancelada e usuário notificado.`,
+      );
+      setSelected(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openOrder(order: Order) {
+    setSelected(order);
+    setFulfillment({
+      status: order.fulfillment_status ?? "not_started",
+      tracking_code: order.tracking_code ?? "",
+      admin_notes: order.admin_notes ?? "",
+    });
+  }
+
+  async function saveFulfillment(event: FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    if (fulfillment.status === "cancelled"
+      && !window.confirm("Cancelar a operação deste pedido pago? Isso não reembolsa o Pix automaticamente.")) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("admin_update_order_fulfillment", {
+        target_order_id: selected.id,
+        next_fulfillment_status: fulfillment.status,
+        next_tracking_code: fulfillment.tracking_code.trim() || null,
+        next_admin_notes: fulfillment.admin_notes.trim() || null,
+      });
+      if (error) throw error;
+      onNotice("Operação do pedido atualizada e auditada.");
+      setSelected(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveFulfillment(order: Order, nextStatus: FulfillmentStatus) {
+    if ((order.fulfillment_status ?? "not_started") === nextStatus) return;
+    if (nextStatus === "cancelled"
+      && !window.confirm(
+        `Cancelar a operação do pedido ${order.request_code ?? order.id.slice(0, 8)}? ` +
+        "Isso não reembolsa o Pix automaticamente.",
+      )) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("admin_update_order_fulfillment", {
+        target_order_id: order.id,
+        next_fulfillment_status: nextStatus,
+        next_tracking_code: order.tracking_code,
+        next_admin_notes: order.admin_notes,
+      });
+      if (error) throw error;
+      onNotice(`Pedido ${order.request_code ?? order.id.slice(0, 8)} movido para “${fulfillmentLabels[nextStatus]}” e auditado.`);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canOperate = selected
+    ? ["paid", "processing", "shipped", "delivered"].includes(selected.status)
+    : false;
+  const selectedPayment = selected
+    ? payments.find((payment) => payment.order_id === selected.id && payment.provider === "manual_whatsapp")
+    : undefined;
+
+  function shippingLines(order: Order): string[] {
+    const address = order.shipping_address ?? {};
+    const get = (key: string) => typeof address[key] === "string" ? address[key] as string : "";
+    if (!get("recipient_name") && !get("address_line")) return [];
+    return [
+      get("recipient_name"),
+      get("phone"),
+      `${get("address_line")}, ${get("address_number")}${get("complement") ? ` — ${get("complement")}` : ""}`,
+      `${get("neighborhood")} · ${get("city")}/${get("state")} · CEP ${get("postal_code")}`,
+    ].filter(Boolean);
+  }
+
+  const orderModal = selected ? (
+        <Modal title={`Pedido ${selected.request_code ?? selected.id.slice(0, 8)}`} onClose={() => setSelected(null)} wide>
+          <div className="list">
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <span className="badge">{orderLabels[selected.status] ?? selected.status}</span>
+              <span className="badge">{fulfillmentLabels[selected.fulfillment_status ?? "not_started"]}</span>
+              <span className="muted small">
+                {selected.buyer ? `@${selected.buyer.username}` : "Comprador excluído/anonimizado"} · {formatDate(selected.created_at)}
+                {selected.expires_at && selected.status === "pending_payment"
+                  ? ` · expira ${formatDate(selected.expires_at)}`
+                  : ""}
+              </span>
+            </div>
+
+            {selected.status === "pending_payment" && selectedPayment?.status === "pending" && (
+              <div className="notice">
+                Aguardando conversa/Pix no WhatsApp. Confirme somente após conferir
+                o Pix de {formatMoney(selected.total_cents, selected.currency)} na sua conta.
+                <div className="row" style={{ marginTop: ".75rem", flexWrap: "wrap" }}>
+                  <button className="btn small" disabled={busy} onClick={() => void confirmManualPix(selectedPayment)}>
+                    Conferi o Pix, confirmar pedido
+                  </button>
+                  <button className="btn danger small" disabled={busy} onClick={() => void cancelManualPix(selectedPayment)}>
+                    Cancelar solicitação
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <section>
+              <h3>Itens</h3>
+              <div className="list">
+                {(selected.items ?? []).length === 0 && <p className="muted">Nenhum item registrado.</p>}
+                {(selected.items ?? []).map((item) => (
+                  <div className="list-item" key={item.id}>
+                    <div className="grow">
+                      <strong>{item.product_name}</strong>
+                      {item.variant_name && <div className="muted small">{item.variant_name}</div>}
+                    </div>
+                    <span>{item.quantity} × {formatMoney(item.unit_price_cents, selected.currency)}</span>
+                    <strong>{formatMoney(item.quantity * item.unit_price_cents, selected.currency)}</strong>
+                  </div>
+                ))}
+              </div>
+              <p className="muted small">
+                Subtotal {formatMoney(selected.subtotal_cents, selected.currency)}
+                {" · "}Frete {formatMoney(selected.shipping_cents, selected.currency)} (a combinar no WhatsApp)
+                {" · "}Desconto {formatMoney(selected.discount_cents, selected.currency)}
+                {" · "}<strong>Total {formatMoney(selected.total_cents, selected.currency)}</strong>
+              </p>
+            </section>
+
+            <section>
+              <h3>Endereço de entrega</h3>
+              {shippingLines(selected).length ? (
+                <div className="list">
+                  {shippingLines(selected).map((line) => <div key={line}>{line}</div>)}
+                </div>
+              ) : (
+                <p className="muted">Endereço não registrado neste pedido.</p>
+              )}
+            </section>
+
+            <section>
+              <h3>Pagamentos ligados</h3>
+              <div className="list">
+                {(selected.payments ?? []).length === 0 && <p className="muted">Nenhum pagamento ligado.</p>}
+                {(selected.payments ?? []).map((payment) => (
+                  <div className="list-item" key={payment.id}>
+                    <div className="grow">
+                      <strong>
+                        {payment.provider === "manual_whatsapp" ? "Pix manual WhatsApp" : payment.provider}
+                        {" · "}{purchaseStatusLabel(payment)}
+                      </strong>
+                      <div className="muted small">
+                        {payment.request_code ?? payment.provider_payment_id} · {formatDate(payment.created_at)}
+                        {payment.cancellation_reason ? ` · ${payment.cancellation_reason}` : ""}
+                      </div>
+                    </div>
+                    <strong>{formatMoney(payment.amount_cents, payment.currency)}</strong>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <form className="form" onSubmit={saveFulfillment}>
+              <h3>Operação logística</h3>
+              {!canOperate && (
+                <div className="notice">
+                  A operação só pode ser alterada depois que o Pix manual for
+                  confirmado por você nesta tela.
+                </div>
+              )}
+              <div className="form-row">
+                <label>Status operacional
+                  <select
+                    value={fulfillment.status}
+                    disabled={!canOperate || busy}
+                    onChange={(e) => setFulfillment({ ...fulfillment, status: e.target.value as FulfillmentStatus })}
+                  >
+                    {Object.entries(fulfillmentLabels).map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Código de rastreio
+                  <input
+                    value={fulfillment.tracking_code}
+                    disabled={!canOperate || busy}
+                    maxLength={120}
+                    onChange={(e) => setFulfillment({ ...fulfillment, tracking_code: e.target.value })}
+                  />
+                </label>
+              </div>
+              <label>Notas internas
+                <textarea
+                  rows={3}
+                  maxLength={2000}
+                  value={fulfillment.admin_notes}
+                  disabled={!canOperate || busy}
+                  onChange={(e) => setFulfillment({ ...fulfillment, admin_notes: e.target.value })}
+                />
+              </label>
+              <div className="row">
+                <button className="btn" disabled={!canOperate || busy}>
+                  {busy ? "Salvando..." : "Salvar operação"}
+                </button>
+                <button type="button" className="btn secondary" onClick={() => setSelected(null)}>Fechar</button>
+              </div>
+              <p className="muted small">Admin responsável: @{me.username}. Confirmações e alterações ficam registradas na auditoria pelo banco.</p>
+            </form>
+          </div>
+        </Modal>
+  ) : null;
+
+  if (view === "crm") {
+    return (
+      <div className="list">
+        {!isWhatsappSalesActive(settings) && (
+          <div className="notice">
+            As vendas pelo WhatsApp ainda não estão ativadas. Cadastre seu número
+            do WhatsApp Business em Pedidos e Pix para novos cards entrarem no funil.
+            <div className="row" style={{ marginTop: ".75rem" }}>
+              <button type="button" className="btn small" onClick={() => onNavigate("orders")}>
+                Configurar WhatsApp de vendas
+              </button>
+            </div>
+          </div>
+        )}
+        <AdminSalesKanban
+          orders={orders}
+          payments={payments}
+          settings={settings}
+          globalQuery={globalQuery}
+          busy={busy}
+          onConfirm={confirmManualPix}
+          onCancel={cancelManualPix}
+          onOpenOrder={openOrder}
+          onMoveFulfillment={moveFulfillment}
+          onError={onError}
+        />
+        {orderModal}
+      </div>
+    );
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h2>Vendas pelo WhatsApp (Pix manual)</h2>
+        <p className="muted">
+          Cadastre o número de vendas da Movah com DDI e DDD. Sem número ativado,
+          a interface avisa que as vendas ainda não foram ativadas e nenhum botão
+          de compra quebrado aparece.
+        </p>
+        {!settings && (
+          <div className="notice" style={{ marginBottom: "1rem" }}>
+            Configuração não encontrada. Aplique a migration de Pix manual no Supabase.
+          </div>
+        )}
+        <form className="form" onSubmit={saveSettings}>
+          <div className="form-row">
+            <label>Número de WhatsApp de vendas (com DDI e DDD)
+              <input
+                inputMode="tel"
+                value={settingsForm.number}
+                onChange={(e) => setSettingsForm({ ...settingsForm, number: e.target.value })}
+                placeholder="Ex.: 55 11 99999-9999"
+              />
+            </label>
+            <label>Nome exibido nas mensagens
+              <input
+                required
+                maxLength={80}
+                value={settingsForm.displayName}
+                onChange={(e) => setSettingsForm({ ...settingsForm, displayName: e.target.value })}
+                placeholder="Movah"
+              />
+            </label>
+          </div>
+          <label>Instruções Pix opcionais (aparecem para o comprador)
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={settingsForm.instructions}
+              onChange={(e) => setSettingsForm({ ...settingsForm, instructions: e.target.value })}
+              placeholder="Ex.: Envie o comprovante nesta conversa. Confirmamos e liberamos após conferir na conta."
+            />
+          </label>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settingsForm.enabled}
+              onChange={(e) => setSettingsForm({ ...settingsForm, enabled: e.target.checked })}
+            />
+            Ativar vendas pelo WhatsApp
+          </label>
+          <div className="row">
+            <button className="btn" disabled={busy}>
+              {busy ? "Salvando..." : "Salvar configuração de vendas"}
+            </button>
+            <span className={`badge ${isWhatsappSalesActive(settings) ? "green" : ""}`}>
+              {isWhatsappSalesActive(settings) ? "Vendas ativadas" : "Vendas não ativadas"}
+            </span>
+          </div>
+        </form>
+      </section>
+
+      <section className="card panel">
+        <h2>Solicitações e pedidos Pix manual</h2>
+        <div className="notice">
+          Confirme somente depois de conferir o Pix na sua conta. Ao confirmar,
+          programa é liberado ou pedido entra em operação com baixa de estoque.
+          Tudo fica registrado com seu usuário, data, valor e código.
+        </div>
+        <div className="tabs" style={{ marginTop: "1rem" }} role="tablist" aria-label="Filtrar solicitações Pix manual">
+          {([
+            ["pending", `Aguardando (${manualPayments.filter((p) => p.status === "pending").length})`],
+            ["approved", "Confirmados"],
+            ["closed", "Cancelados/expirados"],
+            ["all", "Todos"],
+          ] as const).map(([value, label]) => (
+            <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="list" style={{ marginTop: "1rem" }}>
+          {visiblePayments.length === 0 && <p className="muted">Nenhuma solicitação neste filtro.</p>}
+          {visiblePayments.map((payment) => {
+            const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+            return (
+              <div className="list-item" key={payment.id} style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
+                <div className="grow">
+                  <strong className="purchase-code">{payment.request_code}</strong>
+                  <span className={`badge ${payment.status === "approved" ? "green" : ""}`} style={{ marginLeft: ".5rem" }}>
+                    {purchaseStatusLabel(payment)}
+                  </span>
+                  <div className="muted small">
+                    {payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado"}
+                    {payment.program ? ` · Programa: ${payment.program.title}` : ""}
+                    {order ? ` · Loja: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}` : ""}
+                    {" · "}{formatDate(payment.created_at)}
+                    {payment.status === "pending" && payment.pix_expires_at
+                      ? ` · expira ${formatDate(payment.pix_expires_at)}`
+                      : ""}
+                    {payment.confirmed_at ? ` · confirmado ${formatDate(payment.confirmed_at)}` : ""}
+                    {payment.cancellation_reason ? ` · ${payment.cancellation_reason}` : ""}
+                  </div>
+                </div>
+                <strong>{formatMoney(payment.amount_cents, payment.currency)}</strong>
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  {order && (
+                    <button className="btn secondary small" disabled={busy} onClick={() => openOrder(order)}>
+                      Detalhes
+                    </button>
+                  )}
+                  {payment.status === "pending" && (
+                    <>
+                      <button className="btn small" disabled={busy} onClick={() => void confirmManualPix(payment)}>
+                        Conferi o Pix, confirmar
+                      </button>
+                      <button className="btn danger small" disabled={busy} onClick={() => void cancelManualPix(payment)}>
+                        Cancelar
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="card panel">
+        <h2>Pedidos da loja</h2>
+        <div className="list">
+          {visibleOrders.length === 0 && <p className="muted">Nenhum pedido neste filtro.</p>}
+          {visibleOrders.map((order) => (
+            <div className="list-item" key={order.id}>
+              <div className="grow">
+                <strong>{order.request_code ?? `Pedido ${order.id.slice(0, 8)}`}</strong>
+                <div className="muted small">
+                  {order.buyer ? `@${order.buyer.username}` : "Comprador excluído/anonimizado"}
+                  {" · "}{orderLabels[order.status] ?? order.status}
+                  {" · "}{fulfillmentLabels[order.fulfillment_status ?? "not_started"]}
+                  {" · "}{formatDate(order.created_at)}
+                </div>
+              </div>
+              <strong>{formatMoney(order.total_cents, order.currency)}</strong>
+              <button className="btn secondary small" onClick={() => openOrder(order)}>Detalhes</button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="card panel">
+        <h2>Pagamentos Pix</h2>
+        <div className="list">
+          {visibleAllPayments.length === 0 && <p className="muted">Nenhum pagamento Pix neste filtro.</p>}
+          {visibleAllPayments.map((payment) => (
+            <div className="list-item" key={payment.id}>
+              <div className="grow">
+                <strong>
+                  {payment.provider === "manual_whatsapp" ? "Pix manual WhatsApp" : payment.provider}
+                  {" · "}{purchaseStatusLabel(payment)}
+                </strong>
+                <div className="muted small">
+                  {payment.buyer ? `@${payment.buyer.username}` : "Pagador excluído/anonimizado"}
+                  {payment.program ? ` · Programa: ${payment.program.title}` : ""}
+                  {payment.request_code ? ` · ${payment.request_code}` : ` · ${payment.provider_payment_id}`}
+                  {" · "}{formatDate(payment.created_at)}
+                </div>
+              </div>
+              <strong>{formatMoney(payment.amount_cents, payment.currency)}</strong>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {orderModal}
+    </div>
+  );
+}
+
+function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }: { me: Profile; globalQuery: string; programs: TrainingProgram[]; reload: () => Promise<void>; onNotice: (m: string) => void; onError: (m: string) => void }) {
+  const [editing, setEditing] = useState<TrainingProgram | null>(null);
+  const [cover, setCover] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft",
+  });
+  const [contentProgram, setContentProgram] = useState<TrainingProgram | null>(null);
+  const normalizedQuery = globalQuery.trim().toLowerCase();
+  const visiblePrograms = programs.filter((program) =>
+    !normalizedQuery || [program.title, program.subtitle, program.goal, program.status]
+      .some((value) => value?.toLowerCase().includes(normalizedQuery)),
+  );
+
+  function startEdit(program?: TrainingProgram) {
+    setEditing(program ?? null);
+    setCover(null);
+    setForm(program ? {
+      title: program.title,
+      subtitle: program.subtitle ?? "",
+      description: program.description,
+      goal: program.goal ?? "",
+      level: program.level,
+      duration_days: program.duration_days ? String(program.duration_days) : "",
+      price: String(program.price_cents / 100),
+      status: program.status,
+    } : { title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft" });
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      const payload = {
+        title: form.title.trim(),
+        subtitle: form.subtitle.trim() || null,
+        description: form.description,
+        goal: form.goal.trim() || null,
+        level: form.level,
+        duration_days: form.duration_days ? Number(form.duration_days) : null,
+        price_cents: Math.round(Number(form.price.replace(",", ".")) * 100),
+        currency: "BRL",
+        status: form.status,
+        published_at: form.status === "published" ? new Date().toISOString() : null,
+      };
+      let programId = editing?.id;
+      if (editing) {
+        const { error } = await supabase.from("training_programs").update(payload).eq("id", editing.id);
+        if (error) throw error;
+      } else {
+        const slug = `${slugify(form.title) || "programa"}-${crypto.randomUUID().slice(0, 6)}`;
+        const { data, error } = await supabase.from("training_programs").insert({
+          ...payload,
+          slug,
+          created_by: me.id,
+        }).select("*").single();
+        if (error) throw error;
+        programId = data.id;
+      }
+      if (cover && programId) {
+        const path = `${programId}/cover/${safeFileName(cover.name)}`;
+        const { error: uploadError } = await supabase.storage.from("program-media").upload(path, cover, { contentType: cover.type });
+        if (uploadError) throw uploadError;
+        const { error } = await supabase.from("training_programs").update({ cover_path: path }).eq("id", programId);
+        if (error) throw error;
+      }
+      if (programId) {
+        await logAdminAction(me.id, editing ? "update_program" : "create_program", "program", programId, {
+          title: payload.title,
+          status: payload.status,
+          price_cents: payload.price_cents,
+          cover_updated: Boolean(cover),
+        });
+      }
+      onNotice(editing ? "Programa atualizado." : "Programa criado. Adicione módulos e aulas antes de publicar.");
+      startEdit(undefined);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(program: TrainingProgram) {
+    if (!window.confirm(`Excluir definitivamente o programa "${program.title}", módulos e aulas?`)) return;
+    try {
+      const { error } = await getSupabase().from("training_programs").delete().eq("id", program.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_program", "program", program.id, { title: program.title });
+      onNotice("Programa excluído.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h2>{editing ? "Editar programa" : "Novo programa oficial"}</h2>
+        <form className="form" onSubmit={save}>
+          <label>Título<input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+          <label>Subtítulo<input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} /></label>
+          <label>Descrição<textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+          <div className="form-row">
+            <label>Objetivo<input value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })} placeholder="Ex.: emagrecimento" /></label>
+            <label>Nível
+              <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
+                <option value="todos">Todos</option><option value="iniciante">Iniciante</option>
+                <option value="intermediario">Intermediário</option><option value="avancado">Avançado</option>
+              </select>
+            </label>
+            <label>Duração (dias)<input type="number" min={1} value={form.duration_days} onChange={(e) => setForm({ ...form, duration_days: e.target.value })} /></label>
+            <label>Preço via Pix (R$)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+          </div>
+          <label>Capa<input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></label>
+          <label>Status
+            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+              <option value="draft">Rascunho</option><option value="published">Publicado</option><option value="archived">Arquivado</option>
+            </select>
+          </label>
+          <div className="row">
+            <button className="btn" disabled={busy}>{busy ? "Salvando..." : editing ? "Salvar programa" : "Criar programa"}</button>
+            {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
+          </div>
+        </form>
+      </section>
+
+      <section className="list">
+        {visiblePrograms.length === 0 && <Empty title="Nenhum programa neste filtro"><p>Crie um programa acima ou limpe a busca global.</p></Empty>}
+        {visiblePrograms.map((program) => (
+          <article className="card list-item" key={program.id}>
+            <div className="grow">
+              <strong>{program.title}</strong>
+              <div className="muted small">{program.status} · {program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+            </div>
+            <button className="btn secondary small" onClick={() => setContentProgram(program)}>Módulos e aulas</button>
+            <button className="btn secondary small" onClick={() => startEdit(program)}>Editar</button>
+            <button className="btn danger small" onClick={() => void remove(program)}>Excluir</button>
+          </article>
+        ))}
+      </section>
+
+      {contentProgram && (
+        <AdminProgramContent me={me} program={contentProgram} onClose={() => setContentProgram(null)} onNotice={onNotice} onError={onError} />
+      )}
+    </div>
+  );
+}
+
+function AdminProgramContent({
+  me, program, onClose, onNotice, onError,
+}: {
+  me: Profile;
+  program: TrainingProgram;
+  onClose: () => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [modules, setModules] = useState<ProgramModule[]>([]);
+  const [editingModule, setEditingModule] = useState<ProgramModule | null>(null);
+  const [moduleTitle, setModuleTitle] = useState("");
+  const [moduleDescription, setModuleDescription] = useState("");
+  const [editingLesson, setEditingLesson] = useState<ProgramLesson | null>(null);
+  const [existingContent, setExistingContent] = useState<LessonContent | null>(null);
+  const [lesson, setLesson] = useState({
+    module_id: "", title: "", description: "", lesson_type: "video",
+    duration_minutes: "", is_preview: false, body: "", external_video_url: "",
+  });
+  const [video, setVideo] = useState<File | null>(null);
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const supabase = getSupabase();
+    const { data: moduleRows, error } = await supabase
+      .from("program_modules").select("*").eq("program_id", program.id).order("position");
+    if (error) { onError(error.message); return; }
+    const ids = (moduleRows ?? []).map((m: { id: string }) => m.id);
+    const { data: lessonRows, error: lessonError } = ids.length
+      ? await supabase.from("program_lessons").select("*").in("module_id", ids).order("position")
+      : { data: [], error: null };
+    if (lessonError) { onError(lessonError.message); return; }
+    const rows = ((moduleRows ?? []) as ProgramModule[]).map((module) => ({
+      ...module,
+      lessons: ((lessonRows ?? []) as ProgramLesson[])
+        .filter((item) => item.module_id === module.id)
+        .sort((a, b) => a.position - b.position),
+    }));
+    setModules(rows);
+    setLesson((current) => ({ ...current, module_id: current.module_id || rows[0]?.id || "" }));
+  }, [onError, program.id]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  function startEditModule(module?: ProgramModule) {
+    setEditingModule(module ?? null);
+    setModuleTitle(module?.title ?? "");
+    setModuleDescription(module?.description ?? "");
+  }
+
+  async function saveModule(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      if (editingModule) {
+        const { error } = await supabase.from("program_modules").update({
+          title: moduleTitle.trim(),
+          description: moduleDescription,
+        }).eq("id", editingModule.id);
+        if (error) throw error;
+        await logAdminAction(me.id, "update_program_module", "program", program.id, {
+          module_id: editingModule.id,
+          title: moduleTitle.trim(),
+        });
+        onNotice("Módulo atualizado.");
+      } else {
+        const position = Math.max(-1, ...modules.map((module) => module.position)) + 1;
+        const { data, error } = await supabase.from("program_modules").insert({
+          program_id: program.id,
+          title: moduleTitle.trim(),
+          description: moduleDescription,
+          position,
+        }).select("*").single();
+        if (error) throw error;
+        await logAdminAction(me.id, "create_program_module", "program", program.id, {
+          module_id: data.id,
+          title: moduleTitle.trim(),
+        });
+        onNotice("Módulo adicionado.");
+      }
+      startEditModule(undefined);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteModule(module: ProgramModule) {
+    if (!window.confirm(`Excluir o módulo "${module.title}" e suas aulas?`)) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("program_modules").delete().eq("id", module.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_program_module", "program", program.id, {
+        module_id: module.id,
+        title: module.title,
+      });
+      if (editingModule?.id === module.id) startEditModule(undefined);
+      onNotice("Módulo excluído.");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveModule(module: ProgramModule, delta: -1 | 1) {
+    const index = modules.findIndex((item) => item.id === module.id);
+    const other = modules[index + delta];
+    if (!other) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const temporaryPosition = Math.max(module.position, other.position) + 10_000;
+      let result = await supabase.from("program_modules").update({ position: temporaryPosition }).eq("id", module.id);
+      if (result.error) throw result.error;
+      result = await supabase.from("program_modules").update({ position: module.position }).eq("id", other.id);
+      if (result.error) throw result.error;
+      result = await supabase.from("program_modules").update({ position: other.position }).eq("id", module.id);
+      if (result.error) throw result.error;
+      await logAdminAction(me.id, "reorder_program_module", "program", program.id, {
+        module_id: module.id,
+        direction: delta < 0 ? "up" : "down",
+      });
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function resetLessonForm(moduleId = lesson.module_id) {
+    setEditingLesson(null);
+    setExistingContent(null);
+    setVideo(null);
+    setAttachment(null);
+    setLesson({
+      module_id: moduleId,
+      title: "",
+      description: "",
+      lesson_type: "video",
+      duration_minutes: "",
+      is_preview: false,
+      body: "",
+      external_video_url: "",
+    });
+  }
+
+  async function startEditLesson(item: ProgramLesson) {
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase()
+        .from("program_lesson_contents")
+        .select("*")
+        .eq("lesson_id", item.id)
+        .maybeSingle();
+      if (error) throw error;
+      const content = (data ?? null) as LessonContent | null;
+      setEditingLesson(item);
+      setExistingContent(content);
+      setVideo(null);
+      setAttachment(null);
+      setLesson({
+        module_id: item.module_id,
+        title: item.title,
+        description: item.description,
+        lesson_type: item.lesson_type,
+        duration_minutes: item.duration_seconds ? String(item.duration_seconds / 60) : "",
+        is_preview: item.is_preview,
+        body: content?.body ?? "",
+        external_video_url: content?.external_video_url ?? "",
+      });
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveLesson(event: FormEvent) {
+    event.preventDefault();
+    if (!lesson.module_id) { onError("Crie um módulo antes de adicionar aulas."); return; }
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      const selectedModule = modules.find((item) => item.id === lesson.module_id);
+      const lessonPayload = {
+        module_id: lesson.module_id,
+        title: lesson.title.trim(),
+        description: lesson.description,
+        lesson_type: lesson.lesson_type,
+        duration_seconds: lesson.duration_minutes ? Math.round(Number(lesson.duration_minutes) * 60) : null,
+        is_preview: lesson.is_preview,
+      };
+
+      let lessonId = editingLesson?.id;
+      if (editingLesson) {
+        const position = editingLesson.module_id === lesson.module_id
+          ? editingLesson.position
+          : Math.max(-1, ...(selectedModule?.lessons ?? []).map((item) => item.position)) + 1;
+        const { error } = await supabase.from("program_lessons")
+          .update({ ...lessonPayload, position })
+          .eq("id", editingLesson.id);
+        if (error) throw error;
+      } else {
+        const position = Math.max(-1, ...(selectedModule?.lessons ?? []).map((item) => item.position)) + 1;
+        const { data: created, error } = await supabase.from("program_lessons").insert({
+          ...lessonPayload,
+          position,
+        }).select("*").single();
+        if (error) throw error;
+        lessonId = created.id;
+      }
+      if (!lessonId) throw new Error("Aula não identificada.");
+
+      let videoPath = existingContent?.video_path ?? null;
+      let attachmentPath = existingContent?.attachment_path ?? null;
+      if (video) {
+        videoPath = `${program.id}/lessons/${lessonId}/${safeFileName(video.name)}`;
+        const { error: uploadError } = await supabase.storage
+          .from("program-media").upload(videoPath, video, { contentType: video.type });
+        if (uploadError) throw uploadError;
+      }
+      if (attachment) {
+        attachmentPath = `${program.id}/lessons/${lessonId}/${safeFileName(attachment.name)}`;
+        const { error: uploadError } = await supabase.storage
+          .from("program-media").upload(attachmentPath, attachment, { contentType: attachment.type });
+        if (uploadError) throw uploadError;
+      }
+
+      const { error: contentError } = await supabase.from("program_lesson_contents").upsert({
+        lesson_id: lessonId,
+        body: lesson.body,
+        video_path: videoPath,
+        external_video_url: lesson.external_video_url.trim() || null,
+        attachment_path: attachmentPath,
+      });
+      if (contentError) throw contentError;
+
+      await logAdminAction(
+        me.id,
+        editingLesson ? "update_program_lesson" : "create_program_lesson",
+        "program",
+        program.id,
+        { lesson_id: lessonId, module_id: lesson.module_id, title: lesson.title.trim() },
+      );
+      onNotice(editingLesson ? "Aula atualizada." : "Aula adicionada.");
+      resetLessonForm(lesson.module_id);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteLesson(item: ProgramLesson) {
+    if (!window.confirm(`Excluir a aula "${item.title}"?`)) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data: content } = await supabase
+        .from("program_lesson_contents")
+        .select("video_path,attachment_path")
+        .eq("lesson_id", item.id)
+        .maybeSingle();
+      const { error } = await supabase.from("program_lessons").delete().eq("id", item.id);
+      if (error) throw error;
+      const paths = [content?.video_path, content?.attachment_path].filter(Boolean) as string[];
+      if (paths.length) await supabase.storage.from("program-media").remove(paths);
+      await logAdminAction(me.id, "delete_program_lesson", "program", program.id, {
+        lesson_id: item.id,
+        title: item.title,
+      });
+      if (editingLesson?.id === item.id) resetLessonForm(item.module_id);
+      onNotice("Aula excluída.");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveLesson(module: ProgramModule, item: ProgramLesson, delta: -1 | 1) {
+    const lessons = module.lessons ?? [];
+    const index = lessons.findIndex((lessonItem) => lessonItem.id === item.id);
+    const other = lessons[index + delta];
+    if (!other) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const temporaryPosition = Math.max(item.position, other.position) + 10_000;
+      let result = await supabase.from("program_lessons").update({ position: temporaryPosition }).eq("id", item.id);
+      if (result.error) throw result.error;
+      result = await supabase.from("program_lessons").update({ position: item.position }).eq("id", other.id);
+      if (result.error) throw result.error;
+      result = await supabase.from("program_lessons").update({ position: other.position }).eq("id", item.id);
+      if (result.error) throw result.error;
+      await logAdminAction(me.id, "reorder_program_lesson", "program", program.id, {
+        lesson_id: item.id,
+        module_id: module.id,
+        direction: delta < 0 ? "up" : "down",
+      });
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`Conteúdo: ${program.title}`} onClose={onClose} wide>
+      <div className="list">
+        <section className="card panel">
+          <h3>{editingModule ? "Editar módulo" : "Novo módulo"}</h3>
+          <form className="form" onSubmit={saveModule}>
+            <label>Título<input required value={moduleTitle} onChange={(e) => setModuleTitle(e.target.value)} /></label>
+            <label>Descrição<textarea rows={2} value={moduleDescription} onChange={(e) => setModuleDescription(e.target.value)} /></label>
+            <div className="row">
+              <button className="btn" disabled={busy}>{busy ? "Salvando..." : editingModule ? "Salvar módulo" : "Adicionar módulo"}</button>
+              {editingModule && <button type="button" className="btn secondary" onClick={() => startEditModule(undefined)}>Cancelar</button>}
+            </div>
+          </form>
+        </section>
+
+        {modules.map((module, moduleIndex) => (
+          <section className="card panel" key={module.id}>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <h3 className="grow">{module.title}</h3>
+              <button className="btn secondary small" disabled={busy || moduleIndex === 0} onClick={() => void moveModule(module, -1)}>↑</button>
+              <button className="btn secondary small" disabled={busy || moduleIndex === modules.length - 1} onClick={() => void moveModule(module, 1)}>↓</button>
+              <button className="btn secondary small" disabled={busy} onClick={() => startEditModule(module)}>Editar</button>
+              <button className="btn danger small" disabled={busy} onClick={() => void deleteModule(module)}>Excluir módulo</button>
+            </div>
+            {module.description && <p className="muted">{module.description}</p>}
+            <div className="list">
+              {(module.lessons ?? []).map((item, lessonIndex) => (
+                <div className="list-item" key={item.id}>
+                  <span className="grow">
+                    <strong>{item.title}</strong>
+                    <span className="muted small" style={{ display: "block" }}>
+                      {item.lesson_type}{item.is_preview ? " · prévia gratuita" : ""}
+                    </span>
+                  </span>
+                  <button className="btn secondary small" disabled={busy || lessonIndex === 0} onClick={() => void moveLesson(module, item, -1)}>↑</button>
+                  <button className="btn secondary small" disabled={busy || lessonIndex === (module.lessons?.length ?? 1) - 1} onClick={() => void moveLesson(module, item, 1)}>↓</button>
+                  <button className="btn secondary small" disabled={busy} onClick={() => void startEditLesson(item)}>Editar</button>
+                  <button className="btn danger small" disabled={busy} onClick={() => void deleteLesson(item)}>Excluir</button>
+                </div>
+              ))}
+              {(module.lessons ?? []).length === 0 && <p className="muted">Sem aulas neste módulo.</p>}
+            </div>
+          </section>
+        ))}
+
+        <section className="card panel">
+          <h3>{editingLesson ? "Editar aula" : "Nova aula"}</h3>
+          <form className="form" onSubmit={saveLesson}>
+            <label>Módulo
+              <select required value={lesson.module_id} onChange={(e) => setLesson({ ...lesson, module_id: e.target.value })}>
+                <option value="">Selecione</option>
+                {modules.map((module) => <option key={module.id} value={module.id}>{module.title}</option>)}
+              </select>
+            </label>
+            <label>Título<input required value={lesson.title} onChange={(e) => setLesson({ ...lesson, title: e.target.value })} /></label>
+            <label>Descrição<textarea rows={2} value={lesson.description} onChange={(e) => setLesson({ ...lesson, description: e.target.value })} /></label>
+            <div className="form-row">
+              <label>Tipo
+                <select value={lesson.lesson_type} onChange={(e) => setLesson({ ...lesson, lesson_type: e.target.value })}>
+                  <option value="video">Vídeo</option><option value="workout">Treino</option>
+                  <option value="text">Texto</option><option value="live">Ao vivo</option>
+                </select>
+              </label>
+              <label>Duração (minutos)<input type="number" min={0} step="0.5" value={lesson.duration_minutes} onChange={(e) => setLesson({ ...lesson, duration_minutes: e.target.value })} /></label>
+            </div>
+            <label>
+              {editingLesson && existingContent?.video_path ? "Substituir vídeo da aula" : "Vídeo da aula (Storage privado)"}
+              <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
+            </label>
+            <label>Ou URL externa HTTPS do vídeo<input type="url" value={lesson.external_video_url} onChange={(e) => setLesson({ ...lesson, external_video_url: e.target.value })} placeholder="https://..." /></label>
+            <label>
+              {editingLesson && existingContent?.attachment_path ? "Substituir material complementar" : "Material complementar"}
+              <input type="file" accept="application/pdf,image/*" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
+            </label>
+            <label>Texto / ficha de treino<textarea rows={6} value={lesson.body} onChange={(e) => setLesson({ ...lesson, body: e.target.value })} /></label>
+            <label className="checkbox">
+              <input type="checkbox" checked={lesson.is_preview} onChange={(e) => setLesson({ ...lesson, is_preview: e.target.checked })} />
+              Prévia gratuita (visível sem matrícula)
+            </label>
+            <div className="row">
+              <button className="btn" disabled={busy}>{busy ? "Salvando aula..." : editingLesson ? "Salvar aula" : "Adicionar aula"}</button>
+              {editingLesson && <button type="button" className="btn secondary" onClick={() => resetLessonForm(lesson.module_id)}>Cancelar edição</button>}
+            </div>
+          </form>
+        </section>
+      </div>
+    </Modal>
+  );
+}
+
+function AdminProducts({
+  me, globalQuery, products, categories, reload, onNotice, onError,
+}: {
+  me: Profile;
+  globalQuery: string;
+  products: Product[];
+  categories: ProductCategory[];
+  reload: () => Promise<void>;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [image, setImage] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<ProductCategory | null>(null);
+  const [categoryForm, setCategoryForm] = useState({ name: "", description: "", position: "0", is_active: true });
+  const [form, setForm] = useState({
+    category_id: "", name: "", description: "", price: "0", compare_at: "", stock: "0", sku: "", status: "draft",
+  });
+  const [variantProduct, setVariantProduct] = useState<Product | null>(null);
+  const [editingVariant, setEditingVariant] = useState<ProductVariant | null>(null);
+  const [variant, setVariant] = useState({ name: "", price: "", stock: "0", sku: "", is_active: true });
+  const [imageProduct, setImageProduct] = useState<Product | null>(null);
+  const [imageAltDrafts, setImageAltDrafts] = useState<Record<string, string>>({});
+  const normalizedQuery = globalQuery.trim().toLowerCase();
+  const visibleProducts = products.filter((product) =>
+    !normalizedQuery || [product.name, product.sku, product.category?.name, product.status]
+      .some((value) => value?.toLowerCase().includes(normalizedQuery)),
+  );
+
+  function startEdit(product?: Product) {
+    setEditing(product ?? null);
+    setImage(null);
+    setForm(product ? {
+      category_id: product.category_id ?? "",
+      name: product.name,
+      description: product.description,
+      price: String(product.price_cents / 100),
+      compare_at: product.compare_at_price_cents ? String(product.compare_at_price_cents / 100) : "",
+      stock: String(product.stock_quantity),
+      sku: product.sku ?? "",
+      status: product.status,
+    } : {
+      category_id: categories.find((category) => category.is_active)?.id ?? "",
+      name: "", description: "", price: "0", compare_at: "", stock: "0", sku: "", status: "draft",
+    });
+  }
+
+  function startEditCategory(category?: ProductCategory) {
+    setEditingCategory(category ?? null);
+    setCategoryForm(category ? {
+      name: category.name,
+      description: category.description,
+      position: String(category.position),
+      is_active: category.is_active,
+    } : {
+      name: "",
+      description: "",
+      position: String(Math.max(-1, ...categories.map((item) => item.position)) + 1),
+      is_active: true,
+    });
+  }
+
+  async function saveCategory(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const payload = {
+        name: categoryForm.name.trim(),
+        description: categoryForm.description,
+        position: Number(categoryForm.position) || 0,
+        is_active: categoryForm.is_active,
+      };
+      let categoryId = editingCategory?.id;
+      if (editingCategory) {
+        const { error } = await supabase.from("product_categories").update(payload).eq("id", editingCategory.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase.from("product_categories").insert({
+          ...payload,
+          slug: `${slugify(categoryForm.name) || "categoria"}-${crypto.randomUUID().slice(0, 5)}`,
+        }).select("*").single();
+        if (error) throw error;
+        categoryId = data.id;
+      }
+      if (categoryId) {
+        await logAdminAction(
+          me.id,
+          editingCategory ? "update_product_category" : "create_product_category",
+          "product_category",
+          categoryId,
+          { name: payload.name, is_active: payload.is_active },
+        );
+      }
+      onNotice(editingCategory ? "Categoria atualizada." : "Categoria criada.");
+      startEditCategory(undefined);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteCategory(category: ProductCategory) {
+    if (!window.confirm(`Excluir a categoria "${category.name}"? Produtos nela ficarão sem categoria.`)) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("product_categories").delete().eq("id", category.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_product_category", "product_category", category.id, { name: category.name });
+      if (editingCategory?.id === category.id) startEditCategory(undefined);
+      onNotice("Categoria excluída.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      const payload = {
+        category_id: form.category_id || null,
+        name: form.name.trim(),
+        description: form.description,
+        price_cents: Math.round(Number(form.price.replace(",", ".")) * 100),
+        compare_at_price_cents: form.compare_at ? Math.round(Number(form.compare_at.replace(",", ".")) * 100) : null,
+        currency: "BRL",
+        stock_quantity: Number(form.stock) || 0,
+        sku: form.sku.trim() || null,
+        status: form.status,
+      };
+      let productId = editing?.id;
+      if (editing) {
+        const { error } = await supabase.from("products").update(payload).eq("id", editing.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase.from("products").insert({
+          ...payload,
+          slug: `${slugify(form.name) || "produto"}-${crypto.randomUUID().slice(0, 6)}`,
+          created_by: me.id,
+        }).select("*").single();
+        if (error) throw error;
+        productId = data.id;
+      }
+      if (image && productId) {
+        const path = `${productId}/${safeFileName(image.name)}`;
+        const { error: uploadError } = await supabase.storage.from("product-media").upload(path, image, { contentType: image.type });
+        if (uploadError) throw uploadError;
+        const nextPosition = Math.max(-1, ...(editing?.images ?? []).map((item) => item.position)) + 1;
+        const { error } = await supabase.from("product_images").insert({
+          product_id: productId,
+          storage_path: path,
+          alt_text: form.name,
+          position: nextPosition,
+        });
+        if (error) throw error;
+      }
+      if (productId) {
+        await logAdminAction(me.id, editing ? "update_product" : "create_product", "product", productId, {
+          name: payload.name,
+          status: payload.status,
+          price_cents: payload.price_cents,
+          stock_quantity: payload.stock_quantity,
+          image_added: Boolean(image),
+        });
+      }
+      onNotice(editing ? "Produto atualizado." : "Produto criado.");
+      startEdit(undefined);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(product: Product) {
+    if (!window.confirm(`Excluir definitivamente o produto "${product.name}", imagens e variações?`)) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const paths = product.images?.map((item) => item.storage_path) ?? [];
+      const { error } = await supabase.from("products").delete().eq("id", product.id);
+      if (error) throw error;
+      if (paths.length) await supabase.storage.from("product-media").remove(paths);
+      await logAdminAction(me.id, "delete_product", "product", product.id, { name: product.name });
+      onNotice("Produto excluído.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEditVariant(item?: ProductVariant) {
+    setEditingVariant(item ?? null);
+    setVariant(item ? {
+      name: item.name,
+      price: item.price_cents === null ? "" : String(item.price_cents / 100),
+      stock: String(item.stock_quantity),
+      sku: item.sku ?? "",
+      is_active: item.is_active,
+    } : { name: "", price: "", stock: "0", sku: "", is_active: true });
+  }
+
+  async function saveVariant(event: FormEvent) {
+    event.preventDefault();
+    if (!variantProduct) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const payload = {
+        name: variant.name.trim(),
+        sku: variant.sku.trim() || null,
+        price_cents: variant.price ? Math.round(Number(variant.price.replace(",", ".")) * 100) : null,
+        stock_quantity: Number(variant.stock) || 0,
+        is_active: variant.is_active,
+      };
+      let variantId = editingVariant?.id;
+      if (editingVariant) {
+        const { error } = await supabase.from("product_variants").update(payload).eq("id", editingVariant.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase.from("product_variants").insert({
+          ...payload,
+          product_id: variantProduct.id,
+        }).select("*").single();
+        if (error) throw error;
+        variantId = data.id;
+      }
+      await logAdminAction(
+        me.id,
+        editingVariant ? "update_product_variant" : "create_product_variant",
+        "product",
+        variantProduct.id,
+        { variant_id: variantId, name: payload.name, stock_quantity: payload.stock_quantity, is_active: payload.is_active },
+      );
+      onNotice(editingVariant ? "Variação atualizada." : "Variação adicionada.");
+      startEditVariant(undefined);
+      setVariantProduct(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteVariant(item: ProductVariant) {
+    if (!variantProduct || !window.confirm(`Excluir a variação "${item.name}"?`)) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("product_variants").delete().eq("id", item.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_product_variant", "product", variantProduct.id, {
+        variant_id: item.id,
+        name: item.name,
+      });
+      onNotice("Variação excluída.");
+      startEditVariant(undefined);
+      setVariantProduct(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveImageAlt(product: Product, imageId: string) {
+    setBusy(true);
+    try {
+      const altText = imageAltDrafts[imageId] ?? "";
+      const { error } = await getSupabase().from("product_images").update({ alt_text: altText }).eq("id", imageId);
+      if (error) throw error;
+      await logAdminAction(me.id, "update_product_image", "product", product.id, { image_id: imageId });
+      onNotice("Texto da imagem atualizado.");
+      setImageProduct(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteImage(product: Product, imageId: string, storagePath: string) {
+    if (!window.confirm("Excluir esta imagem do produto?")) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.from("product_images").delete().eq("id", imageId);
+      if (error) throw error;
+      await supabase.storage.from("product-media").remove([storagePath]);
+      await logAdminAction(me.id, "delete_product_image", "product", product.id, { image_id: imageId });
+      onNotice("Imagem excluída.");
+      setImageProduct(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h2>Categorias da loja</h2>
+        <div className="list">
+          {categories.map((category) => (
+            <div className="list-item" key={category.id}>
+              <div className="grow">
+                <strong>{category.name}</strong>
+                <div className="muted small">
+                  {category.is_active ? "Ativa" : "Inativa"} · posição {category.position}
+                  {category.description ? ` · ${category.description}` : ""}
+                </div>
+              </div>
+              <button className="btn secondary small" disabled={busy} onClick={() => startEditCategory(category)}>Editar</button>
+              <button className="btn danger small" disabled={busy} onClick={() => void deleteCategory(category)}>Excluir</button>
+            </div>
+          ))}
+        </div>
+        <form className="form" onSubmit={saveCategory} style={{ marginTop: "1rem" }}>
+          <h3>{editingCategory ? "Editar categoria" : "Nova categoria"}</h3>
+          <div className="form-row">
+            <label>Nome<input required value={categoryForm.name} onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })} /></label>
+            <label>Posição<input type="number" value={categoryForm.position} onChange={(e) => setCategoryForm({ ...categoryForm, position: e.target.value })} /></label>
+          </div>
+          <label>Descrição<textarea rows={2} value={categoryForm.description} onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })} /></label>
+          <label className="checkbox">
+            <input type="checkbox" checked={categoryForm.is_active} onChange={(e) => setCategoryForm({ ...categoryForm, is_active: e.target.checked })} />
+            Categoria ativa na loja
+          </label>
+          <div className="row">
+            <button className="btn secondary" disabled={busy}>{editingCategory ? "Salvar categoria" : "Adicionar categoria"}</button>
+            {editingCategory && <button type="button" className="btn secondary" onClick={() => startEditCategory(undefined)}>Cancelar</button>}
+          </div>
+        </form>
+      </section>
+
+      <section className="card panel">
+        <h2>{editing ? "Editar produto" : "Novo produto da Movah"}</h2>
+        <form className="form" onSubmit={save}>
+          <label>Nome<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+          <label>Descrição<textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+          <div className="form-row">
+            <label>Categoria
+              <select value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
+                <option value="">Sem categoria</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}{category.is_active ? "" : " (inativa)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>Status
+              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                <option value="draft">Rascunho</option><option value="active">Ativo na loja</option><option value="archived">Arquivado</option>
+              </select>
+            </label>
+            <label>Preço via Pix (R$)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+            <label>Preço anterior (R$)<input type="number" min={0} step="0.01" value={form.compare_at} onChange={(e) => setForm({ ...form, compare_at: e.target.value })} /></label>
+            <label>Estoque<input type="number" min={0} value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></label>
+            <label>SKU<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
+          </div>
+          <label>{editing ? "Adicionar foto do produto" : "Foto do produto"}<input type="file" accept="image/*" onChange={(e) => setImage(e.target.files?.[0] ?? null)} /></label>
+          <div className="row">
+            <button className="btn" disabled={busy}>{busy ? "Salvando..." : editing ? "Salvar produto" : "Criar produto"}</button>
+            {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
+          </div>
+        </form>
+      </section>
+
+      <section className="list">
+        {visibleProducts.length === 0 && <Empty title="Nenhum produto neste filtro"><p>Cadastre produtos acima ou limpe a busca global.</p></Empty>}
+        {visibleProducts.map((product) => (
+          <article className="card list-item" key={product.id}>
+            <div className="grow">
+              <strong>{product.name}</strong>
+              <div className="muted small">
+                {product.category?.name ?? "Sem categoria"} · {product.status} · {formatMoney(product.price_cents, product.currency)} · estoque {product.stock_quantity}
+                {(product.variants?.length ?? 0) > 0 ? ` · ${product.variants?.length} variações` : ""}
+                {(product.images?.length ?? 0) > 0 ? ` · ${product.images?.length} imagens` : ""}
+              </div>
+            </div>
+            <button className="btn secondary small" onClick={() => { setImageProduct(product); setImageAltDrafts(Object.fromEntries((product.images ?? []).map((item) => [item.id, item.alt_text]))); }}>Imagens</button>
+            <button className="btn secondary small" onClick={() => { setVariantProduct(product); startEditVariant(undefined); }}>Variações</button>
+            <button className="btn secondary small" onClick={() => startEdit(product)}>Editar</button>
+            <button className="btn danger small" onClick={() => void remove(product)}>Excluir</button>
+          </article>
+        ))}
+      </section>
+
+      {imageProduct && (
+        <Modal title={`Imagens: ${imageProduct.name}`} onClose={() => setImageProduct(null)} wide>
+          <div className="list">
+            {(imageProduct.images ?? []).length === 0 && <p className="muted">Nenhuma imagem cadastrada. Edite o produto para adicionar uma foto.</p>}
+            {(imageProduct.images ?? []).map((item) => (
+              <div className="list-item" key={item.id}>
+                <div className="admin-thumb small-thumb">
+                  {item.url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={item.url} alt={item.alt_text || imageProduct.name} />
+                  ) : <span>Sem prévia</span>}
+                </div>
+                <label className="grow">Texto alternativo
+                  <input
+                    value={imageAltDrafts[item.id] ?? item.alt_text}
+                    onChange={(e) => setImageAltDrafts({ ...imageAltDrafts, [item.id]: e.target.value })}
+                  />
+                </label>
+                <button className="btn secondary small" disabled={busy} onClick={() => void saveImageAlt(imageProduct, item.id)}>Salvar</button>
+                <button className="btn danger small" disabled={busy} onClick={() => void deleteImage(imageProduct, item.id, item.storage_path)}>Excluir</button>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+
+      {variantProduct && (
+        <Modal title={`Variações: ${variantProduct.name}`} onClose={() => { setVariantProduct(null); startEditVariant(undefined); }} wide>
+          <div className="list">
+            {(variantProduct.variants ?? []).map((item) => (
+              <div className="list-item" key={item.id}>
+                <span className="grow">
+                  <strong>{item.name}</strong>
+                  <span className="muted small" style={{ display: "block" }}>
+                    {item.is_active ? "Ativa" : "Inativa"} · Estoque {item.stock_quantity}{item.sku ? ` · ${item.sku}` : ""}
+                  </span>
+                </span>
+                <strong>{formatMoney(item.price_cents ?? variantProduct.price_cents, variantProduct.currency)}</strong>
+                <button className="btn secondary small" disabled={busy} onClick={() => startEditVariant(item)}>Editar</button>
+                <button className="btn danger small" disabled={busy} onClick={() => void deleteVariant(item)}>Excluir</button>
+              </div>
+            ))}
+            <form className="form" onSubmit={saveVariant}>
+              <h3>{editingVariant ? "Editar variação" : "Nova variação"}</h3>
+              <label>Nome (ex.: M, Preto, 900 g)<input required value={variant.name} onChange={(e) => setVariant({ ...variant, name: e.target.value })} /></label>
+              <div className="form-row">
+                <label>Preço específico (R$, opcional)<input type="number" min={0} step="0.01" value={variant.price} onChange={(e) => setVariant({ ...variant, price: e.target.value })} /></label>
+                <label>Estoque<input type="number" min={0} value={variant.stock} onChange={(e) => setVariant({ ...variant, stock: e.target.value })} /></label>
+                <label>SKU<input value={variant.sku} onChange={(e) => setVariant({ ...variant, sku: e.target.value })} /></label>
+              </div>
+              <label className="checkbox">
+                <input type="checkbox" checked={variant.is_active} onChange={(e) => setVariant({ ...variant, is_active: e.target.checked })} />
+                Variação ativa na loja
+              </label>
+              <div className="row">
+                <button className="btn" disabled={busy}>{editingVariant ? "Salvar variação" : "Adicionar variação"}</button>
+                {editingVariant && <button type="button" className="btn secondary" onClick={() => startEditVariant(undefined)}>Cancelar</button>}
+              </div>
+            </form>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

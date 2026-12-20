@@ -1,0 +1,640 @@
+export type Role = "user" | "moderator" | "admin";
+
+export interface Profile {
+  id: string;
+  username: string;
+  display_name: string;
+  bio: string;
+  avatar_path: string | null;
+  website: string | null;
+  fitness_goal: string | null;
+  is_private: boolean;
+  role: Role;
+  is_suspended: boolean;
+  created_at: string;
+  updated_at: string;
+  avatar_url?: string | null;
+}
+
+export interface PostMedia {
+  id: string;
+  post_id: string;
+  storage_path: string;
+  media_type: "image" | "video";
+  position: number;
+  url?: string | null;
+}
+
+export interface Post {
+  id: string;
+  author_id: string;
+  caption: string;
+  location: string | null;
+  post_type: "feed" | "reel";
+  allow_comments: boolean;
+  is_official: boolean;
+  is_pinned: boolean;
+  promotion_priority: number;
+  promotion_starts_at: string | null;
+  promotion_ends_at: string | null;
+  cta_label: string | null;
+  cta_program_id: string | null;
+  cta_product_id: string | null;
+  created_at: string;
+  updated_at: string;
+  author?: Profile;
+  media?: PostMedia[];
+  likes_count?: number;
+  comments_count?: number;
+  shares_count?: number;
+  liked_by_me?: boolean;
+  saved_by_me?: boolean;
+  follow_status?: "accepted" | "pending" | null;
+  cta_program?: Pick<TrainingProgram, "id" | "title" | "price_cents" | "currency" | "status"> | null;
+  cta_product?: Pick<Product, "id" | "name" | "price_cents" | "currency" | "status"> | null;
+}
+
+export function isOfficialPostActive(post: Pick<Post, "is_official" | "promotion_starts_at" | "promotion_ends_at">): boolean {
+  if (!post.is_official) return false;
+  const now = Date.now();
+  return (!post.promotion_starts_at || new Date(post.promotion_starts_at).getTime() <= now)
+    && (!post.promotion_ends_at || new Date(post.promotion_ends_at).getTime() > now);
+}
+
+export interface CommentRow {
+  id: string;
+  post_id: string;
+  author_id: string;
+  parent_id: string | null;
+  body: string;
+  created_at: string;
+  author?: Profile;
+}
+
+export interface Story {
+  id: string;
+  author_id: string;
+  storage_path: string;
+  media_type: "image" | "video";
+  caption: string;
+  expires_at: string;
+  created_at: string;
+  author?: Profile;
+  url?: string | null;
+  viewed?: boolean;
+}
+
+export interface NotificationRow {
+  id: string;
+  recipient_id: string;
+  actor_id: string | null;
+  type: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  message: string;
+  read_at: string | null;
+  created_at: string;
+  actor?: Profile;
+}
+
+export interface Conversation {
+  id: string;
+  type: "direct" | "group";
+  title: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  participants?: Profile[];
+  participant_reads?: Record<string, string | null>;
+  unread_count?: number;
+  last_message?: MessageRow | null;
+}
+
+export interface MessageRow {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  body: string | null;
+  media_path: string | null;
+  media_type: "image" | "video" | "file" | null;
+  created_at: string;
+  sender?: Profile;
+  media_url?: string | null;
+}
+
+export interface EvolutionEntry {
+  id: string;
+  user_id: string;
+  recorded_on: string;
+  title: string | null;
+  notes: string;
+  weight_kg: number | null;
+  body_fat_percent: number | null;
+  measurements: Record<string, number | string>;
+  photo_path: string | null;
+  visibility: "private" | "followers" | "public";
+  created_at: string;
+  photo_url?: string | null;
+}
+
+export interface TrainingProgram {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  description: string;
+  cover_path: string | null;
+  level: string;
+  goal: string | null;
+  duration_days: number | null;
+  price_cents: number;
+  currency: string;
+  status: "draft" | "published" | "archived";
+  created_by: string | null;
+  created_at: string;
+  cover_url?: string | null;
+  enrolled?: boolean;
+}
+
+export interface ProgramModule {
+  id: string;
+  program_id: string;
+  title: string;
+  description: string;
+  position: number;
+  lessons?: ProgramLesson[];
+}
+
+export interface ProgramLesson {
+  id: string;
+  module_id: string;
+  title: string;
+  description: string;
+  lesson_type: string;
+  duration_seconds: number | null;
+  is_preview: boolean;
+  position: number;
+  completed?: boolean;
+}
+
+export interface LessonContent {
+  lesson_id: string;
+  body: string;
+  video_path: string | null;
+  external_video_url: string | null;
+  attachment_path: string | null;
+  video_url?: string | null;
+  attachment_url?: string | null;
+}
+
+export interface ProductCategory {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  position: number;
+  is_active: boolean;
+}
+
+export interface ProductVariant {
+  id: string;
+  product_id: string;
+  name: string;
+  sku: string | null;
+  price_cents: number | null;
+  stock_quantity: number;
+  attributes: Record<string, unknown>;
+  is_active: boolean;
+}
+
+export interface Product {
+  id: string;
+  category_id: string | null;
+  slug: string;
+  name: string;
+  description: string;
+  price_cents: number;
+  compare_at_price_cents: number | null;
+  currency: string;
+  stock_quantity: number;
+  sku: string | null;
+  status: "draft" | "active" | "archived";
+  created_by: string | null;
+  created_at: string;
+  category?: ProductCategory | null;
+  images?: Array<{ id: string; storage_path: string; alt_text: string; position: number; url?: string | null }>;
+  variants?: ProductVariant[];
+}
+
+export interface CartItem {
+  id: string;
+  user_id: string;
+  product_id: string;
+  variant_id: string | null;
+  quantity: number;
+  product?: Product;
+  variant?: ProductVariant | null;
+}
+
+export interface ReportRow {
+  id: string;
+  reporter_id: string;
+  target_type: string;
+  target_id: string;
+  reason: string;
+  details: string | null;
+  status: "open" | "reviewing" | "resolved" | "dismissed";
+  created_at: string;
+  reporter?: Profile;
+}
+
+export type OrderStatus = "pending_payment" | "paid" | "processing" | "shipped" | "delivered" | "cancelled" | "expired" | "refunded";
+export type FulfillmentStatus = "not_started" | "preparing" | "shipped" | "delivered" | "cancelled";
+export type PaymentStatus = "pending" | "approved" | "rejected" | "cancelled" | "expired" | "refunded" | "charged_back";
+export type PurchaseChannel = "provider" | "manual_whatsapp";
+
+export interface Order {
+  id: string;
+  user_id: string | null;
+  status: OrderStatus;
+  fulfillment_status: FulfillmentStatus;
+  tracking_code: string | null;
+  admin_notes: string | null;
+  subtotal_cents: number;
+  shipping_cents: number;
+  discount_cents: number;
+  total_cents: number;
+  currency: string;
+  shipping_address: Record<string, unknown>;
+  request_code: string | null;
+  purchase_channel: PurchaseChannel;
+  expires_at: string | null;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
+  cancellation_reason: string | null;
+  stock_decremented_at: string | null;
+  created_at: string;
+  updated_at: string;
+  buyer?: Profile | null;
+  items?: OrderItem[];
+  payments?: Payment[];
+}
+
+export interface OrderItem {
+  id: string;
+  order_id: string;
+  product_id: string | null;
+  variant_id: string | null;
+  product_name: string;
+  variant_name: string | null;
+  unit_price_cents: number;
+  quantity: number;
+  created_at: string;
+}
+
+export interface Payment {
+  id: string;
+  user_id: string | null;
+  order_id: string | null;
+  program_id: string | null;
+  provider: string;
+  provider_payment_id: string;
+  payment_method: "pix";
+  pix_expires_at: string | null;
+  status: PaymentStatus;
+  amount_cents: number;
+  currency: string;
+  request_code: string | null;
+  purchase_channel: PurchaseChannel;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
+  cancellation_reason: string | null;
+  created_at: string;
+  updated_at: string;
+  buyer?: Profile | null;
+  program?: Pick<TrainingProgram, "id" | "title"> | null;
+}
+
+export interface ModerationAction {
+  id: string;
+  actor_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
+  actor?: Profile | null;
+}
+
+export interface AdminCommercialMetrics {
+  users: number;
+  suspended_users: number;
+  published_programs: number;
+  draft_programs: number;
+  active_products: number;
+  draft_products: number;
+  active_enrollments: number;
+  total_enrollments: number;
+  official_posts_active: number;
+  official_posts_scheduled: number;
+  open_reports: number;
+  orders_by_status: Record<string, number>;
+  orders_by_fulfillment_status: Record<string, number>;
+  payments_by_status: Record<string, number>;
+  approved_pix_count: number;
+  approved_pix_revenue_cents: number;
+  manual_pix_approved_count: number;
+  manual_pix_revenue_cents: number;
+  provider_pix_approved_count: number;
+  provider_pix_revenue_cents: number;
+  manual_pix_pending_count: number;
+  manual_pix_pending_cents: number;
+  refunded_pix_count: number;
+  refunded_pix_cents: number;
+}
+
+export interface PlatformSettings {
+  id: string;
+  sales_whatsapp_number: string | null;
+  sales_whatsapp_display_name: string;
+  pix_instructions: string | null;
+  sales_whatsapp_enabled: boolean;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ShippingAddress {
+  recipient_name: string;
+  phone: string;
+  postal_code: string;
+  address_line: string;
+  address_number: string;
+  complement?: string | null;
+  neighborhood: string;
+  city: string;
+  state: string;
+}
+
+export interface ProgramWhatsappRequestResult {
+  payment: Payment;
+  program_title: string;
+  settings: PlatformSettings;
+  reused: boolean;
+}
+
+export interface ShopWhatsappOrderResult {
+  order: Order;
+  payment: Payment;
+  items: Array<{
+    product_name: string;
+    variant_name: string | null;
+    unit_price_cents: number;
+    quantity: number;
+  }>;
+  settings: PlatformSettings;
+  reused: boolean;
+}
+
+export interface AdminDashboardData {
+  period_days: number;
+  generated_at: string;
+  kpis: {
+    users_total: number;
+    users_new_today: number;
+    users_new_7d: number;
+    users_new_30d: number;
+    users_suspended: number;
+    posts_total: number;
+    reels_total: number;
+    stories_active: number;
+    comments_total: number;
+    programs_total: number;
+    programs_published: number;
+    enrollments_active: number;
+    products_total: number;
+    products_active: number;
+    orders_waiting_pix: number;
+    pix_waiting_cents: number;
+    manual_pix_revenue_period_cents: number;
+    manual_pix_confirmed_period_count: number;
+    // Quinta migration (CRM desktop). Opcionais para o dashboard continuar
+    // abrindo, com aviso honesto, se ela ainda não tiver sido aplicada.
+    manual_pix_requests_period_count?: number;
+    manual_pix_requests_period_cents?: number;
+    manual_pix_requests_period_confirmed_count?: number;
+    manual_pix_requests_period_confirmed_cents?: number;
+    manual_pix_requests_period_pending_count?: number;
+    manual_pix_requests_period_closed_count?: number;
+    manual_pix_average_ticket_period_cents?: number;
+    reports_open: number;
+  };
+  series: Array<{
+    day: string;
+    signups: number;
+    posts: number;
+    reels: number;
+    orders: number;
+    manual_pix_revenue_cents: number;
+  }>;
+  rankings: {
+    top_content: Array<{
+      id: string;
+      post_type: "feed" | "reel";
+      caption: string;
+      author_username: string | null;
+      likes_count: number;
+      comments_count: number;
+      shares_count: number;
+      interactions: number;
+      created_at: string;
+    }>;
+    top_programs: Array<{
+      id: string;
+      title: string;
+      status: string;
+      enrollments: number;
+      active_enrollments: number;
+    }>;
+    top_products: Array<{
+      id: string | null;
+      name: string;
+      quantity: number;
+      orders: number;
+      revenue_cents: number;
+    }>;
+    top_users: Array<{
+      id: string;
+      username: string;
+      display_name: string;
+      posts: number;
+      reels: number;
+      comments: number;
+      stories: number;
+      public_actions: number;
+    }>;
+  };
+  alerts: {
+    oldest_waiting_pix: Array<{
+      id: string;
+      request_code: string | null;
+      buyer_username: string | null;
+      amount_cents: number;
+      currency: string;
+      created_at: string;
+      expires_at: string | null;
+      kind: "program" | "shop";
+    }>;
+    low_stock: Array<{
+      id: string;
+      name: string;
+      variant_name: string | null;
+      stock_quantity: number;
+      status: string;
+    }>;
+    open_reports: Array<{
+      id: string;
+      target_type: string;
+      reason: string;
+      status: string;
+      reporter_username: string | null;
+      created_at: string;
+    }>;
+    official_posts: Array<{
+      id: string;
+      caption: string;
+      state: "scheduled" | "expiring";
+      starts_at: string | null;
+      ends_at: string | null;
+    }>;
+  };
+}
+
+export interface AdminUserDirectoryRow extends Profile {
+  followers_count: number;
+  following_count: number;
+  posts_count: number;
+  reels_count: number;
+  stories_count: number;
+  comments_count: number;
+  enrollments_count: number;
+  orders_count: number;
+  reports_against_count: number;
+  public_actions_count: number;
+  last_public_activity_at: string | null;
+  // Quinta migration (CRM desktop). Opcionais para compatibilidade com a
+  // quarta migration; a UI mostra "—" em vez de inventar valor.
+  active_enrollments_count?: number;
+  pending_pix_count?: number;
+  pending_pix_cents?: number;
+  confirmed_pix_count?: number;
+  confirmed_pix_cents?: number;
+  last_commercial_activity_at?: string | null;
+  last_known_activity_at?: string | null;
+}
+
+export interface AdminUserDetail {
+  profile: Profile;
+  counts: {
+    followers: number;
+    following: number;
+    posts: number;
+    reels: number;
+    stories: number;
+    comments: number;
+    evolution_entries: number;
+    evolution_public_entries: number;
+    enrollments: number;
+    orders: number;
+    payments_pending: number;
+    reports_made: number;
+    reports_against: number;
+    moderation_actions_received: number;
+  };
+  recent_posts: Array<{
+    id: string;
+    post_type: "feed" | "reel";
+    caption: string;
+    is_official: boolean;
+    created_at: string;
+    likes_count: number;
+    comments_count: number;
+    shares_count: number;
+  }>;
+  recent_stories: Array<{ id: string; caption: string; media_type: string; created_at: string; expires_at: string }>;
+  recent_comments: Array<{ id: string; post_id: string; body: string; created_at: string }>;
+  enrollments: Array<{
+    id: string;
+    program_id: string;
+    program_title: string;
+    status: string;
+    source: string;
+    starts_at: string;
+    expires_at: string | null;
+    created_at: string;
+  }>;
+  orders: Array<{
+    id: string;
+    request_code: string | null;
+    status: string;
+    fulfillment_status: string;
+    total_cents: number;
+    currency: string;
+    created_at: string;
+  }>;
+  payments: Array<{
+    id: string;
+    request_code: string | null;
+    status: string;
+    amount_cents: number;
+    currency: string;
+    program_title: string | null;
+    order_id: string | null;
+    created_at: string;
+    confirmed_at: string | null;
+  }>;
+  reports_against: Array<{
+    id: string;
+    reporter_username: string | null;
+    reason: string;
+    status: string;
+    created_at: string;
+  }>;
+  admin_actions: Array<{
+    id: string;
+    actor_username: string | null;
+    action: string;
+    details: Record<string, unknown>;
+    created_at: string;
+  }>;
+}
+
+export interface AdminActivityEvent {
+  event_id: string;
+  event_type: string;
+  category: string;
+  title: string;
+  description: string;
+  actor_id: string | null;
+  actor_username: string | null;
+  actor_display_name: string | null;
+  target_type: string;
+  target_id: string;
+  amount_cents: number | null;
+  currency: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AdminGlobalSearchResult {
+  kind: "user" | "post" | "program" | "product" | "order" | "payment" | "report";
+  id: string;
+  title: string;
+  subtitle: string;
+  section: "users" | "content" | "programs" | "products" | "orders" | "reports";
+  created_at: string | null;
+}
