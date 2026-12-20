@@ -1,0 +1,37 @@
+import type { Metadata, Viewport } from "next";
+import "./globals.css";
+import { APP_NAME } from "@/lib/supabase";
+
+export const metadata: Metadata = {
+  title: `${APP_NAME} — fitness, saúde e bem-estar`,
+  description: "Rede social de fitness, saúde e bem-estar com evolução, programas de treinamento e loja fitness.",
+  applicationName: APP_NAME,
+  appleWebApp: {
+    capable: true,
+    title: APP_NAME,
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: "/movah-icon.png",
+    apple: "/movah-icon.png",
+  },
+  other: {
+    "mobile-web-app-capable": "yes",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#050308",
+  colorScheme: "dark",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="pt-BR" suppressHydrationWarning>
+      <body>{children}</body>
+    </html>
+  );
+}

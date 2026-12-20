@@ -1,0 +1,2747 @@
+"use client";
+
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import PostCard from "@/components/PostCard";
+import ReelsFeed from "@/components/ReelsFeed";
+import { Avatar, Empty, Loading, Modal } from "@/components/ui";
+import {
+  getProfile,
+  getProfiles,
+  hydrateProfiles,
+  loadCart,
+  loadConversations,
+  loadEvolution,
+  loadExplore,
+  loadFeed,
+  loadMessages,
+  loadNotifications,
+  loadProducts,
+  loadProfilePosts,
+  loadPrograms,
+  loadReels,
+  loadSavedPosts,
+  loadStories,
+  loadSuggestions,
+  searchPosts,
+  searchProfiles,
+} from "@/lib/data";
+import { APP_NAME, formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
+import {
+  createProgramWhatsappRequest,
+  createShopWhatsappOrder,
+  isWhatsappSalesActive,
+  loadMyPurchases,
+  loadPlatformSettings,
+  openWhatsapp,
+  programWhatsappMessage,
+  purchaseStatusLabel,
+  reserveWhatsappPopup,
+  sendWhatsappPopup,
+  shopWhatsappMessage,
+} from "@/lib/commerce";
+import type {
+  Payment,
+  Order,
+  CartItem,
+  Conversation,
+  EvolutionEntry,
+  LessonContent,
+  MessageRow,
+  NotificationRow,
+  Post,
+  Product,
+  ProductCategory,
+  Profile,
+  ProgramLesson,
+  ProgramModule,
+  PlatformSettings,
+  ShippingAddress,
+  Story,
+  TrainingProgram,
+} from "@/lib/types";
+
+type View = "feed" | "explore" | "reels" | "create" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings";
+type NavTarget = View | "evolution" | "admin";
+type NavItem = { target: NavTarget; label: string };
+
+const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
+  {
+    title: "Principal",
+    items: [
+      { target: "feed", label: "Início" },
+      { target: "explore", label: "Explorar" },
+      { target: "reels", label: "Vídeos curtos" },
+      { target: "create", label: "Publicar" },
+      { target: "messages", label: "Mensagens" },
+      { target: "notifications", label: "Notificações" },
+    ],
+  },
+  {
+    title: "Minha jornada",
+    items: [
+      { target: "evolution", label: "Evolução" },
+      { target: "programs", label: "Programas" },
+      { target: "shop", label: "Loja" },
+      { target: "cart", label: "Carrinho" },
+      { target: "purchases", label: "Minhas compras" },
+    ],
+  },
+  {
+    title: "Conta",
+    items: [
+      { target: "profile", label: "Meu perfil" },
+      { target: "settings", label: "Configurações" },
+    ],
+  },
+];
+
+const BOTTOM_NAV: NavItem[] = [
+  { target: "feed", label: "Início" },
+  { target: "explore", label: "Explorar" },
+  { target: "create", label: "Publicar" },
+  { target: "reels", label: "Vídeos curtos" },
+  { target: "profile", label: "Meu perfil" },
+];
+
+function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
+  const paths: Record<string, ReactNode> = {
+    feed: <><path d="m3 10.5 9-7.5 9 7.5" /><path d="M5.5 9.5V21h13V9.5" /><path d="M9.5 21v-6h5v6" /></>,
+    explore: <><circle cx="11" cy="11" r="7" /><path d="m20.5 20.5-4.6-4.6" /></>,
+    reels: <><rect x="4" y="4" width="16" height="16" rx="4.5" /><path d="m10 9 5 3-5 3Z" /></>,
+    create: <><rect x="4" y="4" width="16" height="16" rx="4.5" /><path d="M12 8v8M8 12h8" /></>,
+    programs: <><path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11" /></>,
+    shop: <><path d="M5.5 8h13l-1 12.5h-11Z" /><path d="M9 10V6.5a3 3 0 0 1 6 0V10" /></>,
+    cart: <><path d="M3 4h2l2.4 11.2a1.8 1.8 0 0 0 1.8 1.4h7.9a1.8 1.8 0 0 0 1.8-1.4L20.5 8H6" /><circle cx="9.5" cy="20.5" r="1" /><circle cx="17.5" cy="20.5" r="1" /></>,
+    purchases: <><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21Z" /><path d="M9 8h6M9 12h6" /></>,
+    messages: <><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z" /><path d="M8.5 11h.01M12.5 11h.01M16.5 11h.01" /></>,
+    notifications: <><path d="M18 16.5H6c1.2-1.4 1.8-3 1.8-5.5a4.7 4.7 0 0 1 8.4 0c0 2.5.6 4.1 1.8 5.5Z" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
+    profile: <><circle cx="12" cy="8" r="4" /><path d="M4.5 21c1.4-3.6 4.1-5.4 7.5-5.4s6.1 1.8 7.5 5.4" /></>,
+    settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></>,
+    admin: <><path d="M12 3 5 5.8v5.4c0 4.6 2.9 7.9 7 9.8 4.1-1.9 7-5.2 7-9.8V5.8Z" /><path d="m9 11.8 2.1 2.1L15.5 9.5" /></>,
+    evolution: <><path d="m4 17 5-6 4 3 7-8" /><path d="M15 6h5v5" /></>,
+    menu: <><path d="M4 7h16M4 12h16M4 17h10" /></>,
+    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+  };
+  return (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {paths[target]}
+    </svg>
+  );
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "Algo não saiu como esperado.";
+}
+
+export default function SocialApp() {
+  const router = useRouter();
+  const [me, setMe] = useState<Profile | null>(null);
+  const [view, setView] = useState<View>("feed");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [stories, setStories] = useState<Story[]>([]);
+  const [suggestions, setSuggestions] = useState<Profile[]>([]);
+  const [selectedStory, setSelectedStory] = useState<Story | null>(null);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>("");
+  const [reportTarget, setReportTarget] = useState<{ type: string; id: string } | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [cartCount, setCartCount] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution">("posts");
+  const [ctaProgramId, setCtaProgramId] = useState<string | null>(null);
+  const [ctaProductId, setCtaProductId] = useState<string | null>(null);
+  const [profileViewKey, setProfileViewKey] = useState(0);
+  const menuCloseRef = useRef<HTMLButtonElement>(null);
+
+  const refreshBadges = useCallback(async (profileId: string) => {
+    const supabase = getSupabase();
+    const [{ count: notifications }, { data: cart }] = await Promise.all([
+      supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", profileId).is("read_at", null),
+      supabase.from("cart_items").select("quantity").eq("user_id", profileId),
+    ]);
+    setUnreadNotifications(notifications ?? 0);
+    setCartCount((cart ?? []).reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0));
+  }, []);
+
+  const loadMainPosts = useCallback(async (profile: Profile, targetView: View) => {
+    if (targetView === "feed") setPosts(await loadFeed(profile.id));
+    else if (targetView === "explore") setPosts(await loadExplore(profile.id));
+    else if (targetView === "reels") setPosts(await loadReels(profile.id));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      try {
+        const supabase = getSupabase();
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        const user = sessionData.session?.user;
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+        let profile = await getProfile(user.id);
+        if (!profile) {
+          const metadata = user.user_metadata ?? {};
+          const username = String(metadata.username || user.email?.split("@")[0] || `usuario_${user.id.slice(0, 8)}`)
+            .toLowerCase().replace(/[^a-z0-9_.]/g, "").slice(0, 30);
+          const { data, error: insertError } = await supabase.from("profiles").insert({
+            id: user.id,
+            username: username.length >= 3 ? username : `usuario_${user.id.slice(0, 8)}`,
+            display_name: String(metadata.display_name || username || "Usuário Movah"),
+          }).select("*").single();
+          if (insertError) throw insertError;
+          profile = (await hydrateProfiles([data as Profile]))[0];
+          await supabase.from("user_settings").upsert({ user_id: user.id });
+        }
+        if (cancelled) return;
+        setMe(profile);
+        const params = new URLSearchParams(window.location.search);
+        const requestedProfileId = params.get("profile");
+        if (requestedProfileId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedProfileId)) {
+          setSelectedProfileId(requestedProfileId);
+          setProfileInitialTab("posts");
+          setView("profile");
+        } else {
+          setSelectedProfileId(profile.id);
+        }
+        const postId = params.get("post");
+        const [storyRows, suggestionRows] = await Promise.all([loadStories(profile.id), loadSuggestions(profile.id)]);
+        if (cancelled) return;
+        setStories(storyRows);
+        setSuggestions(suggestionRows);
+        if (postId) {
+          const shared = await searchPosts(profile.id, "");
+          const found = shared.filter((p) => p.id === postId);
+          setPosts(found.length ? found : await loadFeed(profile.id));
+          if (!found.length) setNotice("A publicação compartilhada não está disponível para a sua conta.");
+        } else {
+          await loadMainPosts(profile, "feed");
+        }
+        await refreshBadges(profile.id);
+      } catch (err) {
+        if (!cancelled) setError(errorMessage(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void init();
+    return () => { cancelled = true; };
+  }, [loadMainPosts, refreshBadges, router]);
+
+  useEffect(() => {
+    if (!me) return;
+    const supabase = getSupabase();
+    const channel = supabase
+      .channel(`movah-notifications-${me.id}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, () => {
+        void refreshBadges(me.id);
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [me, refreshBadges]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    menuCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  async function changeView(next: View) {
+    setView(next);
+    setError("");
+    if (next === "profile" && me) setSelectedProfileId(me.id);
+    if (me && ["feed", "explore", "reels"].includes(next)) {
+      if (next === "reels") setPosts([]);
+      setBusy(true);
+      try {
+        await loadMainPosts(me, next);
+        if (next === "feed") setStories(await loadStories(me.id));
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    }
+  }
+
+  function openProfile(profileId: string) {
+    setMenuOpen(false);
+    setProfileInitialTab("posts");
+    setProfileViewKey((key) => key + 1);
+    setSelectedProfileId(profileId);
+    setView("profile");
+  }
+
+  function openPostCta(post: Post) {
+    setMenuOpen(false);
+    if (post.cta_program_id) {
+      setCtaProgramId(post.cta_program_id);
+      setCtaProductId(null);
+      void changeView("programs");
+    } else if (post.cta_product_id) {
+      setCtaProductId(post.cta_product_id);
+      setCtaProgramId(null);
+      void changeView("shop");
+    }
+  }
+
+  function navigate(target: NavTarget) {
+    setMenuOpen(false);
+    if (target === "admin") {
+      router.push("/admin");
+      return;
+    }
+    if (target === "evolution") {
+      if (!me) return;
+      setProfileInitialTab("evolution");
+      setProfileViewKey((key) => key + 1);
+      setSelectedProfileId(me.id);
+      setView("profile");
+      setError("");
+      return;
+    }
+    if (target === "profile") {
+      setProfileInitialTab("posts");
+      setProfileViewKey((key) => key + 1);
+    }
+    if (target === "programs") setCtaProgramId(null);
+    if (target === "shop") setCtaProductId(null);
+    void changeView(target);
+  }
+
+  function isNavActive(target: NavTarget) {
+    if (target === "evolution") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "evolution";
+    if (target === "profile") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "posts";
+    if (target === "admin") return false;
+    return view === target;
+  }
+
+  async function followSuggestion(profile: Profile) {
+    if (!me) return;
+    setBusy(true); setError("");
+    try {
+      const { error: followError } = await getSupabase().from("follows").insert({
+        follower_id: me.id,
+        following_id: profile.id,
+        status: profile.is_private ? "pending" : "accepted",
+      });
+      if (followError) throw followError;
+      setSuggestions((rows) => rows.filter((row) => row.id !== profile.id));
+      setNotice(profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
+      if (view === "feed") await loadMainPosts(me, "feed");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openStory(story: Story) {
+    setSelectedStory(story);
+    if (me && story.author_id !== me.id) {
+      await getSupabase().from("story_views").upsert({ story_id: story.id, viewer_id: me.id });
+      setStories((rows) => rows.map((row) => row.id === story.id ? { ...row, viewed: true } : row));
+    }
+  }
+
+  async function signOut() {
+    await getSupabase().auth.signOut();
+    router.replace("/login");
+  }
+
+  if (loading) return <main className="auth-wrap"><Loading text="Carregando a Movah..." /></main>;
+  if (!me) {
+    return (
+      <main className="auth-wrap">
+        <section className="card auth-card">
+          <h1>Não foi possível carregar sua conta.</h1>
+          {error && <div className="error">{error}</div>}
+          <button className="btn" onClick={() => router.replace("/login")}>Ir para o login</button>
+        </section>
+      </main>
+    );
+  }
+
+  const navSections = NAV_SECTIONS.map((section) => section.title === "Conta" && (me.role === "admin" || me.role === "moderator")
+    ? { ...section, items: [...section.items, { target: "admin" as NavTarget, label: me.role === "admin" ? "Admin" : "Moderação" }] }
+    : section);
+
+  const renderNavSections = () => (
+    <nav className="nav-sections" aria-label="Navegação principal">
+      {navSections.map((section) => (
+        <div className="nav-section" key={section.title}>
+          <div className="nav-section-title">{section.title}</div>
+          <div className="nav">
+            {section.items.map((item) => (
+              <button
+                key={item.target}
+                type="button"
+                className={isNavActive(item.target) ? "active" : ""}
+                aria-current={isNavActive(item.target) ? "page" : undefined}
+                onClick={() => navigate(item.target)}
+              >
+                <span className="nav-item-main"><NavIcon target={item.target} /><span>{item.label}</span></span>
+                {item.target === "notifications" && unreadNotifications > 0 && <span className="badge green">{unreadNotifications}</span>}
+                {item.target === "cart" && cartCount > 0 && <span className="badge green">{cartCount}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+        {renderNavSections()}
+        <div className="grow" />
+        <div className="row">
+          <Avatar profile={me} />
+          <div className="grow">
+            <div className="username">@{me.username}</div>
+            <div className="muted small">{me.display_name}</div>
+          </div>
+        </div>
+        <button className="btn secondary" onClick={signOut}>Sair</button>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <button
+            type="button"
+            className="round-icon-btn"
+            aria-label="Abrir menu"
+            aria-expanded={menuOpen}
+            aria-controls="movah-menu"
+            onClick={() => setMenuOpen(true)}
+          >
+            <NavIcon target="menu" />
+          </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+          <button
+            type="button"
+            className="round-icon-btn"
+            aria-label={unreadNotifications ? `Notificações, ${unreadNotifications} não lidas` : "Notificações"}
+            onClick={() => navigate("notifications")}
+          >
+            <NavIcon target="notifications" />
+            {unreadNotifications > 0 && <span className="icon-badge">{unreadNotifications}</span>}
+          </button>
+        </header>
+
+        {error && <div className="error" role="alert">{error}</div>}
+        {notice && <div className="success" role="status">{notice}</div>}
+        {me.is_suspended && <div className="error">Sua conta está suspensa pela moderação. Você pode consultar seu perfil, mas não publicar ou interagir.</div>}
+
+        {(view === "feed" || view === "explore") && (
+          <>
+            {view === "feed" && (
+              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => void changeView("create")} />
+            )}
+            {view === "explore" && (
+              <ExploreSearch me={me} onPosts={setPosts} onOpenProfile={openProfile} onError={setError} />
+            )}
+            {busy && <Loading />}
+            {!busy && posts.length === 0 && (
+              <Empty title="Nada por aqui ainda">
+                <p>{view === "feed" ? "Siga pessoas ou faça sua primeira publicação para movimentar seu feed." : "Quando houver publicações visíveis para você, elas aparecerão aqui."}</p>
+                <button className="btn" onClick={() => void changeView("create")}>Criar publicação</button>
+              </Empty>
+            )}
+            {posts.map((post) => (
+              <PostCard
+                key={post.id}
+                post={post}
+                me={me}
+                onOpenProfile={openProfile}
+                onReport={(type, id) => setReportTarget({ type, id })}
+                onChanged={() => void loadMainPosts(me, view)}
+                onOpenCta={openPostCta}
+                onNotice={setNotice}
+                onError={setError}
+              />
+            ))}
+          </>
+        )}
+
+        {view === "reels" && (
+          <ReelsFeed
+            key={`${posts.length}-${posts[0]?.id ?? "empty"}`}
+            posts={posts}
+            me={me}
+            loading={busy}
+            error={error}
+            onOpenProfile={openProfile}
+            onReport={(type, id) => setReportTarget({ type, id })}
+            onCreate={() => void changeView("create")}
+            onRetry={() => void changeView("reels")}
+            onOpenCta={openPostCta}
+            onNotice={setNotice}
+            onError={setError}
+          />
+        )}
+
+        {view === "create" && (
+          <CreateView
+            me={me}
+            onDone={async (message) => {
+              setNotice(message);
+              setStories(await loadStories(me.id));
+              await changeView("feed");
+            }}
+            onError={setError}
+          />
+        )}
+        {view === "profile" && (
+          <ProfileView
+            key={`${selectedProfileId}-${profileViewKey}`}
+            me={me}
+            profileId={selectedProfileId || me.id}
+            initialTab={profileInitialTab}
+            onOpenProfile={openProfile}
+            onReport={(type, id) => setReportTarget({ type, id })}
+            onOpenCta={openPostCta}
+            onNotice={setNotice}
+            onError={setError}
+            onMessage={async (profileId) => {
+              try {
+                const { data, error: rpcError } = await getSupabase().rpc("get_or_create_direct_conversation", { other_user_id: profileId });
+                if (rpcError) throw rpcError;
+                sessionStorage.setItem("movah-conversation", String(data));
+                await changeView("messages");
+              } catch (err) { setError(errorMessage(err)); }
+            }}
+          />
+        )}
+        {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={setNotice} onError={setError} />}
+        {view === "shop" && (
+          <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={setNotice} onError={setError} onCartChanged={() => refreshBadges(me.id)} />
+        )}
+        {view === "cart" && (
+          <CartView me={me} onNotice={setNotice} onError={setError} onCartChanged={() => refreshBadges(me.id)} onShop={() => void changeView("shop")} onPurchases={() => void changeView("purchases")} />
+        )}
+        {view === "purchases" && (
+          <PurchasesView me={me} onNotice={setNotice} onError={setError} onPrograms={() => void changeView("programs")} onShop={() => void changeView("shop")} />
+        )}
+        {view === "messages" && (
+          <MessagesView me={me} onOpenProfile={openProfile} onReport={(type, id) => setReportTarget({ type, id })} onNotice={setNotice} onError={setError} />
+        )}
+        {view === "notifications" && (
+          <NotificationsView me={me} onOpenProfile={openProfile} onNotice={setNotice} onError={setError} onRead={() => refreshBadges(me.id)} />
+        )}
+        {view === "settings" && (
+          <SettingsView me={me} onProfileUpdated={setMe} onNotice={setNotice} onError={setError} onSignOut={signOut} />
+        )}
+      </main>
+
+      <aside className="rightbar">
+        <section className="card panel">
+          <h2>Sugestões para seguir</h2>
+          <div className="list">
+            {suggestions.length === 0 && <p className="muted">Sem sugestões novas agora.</p>}
+            {suggestions.map((profile) => (
+              <div className="list-item" key={profile.id}>
+                <Avatar profile={profile} />
+                <button className="grow" style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }} onClick={() => openProfile(profile.id)}>
+                  <strong>@{profile.username}</strong>
+                  <div className="muted small">{profile.display_name}</div>
+                </button>
+                <button className="btn small" disabled={busy} onClick={() => void followSuggestion(profile)}>Seguir</button>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="card panel">
+          <h2>Sua evolução</h2>
+          <p className="muted">Registre fotos, peso e medidas em uma linha do tempo privada por padrão. Você escolhe o que compartilhar.</p>
+          <button className="btn secondary" onClick={() => navigate("evolution")}>Abrir minha evolução</button>
+        </section>
+      </aside>
+
+      <nav className="mobile-nav" aria-label="Navegação móvel">
+        {BOTTOM_NAV.map((item) => (
+          <button
+            key={item.target}
+            type="button"
+            className={`${isNavActive(item.target) ? "active" : ""} ${item.target === "create" ? "create" : ""}`}
+            aria-label={item.label}
+            aria-current={isNavActive(item.target) ? "page" : undefined}
+            onClick={() => navigate(item.target)}
+          >
+            <NavIcon target={item.target} />
+          </button>
+        ))}
+      </nav>
+
+      {menuOpen && (
+        <div className="drawer-layer">
+          <button type="button" className="drawer-backdrop" aria-label="Fechar menu" onClick={() => setMenuOpen(false)} />
+          <aside id="movah-menu" className="drawer" role="dialog" aria-modal="true" aria-label="Menu da Movah">
+            <div className="drawer-head">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+              <button ref={menuCloseRef} type="button" className="round-icon-btn" aria-label="Fechar menu" onClick={() => setMenuOpen(false)}>
+                <NavIcon target="close" />
+              </button>
+            </div>
+            <button type="button" className="drawer-profile" onClick={() => navigate("profile")}>
+              <Avatar profile={me} />
+              <span className="grow">
+                <strong>{me.display_name}</strong>
+                <span className="muted small">@{me.username}</span>
+              </span>
+            </button>
+            <div className="drawer-scroll">{renderNavSections()}</div>
+            <button type="button" className="btn secondary drawer-signout" onClick={signOut}>Sair</button>
+          </aside>
+        </div>
+      )}
+
+      {selectedStory && (
+        <Modal title={`Story de @${selectedStory.author?.username ?? "usuario"}`} onClose={() => setSelectedStory(null)}>
+          <div className="story-viewer">
+            {selectedStory.media_type === "video"
+              ? selectedStory.url && <video src={selectedStory.url} controls autoPlay playsInline />
+              : selectedStory.url && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={selectedStory.url} alt={selectedStory.caption || "Story"} />
+              )}
+            {selectedStory.caption && <p>{selectedStory.caption}</p>}
+            <p className="muted small">Publicado {timeAgo(selectedStory.created_at)} · expira em {formatDate(selectedStory.expires_at)}</p>
+            {selectedStory.author_id === me.id && (
+              <button className="btn danger" onClick={async () => {
+                const { error: deleteError } = await getSupabase().from("stories").delete().eq("id", selectedStory.id);
+                if (deleteError) { setError(deleteError.message); return; }
+                await getSupabase().storage.from("story-media").remove([selectedStory.storage_path]);
+                setSelectedStory(null);
+                setStories(await loadStories(me.id));
+                setNotice("Story excluído.");
+              }}>Excluir story</button>
+            )}
+            {selectedStory.author_id !== me.id && (
+              <button className="btn secondary" onClick={() => setReportTarget({ type: "story", id: selectedStory.id })}>Denunciar story</button>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {reportTarget && (
+        <ReportModal
+          me={me}
+          target={reportTarget}
+          onClose={() => setReportTarget(null)}
+          onDone={() => { setReportTarget(null); setNotice("Denúncia enviada para a moderação."); }}
+          onError={setError}
+        />
+      )}
+    </div>
+  );
+}
+
+function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: Profile; onOpen: (story: Story) => void; onCreate: () => void }) {
+  const grouped = useMemo(() => {
+    const map = new Map<string, Story>();
+    for (const story of stories) if (!map.has(story.author_id)) map.set(story.author_id, story);
+    return [...map.values()];
+  }, [stories]);
+  return (
+    <section className="card stories" aria-label="Stories">
+      <button className="story" onClick={onCreate}>
+        <span className="story-ring"><Avatar profile={me} /></span>
+        <span className="small">Seu story +</span>
+      </button>
+      {grouped.map((story) => (
+        <button className="story" key={story.id} onClick={() => onOpen(story)}>
+          <span className={`story-ring ${story.viewed ? "viewed" : ""}`}><Avatar profile={story.author} /></span>
+          <span className="small">@{story.author?.username}</span>
+        </button>
+      ))}
+      {grouped.length === 0 && <p className="muted">Nenhum story ativo. Publique o primeiro.</p>}
+    </section>
+  );
+}
+
+function ExploreSearch({ me, onPosts, onOpenProfile, onError }: { me: Profile; onPosts: (posts: Post[]) => void; onOpenProfile: (id: string) => void; onError: (message: string) => void }) {
+  const [term, setTerm] = useState("");
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const [foundPosts, foundProfiles] = await Promise.all([searchPosts(me.id, term), searchProfiles(term)]);
+      onPosts(foundPosts);
+      setProfiles(foundProfiles.filter((p) => p.id !== me.id));
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="card searchbar">
+      <h1>Explorar</h1>
+      <form className="inline-form" onSubmit={submit}>
+        <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Busque pessoas, legendas ou #hashtags" />
+        <button className="btn" disabled={busy}>{busy ? "Buscando..." : "Buscar"}</button>
+      </form>
+      {profiles.length > 0 && (
+        <div className="list">
+          {profiles.map((profile) => (
+            <button className="list-item" key={profile.id} onClick={() => onOpenProfile(profile.id)} style={{ color: "inherit", textAlign: "left" }}>
+              <Avatar profile={profile} />
+              <span className="grow"><strong>@{profile.username}</strong><span className="muted small" style={{ display: "block" }}>{profile.display_name}{profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}</span></span>
+              {profile.is_private && <span className="badge">Privado</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; target: { type: string; id: string }; onClose: () => void; onDone: () => void; onError: (message: string) => void }) {
+  const [reason, setReason] = useState("Conteúdo inadequado");
+  const [details, setDetails] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const { error } = await getSupabase().from("reports").insert({
+      reporter_id: me.id,
+      target_type: target.type,
+      target_id: target.id,
+      reason,
+      details: details || null,
+    });
+    setBusy(false);
+    if (error) onError(error.message);
+    else onDone();
+  }
+  return (
+    <Modal title="Enviar denúncia" onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <label>Motivo
+          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+            <option>Conteúdo inadequado</option><option>Assédio ou bullying</option><option>Spam ou golpe</option>
+            <option>Informação de saúde perigosa</option><option>Violação de privacidade</option><option>Outro</option>
+          </select>
+        </label>
+        <label>Detalhes<textarea rows={4} value={details} onChange={(e) => setDetails(e.target.value)} maxLength={2000} /></label>
+        <button className="btn" disabled={busy}>{busy ? "Enviando..." : "Enviar para moderação"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function CreateView({ me, onDone, onError }: { me: Profile; onDone: (message: string) => Promise<void>; onError: (message: string) => void }) {
+  const [mode, setMode] = useState<"feed" | "reel" | "story">("feed");
+  const [caption, setCaption] = useState("");
+  const [location, setLocation] = useState("");
+  const [allowComments, setAllowComments] = useState(true);
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!files.length) { onError("Selecione pelo menos uma foto ou vídeo."); return; }
+    if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("Vídeo curto precisa ser um arquivo de vídeo."); return; }
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      if (mode === "story") {
+        const file = files[0];
+        const storyId = crypto.randomUUID();
+        const path = `${me.id}/${storyId}/${safeFileName(file.name)}`;
+        const { error: uploadError } = await supabase.storage.from("story-media").upload(path, file, { contentType: file.type });
+        if (uploadError) throw uploadError;
+        const { error } = await supabase.from("stories").insert({
+          id: storyId,
+          author_id: me.id,
+          storage_path: path,
+          media_type: file.type.startsWith("video/") ? "video" : "image",
+          caption,
+        });
+        if (error) {
+          await supabase.storage.from("story-media").remove([path]);
+          throw error;
+        }
+        await onDone("Story publicado por 24 horas.");
+        return;
+      }
+
+      const { data: post, error: postError } = await supabase.from("posts").insert({
+        author_id: me.id,
+        caption,
+        location: location || null,
+        post_type: mode,
+        allow_comments: allowComments,
+      }).select("*").single();
+      if (postError) throw postError;
+
+      const uploadedPaths: string[] = [];
+      try {
+        for (const [position, file] of files.entries()) {
+          const path = `${me.id}/${post.id}/${safeFileName(file.name)}`;
+          const { error: uploadError } = await supabase.storage.from("post-media").upload(path, file, { contentType: file.type });
+          if (uploadError) throw uploadError;
+          uploadedPaths.push(path);
+          const { error: mediaError } = await supabase.from("post_media").insert({
+            post_id: post.id,
+            storage_path: path,
+            media_type: file.type.startsWith("video/") ? "video" : "image",
+            position,
+          });
+          if (mediaError) throw mediaError;
+        }
+      } catch (err) {
+        if (uploadedPaths.length) await supabase.storage.from("post-media").remove(uploadedPaths);
+        await supabase.from("posts").delete().eq("id", post.id);
+        throw err;
+      }
+      await onDone(mode === "reel" ? "Vídeo curto publicado." : "Publicação criada.");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card panel">
+      <h1>Publicar na Movah</h1>
+      <div className="tabs" role="tablist" aria-label="Tipo de publicação">
+        <button className={mode === "feed" ? "active" : ""} onClick={() => setMode("feed")}>Foto / carrossel</button>
+        <button className={mode === "reel" ? "active" : ""} onClick={() => setMode("reel")}>Vídeo curto</button>
+        <button className={mode === "story" ? "active" : ""} onClick={() => setMode("story")}>Story 24h</button>
+      </div>
+      <form className="form" onSubmit={submit} style={{ marginTop: "1rem" }}>
+        <label>
+          {mode === "story" ? "Foto ou vídeo do story" : mode === "reel" ? "Vídeo" : "Fotos e vídeos (vários arquivos viram carrossel)"}
+          <input
+            type="file"
+            accept={mode === "reel" ? "video/*" : "image/*,video/*"}
+            multiple={mode === "feed"}
+            onChange={(e) => setFiles([...(e.target.files ?? [])])}
+          />
+        </label>
+        {files.length > 0 && <p className="muted">{files.map((f) => f.name).join(", ")}</p>}
+        <label>Legenda<textarea rows={5} value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={2200} placeholder="Conte sobre seu treino... use #hashtags" /></label>
+        {mode !== "story" && (
+          <>
+            <label>Localização<input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} /></label>
+            <label className="checkbox"><input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} /> Permitir comentários</label>
+          </>
+        )}
+        <button className="btn" disabled={busy || me.is_suspended}>{busy ? "Publicando..." : "Publicar"}</button>
+      </form>
+    </section>
+  );
+}
+
+function ProfileView({
+  me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onNotice, onError, onMessage,
+}: {
+  me: Profile;
+  profileId: string;
+  initialTab?: "posts" | "evolution";
+  onOpenProfile: (id: string) => void;
+  onReport: (type: string, id: string) => void;
+  onOpenCta: (post: Post) => void;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+  onMessage: (profileId: string) => Promise<void>;
+}) {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [saved, setSaved] = useState<Post[]>([]);
+  const [tab, setTab] = useState<"posts" | "saved" | "evolution">(initialTab);
+  const [followStatus, setFollowStatus] = useState<"none" | "pending" | "accepted">("none");
+  const [blocked, setBlocked] = useState(false);
+  const [counts, setCounts] = useState({ posts: 0, followers: 0, following: 0 });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [selectedPost, setSelectedPost] = useState<Post | null>(null);
+  const isMine = profileId === me.id;
+
+  const load = useCallback(async () => {
+    try {
+      const supabase = getSupabase();
+      const [loadedProfile, loadedPosts, countsResult, followResult, blockResult] = await Promise.all([
+        getProfile(profileId),
+        loadProfilePosts(me.id, profileId),
+        supabase.rpc("profile_counts", { target_id: profileId }),
+        supabase.from("follows").select("status").eq("follower_id", me.id).eq("following_id", profileId).maybeSingle(),
+        supabase.from("blocks").select("blocked_id").eq("blocker_id", me.id).eq("blocked_id", profileId).maybeSingle(),
+      ]);
+      setProfile(loadedProfile);
+      setPosts(loadedPosts);
+      setCounts(countsResult.data ?? { posts: loadedPosts.length, followers: 0, following: 0 });
+      setFollowStatus((followResult.data?.status as "pending" | "accepted" | undefined) ?? "none");
+      setBlocked(Boolean(blockResult.data));
+      if (isMine) setSaved(await loadSavedPosts(me.id));
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [isMine, me.id, onError, profileId]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  async function toggleFollow() {
+    if (!profile) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      if (followStatus === "none") {
+        const status = profile.is_private ? "pending" : "accepted";
+        const { error } = await supabase.from("follows").insert({ follower_id: me.id, following_id: profile.id, status });
+        if (error) throw error;
+        setFollowStatus(status);
+        onNotice(status === "pending" ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
+      } else {
+        const { error } = await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profile.id);
+        if (error) throw error;
+        setFollowStatus("none");
+        onNotice(followStatus === "pending" ? "Solicitação cancelada." : "Você deixou de seguir este perfil.");
+      }
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleBlock() {
+    if (!profile) return;
+    if (!blocked && !window.confirm(`Bloquear @${profile.username}? Vocês deixarão de ver o conteúdo um do outro.`)) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      if (blocked) {
+        const { error } = await supabase.from("blocks").delete().eq("blocker_id", me.id).eq("blocked_id", profile.id);
+        if (error) throw error;
+        setBlocked(false);
+        onNotice("Perfil desbloqueado.");
+      } else {
+        const { error } = await supabase.from("blocks").insert({ blocker_id: me.id, blocked_id: profile.id });
+        if (error) throw error;
+        await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profile.id);
+        await supabase.from("follows").delete().eq("follower_id", profile.id).eq("following_id", me.id);
+        setBlocked(true);
+        setFollowStatus("none");
+        onNotice("Perfil bloqueado.");
+      }
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <Loading text="Carregando perfil..." />;
+  if (!profile) {
+    return (
+      <Empty title="Perfil indisponível">
+        <p>Este perfil é privado, foi bloqueado, suspenso ou não existe.</p>
+        {blocked && <button className="btn" onClick={toggleBlock} disabled={busy}>Desbloquear</button>}
+      </Empty>
+    );
+  }
+
+  const visiblePosts = tab === "saved" ? saved : posts;
+  return (
+    <>
+      <section className="card profile-head">
+        <div className="profile-top">
+          <Avatar profile={profile} size={96} />
+          <div className="grow">
+            <h1 style={{ margin: 0 }}>@{profile.username}</h1>
+            <div>{profile.display_name}</div>
+            <div className="row" style={{ marginTop: ".5rem", flexWrap: "wrap" }}>
+              {profile.is_private && <span className="badge">Perfil privado</span>}
+              {profile.role === "admin" && <span className="badge green">Admin da Movah</span>}
+              {profile.role === "moderator" && <span className="badge">Moderação</span>}
+              {profile.fitness_goal && <span className="badge">Meta: {profile.fitness_goal}</span>}
+            </div>
+          </div>
+          <div className="stats">
+            <span><strong>{counts.posts}</strong>publicações</span>
+            <span><strong>{counts.followers}</strong>seguidores</span>
+            <span><strong>{counts.following}</strong>seguindo</span>
+          </div>
+        </div>
+        {profile.bio && <p className="caption">{profile.bio}</p>}
+        {profile.website && <a href={profile.website} target="_blank" rel="noreferrer" style={{ color: "#d8b4fe", fontWeight: 800 }}>{profile.website}</a>}
+        {!isMine && (
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button className="btn" onClick={toggleFollow} disabled={busy || blocked}>
+              {followStatus === "accepted" ? "Deixar de seguir" : followStatus === "pending" ? "Cancelar solicitação" : profile.is_private ? "Solicitar seguir" : "Seguir"}
+            </button>
+            <button className="btn secondary" onClick={() => void onMessage(profile.id)} disabled={blocked}>Mensagem</button>
+            <button className="btn secondary" onClick={toggleBlock} disabled={busy}>{blocked ? "Desbloquear" : "Bloquear"}</button>
+            <button className="btn secondary" onClick={() => onReport("profile", profile.id)}>Denunciar</button>
+          </div>
+        )}
+        <div className="tabs">
+          <button className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}>Publicações</button>
+          {isMine && <button className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}>Salvos</button>}
+          <button className={tab === "evolution" ? "active" : ""} onClick={() => setTab("evolution")}>Evolução</button>
+        </div>
+      </section>
+
+      {tab === "evolution" ? (
+        <EvolutionView me={me} profile={profile} onNotice={onNotice} onError={onError} />
+      ) : visiblePosts.length === 0 ? (
+        <Empty title={tab === "saved" ? "Nenhuma publicação salva" : "Nenhuma publicação ainda"}>
+          <p>{isMine ? "Suas publicações aparecerão aqui." : "Este perfil ainda não publicou nada visível para você."}</p>
+        </Empty>
+      ) : (
+        <section className="grid" aria-label="Grade de publicações">
+          {visiblePosts.map((post) => {
+            const media = post.media?.[0];
+            return (
+              <button className="grid-item" key={post.id} onClick={() => setSelectedPost(post)}>
+                {media?.url && (media.media_type === "video"
+                  ? <video src={media.url} muted playsInline preload="metadata" />
+                  : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={media.url} alt={post.caption || "Publicação"} />
+                  ))}
+                <span>{post.post_type === "reel" ? "Vídeo" : `♥ ${post.likes_count ?? 0}`}</span>
+              </button>
+            );
+          })}
+        </section>
+      )}
+
+      {selectedPost && (
+        <Modal title="Publicação" onClose={() => setSelectedPost(null)} wide>
+          <PostCard
+            post={selectedPost}
+            me={me}
+            onOpenProfile={(id) => { setSelectedPost(null); onOpenProfile(id); }}
+            onReport={onReport}
+            onChanged={() => void load()}
+            onOpenCta={(post) => { setSelectedPost(null); onOpenCta(post); }}
+            onNotice={onNotice}
+            onError={onError}
+          />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profile: Profile; onNotice: (m: string) => void; onError: (m: string) => void }) {
+  const isMine = me.id === profile.id;
+  const [entries, setEntries] = useState<EvolutionEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [frame, setFrame] = useState(0);
+  const [form, setForm] = useState({
+    recorded_on: new Date().toISOString().slice(0, 10),
+    title: "",
+    notes: "",
+    weight_kg: "",
+    body_fat_percent: "",
+    waist_cm: "",
+    chest_cm: "",
+    arm_cm: "",
+    thigh_cm: "",
+    visibility: "private" as EvolutionEntry["visibility"],
+  });
+  const [photo, setPhoto] = useState<File | null>(null);
+  const photoEntries = useMemo(() => entries.filter((entry) => entry.photo_url), [entries]);
+
+  const load = useCallback(async () => {
+    try {
+      setEntries(await loadEvolution(profile.id));
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [onError, profile.id]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!playing || photoEntries.length < 2) return;
+    const timer = window.setInterval(() => setFrame((value) => (value + 1) % photoEntries.length), 1100);
+    return () => window.clearInterval(timer);
+  }, [photoEntries.length, playing]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const supabase = getSupabase();
+    const entryId = crypto.randomUUID();
+    let photoPath: string | null = null;
+    try {
+      if (photo) {
+        photoPath = `${me.id}/${entryId}/${safeFileName(photo.name)}`;
+        const { error: uploadError } = await supabase.storage.from("evolution-media").upload(photoPath, photo, { contentType: photo.type });
+        if (uploadError) throw uploadError;
+      }
+      const measurements: Record<string, number> = {};
+      for (const [key, value] of Object.entries({
+        cintura_cm: form.waist_cm,
+        peito_cm: form.chest_cm,
+        braco_cm: form.arm_cm,
+        coxa_cm: form.thigh_cm,
+      })) {
+        if (value) measurements[key] = Number(value);
+      }
+      const { error } = await supabase.from("evolution_entries").insert({
+        id: entryId,
+        user_id: me.id,
+        recorded_on: form.recorded_on,
+        title: form.title || null,
+        notes: form.notes,
+        weight_kg: form.weight_kg ? Number(form.weight_kg) : null,
+        body_fat_percent: form.body_fat_percent ? Number(form.body_fat_percent) : null,
+        measurements,
+        photo_path: photoPath,
+        visibility: form.visibility,
+      });
+      if (error) throw error;
+      setPhoto(null);
+      setForm((current) => ({ ...current, title: "", notes: "", weight_kg: "", body_fat_percent: "", waist_cm: "", chest_cm: "", arm_cm: "", thigh_cm: "", visibility: "private" }));
+      onNotice(form.visibility === "private" ? "Registro de evolução salvo de forma privada." : "Registro de evolução salvo e compartilhado conforme sua escolha.");
+      await load();
+    } catch (err) {
+      if (photoPath) await supabase.storage.from("evolution-media").remove([photoPath]);
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeVisibility(entry: EvolutionEntry, visibility: EvolutionEntry["visibility"]) {
+    const { error } = await getSupabase().from("evolution_entries").update({ visibility }).eq("id", entry.id);
+    if (error) { onError(error.message); return; }
+    onNotice(visibility === "private" ? "Registro voltou a ser privado." : "Privacidade do registro atualizada.");
+    await load();
+  }
+
+  async function remove(entry: EvolutionEntry) {
+    if (!window.confirm("Excluir este registro de evolução?")) return;
+    const supabase = getSupabase();
+    const { error } = await supabase.from("evolution_entries").delete().eq("id", entry.id);
+    if (error) { onError(error.message); return; }
+    if (entry.photo_path) await supabase.storage.from("evolution-media").remove([entry.photo_path]);
+    onNotice("Registro excluído.");
+    await load();
+  }
+
+  if (loading) return <Loading text="Carregando evolução..." />;
+  const currentFrame = photoEntries[Math.min(frame, Math.max(0, photoEntries.length - 1))];
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h2>Linha do tempo de evolução</h2>
+        <p className="muted">
+          {isMine
+            ? "Privada por padrão. Cada registro só é compartilhado se você escolher seguidores ou público."
+            : `Registros que @${profile.username} escolheu compartilhar.`}
+        </p>
+        {photoEntries.length > 0 && currentFrame && (
+          <div className="timelapse">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={currentFrame.photo_url ?? ""} alt={currentFrame.title || "Foto de evolução"} />
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <strong>{formatDate(currentFrame.recorded_on)}</strong>
+              {currentFrame.weight_kg && <span className="badge">{currentFrame.weight_kg} kg</span>}
+              <span className="badge">{Math.min(frame + 1, photoEntries.length)}/{photoEntries.length}</span>
+              <button className="btn small" onClick={() => setPlaying((v) => !v)} disabled={photoEntries.length < 2}>
+                {playing ? "Pausar sequência" : "Ver sequência de fotos"}
+              </button>
+            </div>
+            <input
+              aria-label="Navegar pelas fotos de evolução"
+              type="range"
+              min={0}
+              max={Math.max(0, photoEntries.length - 1)}
+              value={Math.min(frame, Math.max(0, photoEntries.length - 1))}
+              onChange={(e) => { setPlaying(false); setFrame(Number(e.target.value)); }}
+            />
+          </div>
+        )}
+      </section>
+
+      {isMine && (
+        <section className="card panel">
+          <h2>Novo registro</h2>
+          <form className="form" onSubmit={submit}>
+            <div className="form-row">
+              <label>Data<input type="date" required value={form.recorded_on} onChange={(e) => setForm({ ...form, recorded_on: e.target.value })} /></label>
+              <label>Título<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex.: 30 dias de treino" /></label>
+            </div>
+            <label>Foto de evolução<input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
+            <div className="form-row">
+              <label>Peso (kg)<input type="number" step="0.1" min="20" max="500" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} /></label>
+              <label>Gordura corporal (%)<input type="number" step="0.1" min="1" max="80" value={form.body_fat_percent} onChange={(e) => setForm({ ...form, body_fat_percent: e.target.value })} /></label>
+            </div>
+            <div className="form-row">
+              <label>Cintura (cm)<input type="number" step="0.1" value={form.waist_cm} onChange={(e) => setForm({ ...form, waist_cm: e.target.value })} /></label>
+              <label>Peito (cm)<input type="number" step="0.1" value={form.chest_cm} onChange={(e) => setForm({ ...form, chest_cm: e.target.value })} /></label>
+              <label>Braço (cm)<input type="number" step="0.1" value={form.arm_cm} onChange={(e) => setForm({ ...form, arm_cm: e.target.value })} /></label>
+              <label>Coxa (cm)<input type="number" step="0.1" value={form.thigh_cm} onChange={(e) => setForm({ ...form, thigh_cm: e.target.value })} /></label>
+            </div>
+            <label>Observações<textarea rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
+            <label>Privacidade deste registro
+              <select value={form.visibility} onChange={(e) => setForm({ ...form, visibility: e.target.value as EvolutionEntry["visibility"] })}>
+                <option value="private">Privado — só eu (padrão)</option>
+                <option value="followers">Seguidores aceitos</option>
+                <option value="public">Público para usuários da Movah</option>
+              </select>
+            </label>
+            <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar registro"}</button>
+          </form>
+        </section>
+      )}
+
+      {entries.length === 0 ? (
+        <Empty title="Nenhum registro de evolução">
+          <p>{isMine ? "Adicione sua primeira foto e suas medidas para começar a linha do tempo." : "Nenhum registro compartilhado por aqui."}</p>
+        </Empty>
+      ) : (
+        <section className="timeline">
+          {[...entries].reverse().map((entry) => (
+            <article className="card timeline-item" key={entry.id}>
+              {entry.photo_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={entry.photo_url} alt={entry.title || "Foto de evolução"} />
+              ) : <div className="cover" style={{ borderRadius: 16 }}>Movah</div>}
+              <div className="list">
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  <strong>{entry.title || formatDate(entry.recorded_on)}</strong>
+                  <span className="badge">{formatDate(entry.recorded_on)}</span>
+                  {isMine && <span className="badge green">{entry.visibility === "private" ? "Privado" : entry.visibility === "followers" ? "Seguidores" : "Público"}</span>}
+                </div>
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  {entry.weight_kg && <span className="badge">Peso: {entry.weight_kg} kg</span>}
+                  {entry.body_fat_percent && <span className="badge">Gordura: {entry.body_fat_percent}%</span>}
+                  {Object.entries(entry.measurements ?? {}).map(([key, value]) => (
+                    <span className="badge" key={key}>{key.replaceAll("_", " ")}: {String(value)}</span>
+                  ))}
+                </div>
+                {entry.notes && <p className="caption">{entry.notes}</p>}
+                {isMine && (
+                  <div className="row" style={{ flexWrap: "wrap" }}>
+                    <select
+                      aria-label="Privacidade do registro"
+                      value={entry.visibility}
+                      onChange={(e) => void changeVisibility(entry, e.target.value as EvolutionEntry["visibility"])}
+                      style={{ maxWidth: 260 }}
+                    >
+                      <option value="private">Privado</option>
+                      <option value="followers">Seguidores</option>
+                      <option value="public">Público</option>
+                    </select>
+                    <button className="btn danger small" onClick={() => void remove(entry)}>Excluir</button>
+                  </div>
+                )}
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile; initialProgramId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void }) {
+  const [programs, setPrograms] = useState<TrainingProgram[]>([]);
+  const [selected, setSelected] = useState<TrainingProgram | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+
+  const initialHandled = useRef(false);
+  const load = useCallback(async () => {
+    try {
+      const rows = await loadPrograms(me.id);
+      setPrograms(rows);
+      if (initialProgramId && !initialHandled.current) {
+        initialHandled.current = true;
+        const target = rows.find((program) => program.id === initialProgramId);
+        if (target) setSelected(target);
+        else onNotice("O programa divulgado não está mais disponível.");
+      }
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [initialProgramId, me.id, onError, onNotice]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+  const visible = programs.filter((program) =>
+    `${program.title} ${program.goal ?? ""} ${program.level}`.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  if (selected) {
+    return (
+      <ProgramDetail
+        me={me}
+        program={selected}
+        onBack={() => { setSelected(null); void load(); }}
+        onNotice={onNotice}
+        onError={onError}
+      />
+    );
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h1>Programas de treinamento</h1>
+        <p className="muted">Programas oficiais publicados somente pela administração da Movah. A compra é pelo WhatsApp com Pix manual: o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar sua solicitação.</p>
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar programa, objetivo ou nível" />
+      </section>
+      {loading ? <Loading /> : visible.length === 0 ? (
+        <Empty title="Nenhum programa publicado ainda">
+          <p>{me.role === "admin" ? "Use a página /admin para criar e publicar o primeiro programa." : "Quando a Movah publicar programas oficiais, eles aparecerão aqui."}</p>
+        </Empty>
+      ) : (
+        <section className="cards-grid">
+          {visible.map((program) => (
+            <article className="card program-card" key={program.id}>
+              <div className="cover">
+                {program.cover_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={program.cover_url} alt={program.title} />
+                ) : "MOVAH"}
+              </div>
+              <div className="card-body">
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  <span className="badge">{program.level}</span>
+                  {program.duration_days && <span className="badge">{program.duration_days} dias</span>}
+                  {program.enrolled && <span className="badge green">Você tem acesso</span>}
+                  {program.status !== "published" && <span className="badge">{program.status}</span>}
+                </div>
+                <h2 style={{ margin: 0 }}>{program.title}</h2>
+                {program.subtitle && <p className="muted" style={{ margin: 0 }}>{program.subtitle}</p>}
+                <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+                <button className="btn" onClick={() => setSelected(program)}>Ver programa</button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile; program: TrainingProgram; onBack: () => void; onNotice: (m: string) => void; onError: (m: string) => void }) {
+  const [modules, setModules] = useState<ProgramModule[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [selectedLesson, setSelectedLesson] = useState<ProgramLesson | null>(null);
+  const [content, setContent] = useState<LessonContent | null>(null);
+  const [enrolled, setEnrolled] = useState(Boolean(program.enrolled));
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const supabase = getSupabase();
+      const { data: moduleRows, error: moduleError } = await supabase
+        .from("program_modules").select("*").eq("program_id", program.id).order("position");
+      if (moduleError) throw moduleError;
+      const moduleIds = (moduleRows ?? []).map((m: { id: string }) => m.id);
+      const [{ data: lessonRows, error: lessonError }, { data: progressRows }] = await Promise.all([
+        moduleIds.length
+          ? supabase.from("program_lessons").select("*").in("module_id", moduleIds).order("position")
+          : Promise.resolve({ data: [], error: null }),
+        supabase.from("lesson_progress").select("lesson_id,completed_at").eq("user_id", me.id),
+      ]);
+      if (lessonError) throw lessonError;
+      const completed = new Set((progressRows ?? []).filter((p: { completed_at: string | null }) => p.completed_at).map((p: { lesson_id: string }) => p.lesson_id));
+      setModules(((moduleRows ?? []) as ProgramModule[]).map((module) => ({
+        ...module,
+        lessons: ((lessonRows ?? []) as ProgramLesson[])
+          .filter((lesson) => lesson.module_id === module.id)
+          .map((lesson) => ({ ...lesson, completed: completed.has(lesson.id) })),
+      })));
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [me.id, onError, program.id]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSales() {
+      const [salesSettings, pendingResult] = await Promise.all([
+        loadPlatformSettings(),
+        getSupabase().from("payments").select("*")
+          .eq("user_id", me.id)
+          .eq("program_id", program.id)
+          .eq("provider", "manual_whatsapp")
+          .eq("status", "pending")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      if (cancelled) return;
+      setSettings(salesSettings);
+      setPendingPayment((pendingResult.data as Payment | null) ?? null);
+    }
+    void loadSales();
+    return () => { cancelled = true; };
+  }, [me.id, program.id]);
+
+  async function buyByWhatsapp() {
+    const popup = reserveWhatsappPopup();
+    setBusy(true);
+    try {
+      const result = await createProgramWhatsappRequest(program.id);
+      setSettings(result.settings);
+      setPendingPayment(result.payment);
+      sendWhatsappPopup(popup, result.settings, programWhatsappMessage(me, result, result.settings));
+      onNotice(
+        result.reused
+          ? `Você já tinha a solicitação ${result.payment.request_code} aguardando. Reabrimos a conversa no WhatsApp.`
+          : `Solicitação ${result.payment.request_code} criada. Conclua o Pix na conversa; o acesso libera após a Movah confirmar.`,
+      );
+    } catch (err) {
+      popup?.close();
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enrollFree() {
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("program_enrollments").insert({
+        user_id: me.id,
+        program_id: program.id,
+        source: "free",
+        status: "active",
+      });
+      if (error) throw error;
+      setEnrolled(true);
+      onNotice("Matrícula gratuita confirmada. Bom treino!");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openLesson(lesson: ProgramLesson) {
+    setSelectedLesson(lesson);
+    setContent(null);
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase()
+        .from("program_lesson_contents")
+        .select("*")
+        .eq("lesson_id", lesson.id)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        onError("Conteúdo desta aula ainda não foi cadastrado pela administração.");
+        return;
+      }
+      const row = data as LessonContent;
+      const [videoUrl, attachmentUrl] = await Promise.all([
+        signedUrl("program-media", row.video_path),
+        signedUrl("program-media", row.attachment_path),
+      ]);
+      setContent({ ...row, video_url: videoUrl, attachment_url: attachmentUrl });
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleProgress(lesson: ProgramLesson) {
+    const completed = !lesson.completed;
+    const { error } = await getSupabase().from("lesson_progress").upsert({
+      user_id: me.id,
+      lesson_id: lesson.id,
+      completed_at: completed ? new Date().toISOString() : null,
+    });
+    if (error) { onError(error.message); return; }
+    onNotice(completed ? "Aula marcada como concluída." : "Aula marcada como não concluída.");
+    await load();
+  }
+
+  const hasAccess = enrolled || me.role === "admin";
+  return (
+    <div className="list">
+      <button className="btn secondary" onClick={onBack} style={{ justifySelf: "start" }}>← Voltar aos programas</button>
+      <section className="card program-card">
+        <div className="cover">
+          {program.cover_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={program.cover_url} alt={program.title} />
+          ) : "MOVAH"}
+        </div>
+        <div className="card-body">
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <span className="badge">{program.level}</span>
+            {program.goal && <span className="badge">{program.goal}</span>}
+            {program.duration_days && <span className="badge">{program.duration_days} dias</span>}
+            {hasAccess && <span className="badge green">Acesso liberado</span>}
+          </div>
+          <h1 style={{ margin: 0 }}>{program.title}</h1>
+          {program.subtitle && <p className="muted">{program.subtitle}</p>}
+          {program.description && <p className="caption">{program.description}</p>}
+          <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+          {!hasAccess && program.price_cents === 0 && (
+            <button className="btn" onClick={enrollFree} disabled={busy}>{busy ? "Matriculando..." : "Matricular-se gratuitamente"}</button>
+          )}
+          {!hasAccess && program.price_cents > 0 && (
+            isWhatsappSalesActive(settings) ? (
+              <div className="list">
+                <button className="btn whatsapp-btn" onClick={() => void buyByWhatsapp()} disabled={busy || me.is_suspended}>
+                  {busy ? "Criando solicitação..." : pendingPayment ? "Continuar compra pelo WhatsApp" : "Comprar pelo WhatsApp"}
+                </button>
+                <p className="muted small" style={{ margin: 0 }}>
+                  Pagamento via Pix na conversa com {settings?.sales_whatsapp_display_name || "a Movah"}.
+                  {pendingPayment
+                    ? ` Sua solicitação ${pendingPayment.request_code} está aguardando confirmação; o acesso ainda não foi liberado.`
+                    : " Criamos um código de solicitação e o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar."}
+                </p>
+                {settings?.pix_instructions && <div className="notice">{settings.pix_instructions}</div>}
+              </div>
+            ) : (
+              <div className="notice">
+                As vendas pelo WhatsApp ainda não foram ativadas pela Movah.
+                Assim que o número de vendas for cadastrado no Admin, a compra por Pix manual aparece aqui.
+              </div>
+            )
+          )}
+        </div>
+      </section>
+
+      {loading ? <Loading /> : modules.length === 0 ? (
+        <Empty title="Conteúdo em preparação"><p>A administração ainda não cadastrou módulos neste programa.</p></Empty>
+      ) : modules.map((module) => (
+        <section className="card panel" key={module.id}>
+          <h2>{module.title}</h2>
+          {module.description && <p className="muted">{module.description}</p>}
+          <div className="list">
+            {(module.lessons ?? []).map((lesson) => {
+              const canOpen = hasAccess || lesson.is_preview;
+              return (
+                <div className="list-item" key={lesson.id}>
+                  <div className="grow">
+                    <strong>{lesson.completed ? "✓ " : ""}{lesson.title}</strong>
+                    <div className="muted small">
+                      {lesson.lesson_type}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
+                      {lesson.is_preview ? " · prévia gratuita" : ""}
+                    </div>
+                    {lesson.description && <div className="muted small">{lesson.description}</div>}
+                  </div>
+                  {canOpen ? (
+                    <>
+                      <button className="btn small" onClick={() => void openLesson(lesson)} disabled={busy}>Abrir</button>
+                      <button className="btn secondary small" onClick={() => void toggleProgress(lesson)}>
+                        {lesson.completed ? "Desmarcar" : "Concluir"}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="badge">🔒 Pago via Pix</span>
+                  )}
+                </div>
+              );
+            })}
+            {(module.lessons ?? []).length === 0 && <p className="muted">Nenhuma aula neste módulo ainda.</p>}
+          </div>
+        </section>
+      ))}
+
+      {selectedLesson && (
+        <Modal title={selectedLesson.title} onClose={() => { setSelectedLesson(null); setContent(null); }} wide>
+          {busy && <Loading text="Carregando aula..." />}
+          {content?.video_url && <video src={content.video_url} controls playsInline style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
+          {!content?.video_url && content?.external_video_url && (
+            <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer">Abrir vídeo da aula</a></p>
+          )}
+          {content?.body && <div className="caption" style={{ marginTop: "1rem" }}>{content.body}</div>}
+          {content?.attachment_url && (
+            <p><a className="btn secondary" href={content.attachment_url} target="_blank" rel="noreferrer">Baixar material da aula</a></p>
+          )}
+          {!busy && !content && <p className="muted">Conteúdo indisponível.</p>}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { me: Profile; initialProductId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void; onCartChanged: () => Promise<void> }) {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [category, setCategory] = useState("all");
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Product | null>(null);
+  const [variantId, setVariantId] = useState<string>("");
+  const [quantity, setQuantity] = useState(1);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const [{ data: categoryRows, error }, productRows] = await Promise.all([
+          getSupabase().from("product_categories").select("*").order("position"),
+          loadProducts(),
+        ]);
+        if (error) throw error;
+        if (!cancelled) {
+          setCategories((categoryRows ?? []) as ProductCategory[]);
+          setProducts(productRows);
+          if (initialProductId) {
+            const target = productRows.find((product) => product.id === initialProductId);
+            if (target) {
+              setSelected(target);
+              setVariantId(target.variants?.find((variant) => variant.is_active)?.id ?? "");
+              setQuantity(1);
+            } else {
+              onNotice("O produto divulgado não está mais disponível.");
+            }
+          }
+        }
+      } catch (err) {
+        if (!cancelled) onError(errorMessage(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [initialProductId, onError, onNotice]);
+
+  const visible = products.filter((product) =>
+    (category === "all" || product.category_id === category) &&
+    `${product.name} ${product.description}`.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  async function addToCart(product: Product) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const selectedVariant = variantId || null;
+      let existingQuery = supabase
+        .from("cart_items")
+        .select("*")
+        .eq("user_id", me.id)
+        .eq("product_id", product.id);
+      existingQuery = selectedVariant
+        ? existingQuery.eq("variant_id", selectedVariant)
+        : existingQuery.is("variant_id", null);
+      const { data: existing, error: findError } = await existingQuery.maybeSingle();
+      if (findError) throw findError;
+      if (existing) {
+        const { error } = await supabase.from("cart_items")
+          .update({ quantity: Math.min(99, existing.quantity + quantity) })
+          .eq("id", existing.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("cart_items").insert({
+          user_id: me.id,
+          product_id: product.id,
+          variant_id: selectedVariant,
+          quantity,
+        });
+        if (error) throw error;
+      }
+      await onCartChanged();
+      onNotice("Produto adicionado ao carrinho.");
+      setSelected(null);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h1>Loja Movah</h1>
+        <p className="muted">Suplementos, roupas de academia e acessórios vendidos somente pela Movah. Finalização pelo WhatsApp com Pix manual e confirmação pela Movah.</p>
+        <div className="form-row">
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar produto" />
+          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="all">Todas as categorias</option>
+            {categories.filter((item) => item.is_active || me.role === "admin").map((item) => (
+              <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativa)"}</option>
+            ))}
+          </select>
+        </div>
+      </section>
+      {loading ? <Loading /> : visible.length === 0 ? (
+        <Empty title="Nenhum produto disponível">
+          <p>{me.role === "admin" ? "Use a página /admin para cadastrar produtos da loja." : "Quando a Movah publicar produtos, eles aparecerão aqui."}</p>
+        </Empty>
+      ) : (
+        <section className="cards-grid">
+          {visible.map((product) => {
+            const image = product.images?.[0];
+            const activeVariants = product.variants?.filter((variant) => variant.is_active) ?? [];
+            const stock = product.variants?.length
+              ? activeVariants.reduce((sum, variant) => sum + variant.stock_quantity, 0)
+              : product.stock_quantity;
+            return (
+              <article className="card product-card" key={product.id}>
+                <div className="cover">
+                  {image?.url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={image.url} alt={image.alt_text || product.name} />
+                  ) : "MOVAH"}
+                </div>
+                <div className="card-body">
+                  <span className="badge">{product.category?.name ?? "Produto"}</span>
+                  <h2 style={{ margin: 0 }}>{product.name}</h2>
+                  <div className="price">{formatMoney(product.price_cents, product.currency)}</div>
+                  <span className="muted small">{stock > 0 ? `${stock} em estoque` : "Esgotado"}{product.status !== "active" ? ` · ${product.status}` : ""}</span>
+                  <button className="btn" onClick={() => { setSelected(product); setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? ""); setQuantity(1); }}>
+                    Ver produto
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {selected && (
+        <Modal title={selected.name} onClose={() => setSelected(null)} wide>
+          <div className="list">
+            <div className="cover" style={{ borderRadius: 16 }}>
+              {selected.images?.[0]?.url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={selected.images[0].url} alt={selected.name} />
+              ) : "MOVAH"}
+            </div>
+            <p className="caption">{selected.description}</p>
+            <div className="price">{formatMoney(
+              selected.variants?.find((v) => v.id === variantId)?.price_cents ?? selected.price_cents,
+              selected.currency,
+            )}</div>
+            {(selected.variants?.some((variant) => variant.is_active)) && (
+              <label>Opção
+                <select value={variantId} onChange={(e) => setVariantId(e.target.value)}>
+                  {selected.variants?.filter((variant) => variant.is_active).map((variant) => (
+                    <option key={variant.id} value={variant.id} disabled={variant.stock_quantity <= 0}>
+                      {variant.name} — {variant.stock_quantity} em estoque
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>Quantidade
+              <input type="number" min={1} max={99} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))} />
+            </label>
+            <button className="btn" disabled={busy} onClick={() => void addToCart(selected)}>
+              {busy ? "Adicionando..." : "Adicionar ao carrinho"}
+            </button>
+            <p className="muted small">A finalização é pelo WhatsApp com Pix manual, sem cartão nesta etapa.</p>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }: { me: Profile; onNotice: (m: string) => void; onError: (m: string) => void; onCartChanged: () => Promise<void>; onShop: () => void; onPurchases: () => void }) {
+  const [items, setItems] = useState<CartItem[]>([]);
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [address, setAddress] = useState<ShippingAddress>({
+    recipient_name: me.display_name,
+    phone: "",
+    postal_code: "",
+    address_line: "",
+    address_number: "",
+    complement: "",
+    neighborhood: "",
+    city: "",
+    state: "",
+  });
+
+  const load = useCallback(async () => {
+    try {
+      const [cartItems, salesSettings] = await Promise.all([
+        loadCart(me.id),
+        loadPlatformSettings(),
+      ]);
+      setItems(cartItems);
+      setSettings(salesSettings);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [me.id, onError]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+  const subtotal = items.reduce((sum, item) => {
+    const price = item.variant?.price_cents ?? item.product?.price_cents ?? 0;
+    return sum + price * item.quantity;
+  }, 0);
+  const salesActive = isWhatsappSalesActive(settings);
+
+  async function updateQuantity(item: CartItem, quantity: number) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      if (quantity <= 0) {
+        const { error } = await supabase.from("cart_items").delete().eq("id", item.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("cart_items").update({ quantity: Math.min(99, quantity) }).eq("id", item.id);
+        if (error) throw error;
+      }
+      await load();
+      await onCartChanged();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkoutByWhatsapp(event: FormEvent) {
+    event.preventDefault();
+    const popup = reserveWhatsappPopup();
+    setBusy(true);
+    try {
+      const result = await createShopWhatsappOrder(address);
+      setSettings(result.settings);
+      setItems([]);
+      await onCartChanged();
+      sendWhatsappPopup(popup, result.settings, shopWhatsappMessage(me, result, result.settings));
+      onNotice(
+        `Pedido ${result.order.request_code} criado e aguardando Pix. ` +
+        "Ele só é confirmado depois que a Movah conferir o pagamento na conta.",
+      );
+      onPurchases();
+    } catch (err) {
+      popup?.close();
+      onError(errorMessage(err));
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <Loading text="Carregando carrinho..." />;
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h1>Seu carrinho</h1>
+        <p className="muted">
+          Finalização pelo WhatsApp com Pix manual. Ao finalizar, criamos um pedido
+          pendente com código e valores congelados; o estoque só baixa quando a Movah
+          confirmar o Pix.
+        </p>
+      </section>
+      {items.length === 0 ? (
+        <Empty title="Carrinho vazio">
+          <p>Adicione suplementos, roupas ou acessórios da loja Movah.</p>
+          <div className="row">
+            <button className="btn" onClick={onShop}>Ir para a loja</button>
+            <button className="btn secondary" onClick={onPurchases}>Minhas compras</button>
+          </div>
+        </Empty>
+      ) : (
+        <>
+          <section className="list">
+            {items.map((item) => {
+              const price = item.variant?.price_cents ?? item.product?.price_cents ?? 0;
+              return (
+                <article className="card list-item" key={item.id}>
+                  <div className="grow">
+                    <strong>{item.product?.name ?? "Produto"}</strong>
+                    {item.variant && <div className="muted small">{item.variant.name}</div>}
+                    <div className="price" style={{ fontSize: "1.05rem" }}>{formatMoney(price * item.quantity, item.product?.currency ?? "BRL")}</div>
+                  </div>
+                  <div className="row">
+                    <button className="icon-btn" disabled={busy} onClick={() => void updateQuantity(item, item.quantity - 1)}>−</button>
+                    <strong>{item.quantity}</strong>
+                    <button className="icon-btn" disabled={busy} onClick={() => void updateQuantity(item, item.quantity + 1)}>+</button>
+                    <button className="btn danger small" disabled={busy} onClick={() => void updateQuantity(item, 0)}>Remover</button>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+
+          <section className="card panel">
+            <div className="row">
+              <span className="grow muted">Total dos produtos (frete a combinar no WhatsApp)</span>
+              <strong className="price">{formatMoney(subtotal)}</strong>
+            </div>
+
+            {!salesActive ? (
+              <div className="notice" style={{ marginTop: "1rem" }}>
+                As vendas pelo WhatsApp ainda não foram ativadas pela Movah.
+                Seu carrinho continua salvo; assim que o número de vendas for
+                cadastrado no Admin, a finalização aparece aqui.
+              </div>
+            ) : (
+              <form className="form" style={{ marginTop: "1rem" }} onSubmit={checkoutByWhatsapp}>
+                <h2 style={{ margin: 0 }}>Dados de entrega</h2>
+                <div className="form-row">
+                  <label>Nome de quem recebe
+                    <input required maxLength={160} value={address.recipient_name} onChange={(e) => setAddress({ ...address, recipient_name: e.target.value })} />
+                  </label>
+                  <label>Telefone/WhatsApp
+                    <input required maxLength={160} inputMode="tel" value={address.phone} onChange={(e) => setAddress({ ...address, phone: e.target.value })} placeholder="(11) 99999-9999" />
+                  </label>
+                </div>
+                <div className="form-row">
+                  <label>CEP
+                    <input required maxLength={160} inputMode="numeric" value={address.postal_code} onChange={(e) => setAddress({ ...address, postal_code: e.target.value })} placeholder="00000-000" />
+                  </label>
+                  <label>Rua/avenida
+                    <input required maxLength={160} value={address.address_line} onChange={(e) => setAddress({ ...address, address_line: e.target.value })} />
+                  </label>
+                </div>
+                <div className="form-row">
+                  <label>Número
+                    <input required maxLength={160} value={address.address_number} onChange={(e) => setAddress({ ...address, address_number: e.target.value })} />
+                  </label>
+                  <label>Complemento (opcional)
+                    <input maxLength={160} value={address.complement ?? ""} onChange={(e) => setAddress({ ...address, complement: e.target.value })} />
+                  </label>
+                </div>
+                <div className="form-row">
+                  <label>Bairro
+                    <input required maxLength={160} value={address.neighborhood} onChange={(e) => setAddress({ ...address, neighborhood: e.target.value })} />
+                  </label>
+                  <label>Cidade
+                    <input required maxLength={160} value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} />
+                  </label>
+                </div>
+                <label>Estado (UF)
+                  <input required maxLength={2} value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value.toUpperCase() })} placeholder="SP" />
+                </label>
+                {settings?.pix_instructions && <div className="notice">{settings.pix_instructions}</div>}
+                <button className="btn whatsapp-btn" disabled={busy || me.is_suspended}>
+                  {busy ? "Criando pedido..." : "Finalizar pelo WhatsApp"}
+                </button>
+                <p className="muted small" style={{ margin: 0 }}>
+                  Você recebe um código de pedido e tem 48 horas para concluir a conversa e o Pix.
+                  O pedido só é confirmado após a Movah conferir o pagamento na conta.
+                </p>
+              </form>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
+  me: Profile;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+  onPrograms: () => void;
+  onShop: () => void;
+}) {
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<"all" | "pending" | "approved" | "closed">("all");
+
+  const load = useCallback(async () => {
+    try {
+      const [salesSettings, purchases] = await Promise.all([
+        loadPlatformSettings(),
+        loadMyPurchases(me.id),
+      ]);
+      setSettings(salesSettings);
+      setPayments(purchases.payments);
+      setOrders(purchases.orders);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [me.id, onError]);
+
+  // Busca de dados no Supabase ao montar; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  const visiblePayments = payments.filter((payment) => {
+    if (filter === "pending") return payment.status === "pending";
+    if (filter === "approved") return payment.status === "approved";
+    if (filter === "closed") return ["cancelled", "expired", "rejected", "refunded"].includes(payment.status);
+    return true;
+  });
+  const orderById = new Map(orders.map((order) => [order.id, order]));
+  const salesActive = isWhatsappSalesActive(settings);
+
+  function resumeWhatsapp(payment: Payment) {
+    if (!settings || !salesActive) {
+      onError("As vendas pelo WhatsApp ainda não foram ativadas pela Movah.");
+      return;
+    }
+    const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+    const lines = [
+      `Olá, ${settings.sales_whatsapp_display_name || "Movah"}! Quero continuar minha compra pelo Pix.`,
+      "",
+      `Código: ${payment.request_code ?? payment.provider_payment_id}`,
+      `Usuário: @${me.username}`,
+      payment.program
+        ? `Programa: ${payment.program.title}`
+        : order
+          ? `Pedido: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}`
+          : "Compra na Movah",
+      `Valor: ${formatMoney(payment.amount_cents, payment.currency)}`,
+      "",
+      "Pode me passar a chave Pix / confirmar o andamento?",
+    ];
+    if (settings.pix_instructions) lines.push("", settings.pix_instructions);
+    openWhatsapp(settings, lines.join("\n"));
+    onNotice(`Conversa reaberta para a solicitação ${payment.request_code ?? ""}.`);
+  }
+
+  if (loading) return <Loading text="Carregando suas compras..." />;
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h1>Minhas compras</h1>
+        <p className="muted">
+          Solicitações de programas e pedidos da loja com Pix manual pelo WhatsApp.
+          Pendente significa que a Movah ainda não confirmou o Pix na conta.
+        </p>
+        <div className="tabs" role="tablist" aria-label="Filtrar compras">
+          {([
+            ["all", "Todas"],
+            ["pending", "Aguardando"],
+            ["approved", "Confirmadas"],
+            ["closed", "Canceladas/expiradas"],
+          ] as const).map(([value, label]) => (
+            <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {visiblePayments.length === 0 ? (
+        <Empty title="Nenhuma compra por aqui">
+          <p>Quando você comprar um programa ou produto pelo WhatsApp, o código e o status aparecem aqui.</p>
+          <div className="row">
+            <button className="btn" onClick={onPrograms}>Ver programas</button>
+            <button className="btn secondary" onClick={onShop}>Ir para a loja</button>
+          </div>
+        </Empty>
+      ) : visiblePayments.map((payment) => {
+        const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+        return (
+          <article className="card panel" key={payment.id}>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <strong className="purchase-code">{payment.request_code ?? payment.provider_payment_id}</strong>
+              <span className={`badge ${payment.status === "approved" ? "green" : ""}`}>
+                {purchaseStatusLabel(payment)}
+              </span>
+              <span className="muted small">{formatDate(payment.created_at)}</span>
+              <span className="grow" />
+              <strong className="price" style={{ fontSize: "1.1rem" }}>
+                {formatMoney(payment.amount_cents, payment.currency)}
+              </strong>
+            </div>
+            <p style={{ marginBottom: ".35rem" }}>
+              {payment.program
+                ? <>Programa: <strong>{payment.program.title}</strong></>
+                : order
+                  ? <>Pedido da loja: <strong>{(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ") || "itens do pedido"}</strong></>
+                  : "Compra na Movah"}
+            </p>
+            <p className="muted small" style={{ marginTop: 0 }}>
+              {payment.status === "pending" && payment.pix_expires_at
+                ? `Conclua a conversa e o Pix até ${formatDate(payment.pix_expires_at)} (prazo de 48 horas).`
+                : payment.status === "approved" && payment.confirmed_at
+                  ? `Confirmado pela Movah em ${formatDate(payment.confirmed_at)}.`
+                  : payment.cancellation_reason
+                    ? payment.cancellation_reason
+                    : "Pix manual pelo WhatsApp."}
+              {order && payment.status === "approved"
+                ? ` Operação do pedido: ${{
+                    not_started: "aguardando preparação",
+                    preparing: "preparando",
+                    shipped: "enviado",
+                    delivered: "entregue",
+                    cancelled: "cancelada",
+                  }[order.fulfillment_status]}.`
+                : ""}
+            </p>
+            {payment.status === "pending" && (
+              salesActive ? (
+                <button className="btn whatsapp-btn small" onClick={() => resumeWhatsapp(payment)}>
+                  Continuar no WhatsApp
+                </button>
+              ) : (
+                <div className="notice">As vendas pelo WhatsApp ainda não foram ativadas pela Movah.</div>
+              )
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function MessagesView({
+  me, onOpenProfile, onReport, onNotice, onError,
+}: {
+  me: Profile;
+  onOpenProfile: (id: string) => void;
+  onReport: (type: string, id: string) => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string>(() => sessionStorage.getItem("movah-conversation") ?? "");
+  const [messages, setMessages] = useState<MessageRow[]>([]);
+  const [body, setBody] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [showGroup, setShowGroup] = useState(false);
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
+  const [groupCandidates, setGroupCandidates] = useState<Profile[]>([]);
+  const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const loadConversationsList = useCallback(async () => {
+    const rows = await loadConversations(me.id);
+    setConversations(rows);
+    if (!selectedId && rows[0]) setSelectedId(rows[0].id);
+    return rows;
+  }, [me.id, selectedId]);
+
+  const loadSelectedMessages = useCallback(async (conversationId: string) => {
+    if (!conversationId) { setMessages([]); return; }
+    setMessages(await loadMessages(conversationId));
+    await getSupabase().rpc("mark_conversation_read", { target_conversation_id: conversationId });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      try {
+        const rows = await loadConversationsList();
+        const initial = selectedId || rows[0]?.id || "";
+        if (initial && !cancelled) {
+          setSelectedId(initial);
+          await loadSelectedMessages(initial);
+        }
+      } catch (err) {
+        if (!cancelled) onError(errorMessage(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void init();
+    return () => { cancelled = true; };
+    // selectedId inicial vem de sessionStorage; recarregamentos seguintes são explícitos/realtime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me.id]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    sessionStorage.setItem("movah-conversation", selectedId);
+    const supabase = getSupabase();
+    const channel = supabase
+      .channel(`movah-messages-${selectedId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${selectedId}` }, () => {
+        void loadSelectedMessages(selectedId);
+        void loadConversationsList();
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [loadConversationsList, loadSelectedMessages, selectedId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
+
+  const selected = conversations.find((conversation) => conversation.id === selectedId);
+  const otherParticipants = selected?.participants?.filter((p) => p.id !== me.id) ?? [];
+  const title = selected?.type === "group"
+    ? selected.title
+    : otherParticipants.map((p) => `@${p.username}`).join(", ") || "Conversa";
+
+  async function selectConversation(id: string) {
+    setSelectedId(id);
+    setLoading(true);
+    try {
+      await loadSelectedMessages(id);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedId || (!body.trim() && !file)) return;
+    setBusy(true);
+    const supabase = getSupabase();
+    let mediaPath: string | null = null;
+    try {
+      if (file) {
+        mediaPath = `${selectedId}/${me.id}/${safeFileName(file.name)}`;
+        const { error: uploadError } = await supabase.storage.from("message-media").upload(mediaPath, file, { contentType: file.type });
+        if (uploadError) throw uploadError;
+      }
+      const { error } = await supabase.from("messages").insert({
+        conversation_id: selectedId,
+        sender_id: me.id,
+        body: body.trim() || null,
+        media_path: mediaPath,
+        media_type: file ? (file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : "file") : null,
+      });
+      if (error) throw error;
+      setBody("");
+      setFile(null);
+      await loadSelectedMessages(selectedId);
+      await loadConversationsList();
+    } catch (err) {
+      if (mediaPath) await supabase.storage.from("message-media").remove([mediaPath]);
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteMessage(message: MessageRow) {
+    if (!window.confirm("Excluir esta mensagem?")) return;
+    const supabase = getSupabase();
+    const { error } = await supabase.from("messages").delete().eq("id", message.id);
+    if (error) { onError(error.message); return; }
+    if (message.media_path) await supabase.storage.from("message-media").remove([message.media_path]);
+    await loadSelectedMessages(selectedId);
+  }
+
+  async function searchGroupCandidates() {
+    try {
+      const rows = await searchProfiles(groupSearch);
+      setGroupCandidates(rows.filter((p) => p.id !== me.id && !groupMembers.some((m) => m.id === p.id)));
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
+  async function createGroup(event: FormEvent) {
+    event.preventDefault();
+    if (!groupTitle.trim() || groupMembers.length === 0) {
+      onError("Dê um nome ao grupo e adicione pelo menos uma pessoa.");
+      return;
+    }
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      const { data: conversation, error } = await supabase.from("conversations").insert({
+        type: "group",
+        title: groupTitle.trim(),
+        created_by: me.id,
+      }).select("*").single();
+      if (error) throw error;
+      const participants = [
+        { conversation_id: conversation.id, user_id: me.id, role: "owner" },
+        ...groupMembers.map((member) => ({ conversation_id: conversation.id, user_id: member.id, role: "member" })),
+      ];
+      const { error: participantsError } = await supabase.from("conversation_participants").insert(participants);
+      if (participantsError) throw participantsError;
+      setShowGroup(false);
+      setGroupTitle("");
+      setGroupMembers([]);
+      await loadConversationsList();
+      await selectConversation(conversation.id);
+      onNotice("Grupo criado.");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveConversation() {
+    if (!selected || !window.confirm("Sair desta conversa?")) return;
+    const { error } = await getSupabase().from("conversation_participants")
+      .delete().eq("conversation_id", selected.id).eq("user_id", me.id);
+    if (error) { onError(error.message); return; }
+    setSelectedId("");
+    setMessages([]);
+    sessionStorage.removeItem("movah-conversation");
+    await loadConversationsList();
+    onNotice("Você saiu da conversa.");
+  }
+
+  return (
+    <section className="card messages-layout">
+      <div className="conversation-list">
+        <div className="row">
+          <h1 className="grow" style={{ margin: 0 }}>Mensagens</h1>
+          <button className="btn small" onClick={() => setShowGroup(true)}>Novo grupo</button>
+        </div>
+        {loading && conversations.length === 0 && <p className="muted">Carregando conversas...</p>}
+        {!loading && conversations.length === 0 && <p className="muted">Nenhuma conversa ainda. Abra um perfil e toque em Mensagem, ou crie um grupo.</p>}
+        {conversations.map((conversation) => {
+          const others = conversation.participants?.filter((p) => p.id !== me.id) ?? [];
+          const label = conversation.type === "group" ? conversation.title : others.map((p) => `@${p.username}`).join(", ");
+          return (
+            <button
+              key={conversation.id}
+              className="list-item"
+              onClick={() => void selectConversation(conversation.id)}
+              style={{ color: "inherit", textAlign: "left", borderColor: conversation.id === selectedId ? "var(--accent)" : undefined }}
+            >
+              <Avatar profile={others[0]} />
+              <span className="grow">
+                <strong>{label || "Conversa"}</strong>
+                <span className="muted small" style={{ display: "block" }}>
+                  {conversation.last_message?.body || (conversation.last_message?.media_path ? "Mídia enviada" : "Sem mensagens")}
+                </span>
+              </span>
+              {conversation.type === "group" && <span className="badge">Grupo</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="chat">
+        <header className="chat-head row">
+          <div className="grow">
+            <strong>{selected ? title : "Selecione uma conversa"}</strong>
+            {selected && <div className="muted small">{selected.participants?.length ?? 0} participantes</div>}
+          </div>
+          {otherParticipants[0] && selected?.type === "direct" && (
+            <button className="icon-btn" onClick={() => onOpenProfile(otherParticipants[0].id)}>Ver perfil</button>
+          )}
+          {selected && <button className="icon-btn" onClick={leaveConversation}>Sair</button>}
+        </header>
+        <div className="chat-messages">
+          {!selected && <p className="muted">Suas conversas privadas e grupos aparecerão aqui.</p>}
+          {selected && messages.length === 0 && <p className="muted">Envie a primeira mensagem.</p>}
+          {messages.map((message) => (
+            <div className={`bubble ${message.sender_id === me.id ? "mine" : ""}`} key={message.id}>
+              {selected?.type === "group" && message.sender_id !== me.id && (
+                <div className="small"><strong>@{message.sender?.username}</strong></div>
+              )}
+              {message.media_url && message.media_type === "image" && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={message.media_url} alt="Imagem enviada na conversa" />
+              )}
+              {message.media_url && message.media_type === "video" && <video src={message.media_url} controls playsInline />}
+              {message.media_url && message.media_type === "file" && (
+                <a href={message.media_url} target="_blank" rel="noreferrer" style={{ fontWeight: 800 }}>Abrir arquivo</a>
+              )}
+              {message.body && <div className="caption">{message.body}</div>}
+              <div className="muted small">{timeAgo(message.created_at)}</div>
+              <div className="row" style={{ marginTop: ".4rem" }}>
+                {message.sender_id === me.id && <button className="icon-btn" onClick={() => void deleteMessage(message)}>Excluir</button>}
+                {message.sender_id !== me.id && <button className="icon-btn" onClick={() => onReport("message", message.id)}>Denunciar</button>}
+              </div>
+            </div>
+          ))}
+          <div ref={bottomRef} />
+        </div>
+        <form className="chat-form" onSubmit={sendMessage}>
+          <div className="inline-form">
+            <input value={body} onChange={(e) => setBody(e.target.value)} placeholder="Escreva uma mensagem..." maxLength={4000} disabled={!selected} />
+            <button className="btn" disabled={busy || !selected || (!body.trim() && !file)}>{busy ? "Enviando..." : "Enviar"}</button>
+          </div>
+          <label className="small">Enviar foto, vídeo ou PDF
+            <input type="file" accept="image/*,video/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={!selected} />
+          </label>
+          {file && <span className="muted small">{file.name}</span>}
+        </form>
+      </div>
+
+      {showGroup && (
+        <Modal title="Criar grupo" onClose={() => setShowGroup(false)} wide>
+          <form className="form" onSubmit={createGroup}>
+            <label>Nome do grupo<input required value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} maxLength={100} /></label>
+            <div className="inline-form">
+              <input value={groupSearch} onChange={(e) => setGroupSearch(e.target.value)} placeholder="Buscar pessoa pelo nome ou @usuário" />
+              <button type="button" className="btn secondary" onClick={() => void searchGroupCandidates()}>Buscar</button>
+            </div>
+            <div className="list">
+              {groupCandidates.map((profile) => (
+                <div className="list-item" key={profile.id}>
+                  <Avatar profile={profile} />
+                  <span className="grow"><strong>@{profile.username}</strong><span className="muted small" style={{ display: "block" }}>{profile.display_name}</span></span>
+                  <button type="button" className="btn small" onClick={() => {
+                    setGroupMembers((rows) => [...rows, profile]);
+                    setGroupCandidates((rows) => rows.filter((row) => row.id !== profile.id));
+                  }}>Adicionar</button>
+                </div>
+              ))}
+            </div>
+            {groupMembers.length > 0 && (
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                {groupMembers.map((member) => (
+                  <button type="button" className="badge green" key={member.id} onClick={() => setGroupMembers((rows) => rows.filter((row) => row.id !== member.id))}>
+                    @{member.username} ×
+                  </button>
+                ))}
+              </div>
+            )}
+            <button className="btn" disabled={busy}>{busy ? "Criando..." : "Criar grupo"}</button>
+          </form>
+        </Modal>
+      )}
+    </section>
+  );
+}
+
+function NotificationsView({
+  me, onOpenProfile, onNotice, onError, onRead,
+}: {
+  me: Profile;
+  onOpenProfile: (id: string) => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+  onRead: () => Promise<void>;
+}) {
+  const [notifications, setNotifications] = useState<NotificationRow[]>([]);
+  const [requests, setRequests] = useState<Profile[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      const supabase = getSupabase();
+      const [notificationRows, { data: followRows, error }] = await Promise.all([
+        loadNotifications(me.id),
+        supabase.from("follows").select("follower_id").eq("following_id", me.id).eq("status", "pending"),
+      ]);
+      if (error) throw error;
+      const requestProfiles = await getProfiles((followRows ?? []).map((r: { follower_id: string }) => r.follower_id));
+      setNotifications(notificationRows);
+      setRequests([...requestProfiles.values()]);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [me.id, onError]);
+
+  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  async function markAllRead() {
+    const { error } = await getSupabase().from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("recipient_id", me.id)
+      .is("read_at", null);
+    if (error) { onError(error.message); return; }
+    await load();
+    await onRead();
+  }
+
+  async function answerRequest(profile: Profile, accept: boolean) {
+    const supabase = getSupabase();
+    const query = accept
+      ? supabase.from("follows").update({ status: "accepted" }).eq("follower_id", profile.id).eq("following_id", me.id)
+      : supabase.from("follows").delete().eq("follower_id", profile.id).eq("following_id", me.id);
+    const { error } = await query;
+    if (error) { onError(error.message); return; }
+    onNotice(accept ? `@${profile.username} agora segue você.` : "Solicitação recusada.");
+    await load();
+  }
+
+  if (loading) return <Loading text="Carregando notificações..." />;
+  return (
+    <div className="list">
+      <section className="card panel row">
+        <h1 className="grow" style={{ margin: 0 }}>Notificações</h1>
+        <button className="btn secondary" onClick={markAllRead}>Marcar todas como lidas</button>
+      </section>
+      {requests.length > 0 && (
+        <section className="card panel">
+          <h2>Solicitações para seguir você</h2>
+          <div className="list">
+            {requests.map((profile) => (
+              <div className="list-item" key={profile.id}>
+                <Avatar profile={profile} />
+                <button className="grow" style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }} onClick={() => onOpenProfile(profile.id)}>
+                  <strong>@{profile.username}</strong>
+                  <span className="muted small" style={{ display: "block" }}>{profile.display_name}</span>
+                </button>
+                <button className="btn small" onClick={() => void answerRequest(profile, true)}>Aceitar</button>
+                <button className="btn secondary small" onClick={() => void answerRequest(profile, false)}>Recusar</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {notifications.length === 0 ? (
+        <Empty title="Nenhuma notificação"><p>Curtidas, comentários, seguidores e mensagens aparecerão aqui.</p></Empty>
+      ) : (
+        <section className="list">
+          {notifications.map((notification) => (
+            <article className="card list-item" key={notification.id} style={{ opacity: notification.read_at ? 0.72 : 1 }}>
+              <Avatar profile={notification.actor} />
+              <div className="grow">
+                {notification.actor ? (
+                  <button style={{ background: "none", border: 0, color: "inherit", padding: 0, fontWeight: 900 }} onClick={() => onOpenProfile(notification.actor!.id)}>
+                    @{notification.actor.username}
+                  </button>
+                ) : <strong>Movah</strong>}{" "}
+                {notification.message}
+                <div className="muted small">{timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"}</div>
+              </div>
+              {!notification.read_at && (
+                <button className="icon-btn" onClick={async () => {
+                  await getSupabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notification.id);
+                  await load();
+                  await onRead();
+                }}>Lida</button>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function SettingsView({
+  me, onProfileUpdated, onNotice, onError, onSignOut,
+}: {
+  me: Profile;
+  onProfileUpdated: (profile: Profile) => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+  onSignOut: () => Promise<void>;
+}) {
+  const [form, setForm] = useState({
+    display_name: me.display_name,
+    username: me.username,
+    bio: me.bio,
+    website: me.website ?? "",
+    fitness_goal: me.fitness_goal ?? "",
+    is_private: me.is_private,
+  });
+  const [settings, setSettings] = useState({
+    notify_likes: true,
+    notify_comments: true,
+    notify_follows: true,
+    notify_messages: true,
+    show_evolution_to_followers: false,
+  });
+  const [avatar, setAvatar] = useState<File | null>(null);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    getSupabase().from("user_settings").select("*").eq("user_id", me.id).maybeSingle().then(({ data }) => {
+      if (data) setSettings({
+        notify_likes: data.notify_likes,
+        notify_comments: data.notify_comments,
+        notify_follows: data.notify_follows,
+        notify_messages: data.notify_messages,
+        show_evolution_to_followers: data.show_evolution_to_followers,
+      });
+    });
+  }, [me.id]);
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    const username = form.username.trim().toLowerCase();
+    if (!/^[a-z0-9_.]{3,30}$/.test(username)) {
+      onError("Nome de usuário inválido. Use 3 a 30 caracteres: letras minúsculas, números, ponto ou underline.");
+      return;
+    }
+    setBusy(true);
+    const supabase = getSupabase();
+    let avatarPath = me.avatar_path;
+    try {
+      if (avatar) {
+        avatarPath = `${me.id}/${safeFileName(avatar.name)}`;
+        const { error: uploadError } = await supabase.storage.from("avatars").upload(avatarPath, avatar, { contentType: avatar.type });
+        if (uploadError) throw uploadError;
+      }
+      const { data, error } = await supabase.from("profiles").update({
+        display_name: form.display_name.trim(),
+        username,
+        bio: form.bio,
+        website: form.website.trim() || null,
+        fitness_goal: form.fitness_goal.trim() || null,
+        is_private: form.is_private,
+        avatar_path: avatarPath,
+      }).eq("id", me.id).select("*").single();
+      if (error) throw error;
+      const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: me.id, ...settings });
+      if (settingsError) throw settingsError;
+      if (avatar && me.avatar_path && me.avatar_path !== avatarPath) {
+        await supabase.storage.from("avatars").remove([me.avatar_path]);
+      }
+      const updated = (await hydrateProfiles([data as Profile]))[0];
+      onProfileUpdated(updated);
+      setAvatar(null);
+      onNotice("Perfil e configurações atualizados.");
+    } catch (err) {
+      if (avatar && avatarPath && avatarPath !== me.avatar_path) {
+        await supabase.storage.from("avatars").remove([avatarPath]);
+      }
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const { error } = await getSupabase().auth.updateUser({ password });
+    setBusy(false);
+    if (error) onError(error.message);
+    else {
+      setPassword("");
+      onNotice("Senha alterada.");
+    }
+  }
+
+  async function exportData() {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const [posts, evolution, enrollments, orders, cart] = await Promise.all([
+        supabase.from("posts").select("*").eq("author_id", me.id),
+        supabase.from("evolution_entries").select("*").eq("user_id", me.id),
+        supabase.from("program_enrollments").select("*").eq("user_id", me.id),
+        supabase.from("orders").select("*").eq("user_id", me.id),
+        supabase.from("cart_items").select("*").eq("user_id", me.id),
+      ]);
+      const payload = {
+        exported_at: new Date().toISOString(),
+        profile: me,
+        posts: posts.data ?? [],
+        evolution_entries: evolution.data ?? [],
+        program_enrollments: enrollments.data ?? [],
+        orders: orders.data ?? [],
+        cart_items: cart.data ?? [],
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `movah-meus-dados-${me.username}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      onNotice("Arquivo com seus dados gerado.");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h1>Configurações da conta</h1>
+        <form className="form" onSubmit={saveProfile}>
+          <div className="row"><Avatar profile={me} size={72} /><div><strong>@{me.username}</strong><div className="muted">{me.display_name}</div></div></div>
+          <label>Foto de perfil<input type="file" accept="image/*" onChange={(e) => setAvatar(e.target.files?.[0] ?? null)} /></label>
+          <div className="form-row">
+            <label>Nome<input required value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} /></label>
+            <label>Nome de usuário<input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
+          </div>
+          <label>Bio<textarea rows={4} maxLength={300} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} /></label>
+          <div className="form-row">
+            <label>Site<input type="url" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} placeholder="https://..." /></label>
+            <label>Meta fitness<input value={form.fitness_goal} onChange={(e) => setForm({ ...form, fitness_goal: e.target.value })} placeholder="Ex.: ganhar massa muscular" /></label>
+          </div>
+          <label className="checkbox">
+            <input type="checkbox" checked={form.is_private} onChange={(e) => setForm({ ...form, is_private: e.target.checked })} />
+            Perfil privado (novos seguidores precisam da sua aprovação)
+          </label>
+          <h2>Notificações</h2>
+          {([
+            ["notify_likes", "Curtidas"],
+            ["notify_comments", "Comentários"],
+            ["notify_follows", "Novos seguidores e solicitações"],
+            ["notify_messages", "Mensagens"],
+          ] as const).map(([key, label]) => (
+            <label className="checkbox" key={key}>
+              <input type="checkbox" checked={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })} />
+              {label}
+            </label>
+          ))}
+          <div className="notice">A linha do tempo de evolução continua privada por padrão. O compartilhamento é definido registro a registro no seu perfil.</div>
+          <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar configurações"}</button>
+        </form>
+      </section>
+
+      <section className="card panel">
+        <h2>Segurança</h2>
+        <form className="form" onSubmit={changePassword}>
+          <label>Nova senha<input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
+          <button className="btn secondary" disabled={busy}>Alterar senha</button>
+        </form>
+      </section>
+
+      <section className="card panel">
+        <h2>Seus dados</h2>
+        <p className="muted">Baixe um arquivo JSON com seu perfil, publicações, evolução, matrículas, pedidos e carrinho.</p>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <button className="btn secondary" onClick={exportData} disabled={busy}>Exportar meus dados</button>
+          <button className="btn danger" onClick={() => void onSignOut()}>Sair da conta</button>
+        </div>
+        <p className="muted small">A exclusão definitiva da conta exige uma função de backend com service_role para remover também o usuário do Supabase Auth; ela não é simulada aqui.</p>
+      </section>
+    </div>
+  );
+}
