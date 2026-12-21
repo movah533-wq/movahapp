@@ -20,7 +20,25 @@ function throwIfError(error: { message: string } | null) {
 
 export async function hydrateProfiles(profiles: Profile[]): Promise<Profile[]> {
   const urls = await signedUrls("avatars", profiles.map((p) => p.avatar_path));
-  return profiles.map((p) => ({ ...p, avatar_url: p.avatar_path ? urls.get(p.avatar_path) ?? null : null }));
+  return profiles.map((p) => ({
+    ...p,
+    // Foto enviada pela pessoa (Storage) tem prioridade; a do Google
+    // (URL externa validada no banco) é só o ponto de partida.
+    avatar_url: p.avatar_path ? urls.get(p.avatar_path) ?? null : p.avatar_external_url ?? null,
+  }));
+}
+
+/** Escapa o termo para ILIKE: %, _ e \ viram texto comum, não curinga. */
+export function escapeIlike(term: string): string {
+  return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function normalizeGoal(goal: string | null | undefined): string {
+  return (goal ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 }
 
 export async function getProfile(id: string): Promise<Profile | null> {
@@ -197,6 +215,13 @@ export async function loadProfilePosts(meId: string, authorId: string): Promise<
   return sortFeedPosts(await postsQuery(meId, (q) => q.eq("author_id", authorId)));
 }
 
+/** Publicação compartilhada buscada direto pelo id (não só nos 60 do
+ * feed). A RLS continua valendo: perfil privado/bloqueado não vaza. */
+export async function loadPostById(meId: string, postId: string): Promise<Post | null> {
+  const posts = await postsQuery(meId, (q) => q.eq("id", postId));
+  return posts[0] ?? null;
+}
+
 export async function loadSavedPosts(meId: string): Promise<Post[]> {
   const { data, error } = await getSupabase()
     .from("saved_posts")
@@ -221,36 +246,178 @@ export async function searchPosts(meId: string, term: string): Promise<Post[]> {
     const { data } = await getSupabase().from("post_hashtags").select("post_id").eq("hashtag_id", hashtag.id).limit(60);
     hashtagPostIds = (data ?? []).map((r: { post_id: string }) => r.post_id);
   }
-  const captionPosts = await postsQuery(meId, (q) => q.ilike("caption", `%${term.trim()}%`));
+  const captionPosts = await postsQuery(meId, (q) => q.ilike("caption", `%${escapeIlike(term.trim())}%`));
   const hashtagPosts = hashtagPostIds.length ? await postsQuery(meId, (q) => q.in("id", hashtagPostIds)) : [];
   const merged = new Map<string, Post>();
   for (const post of [...hashtagPosts, ...captionPosts]) merged.set(post.id, post);
   return sortDiscoveryPosts([...merged.values()]);
 }
 
-export async function searchProfiles(term: string): Promise<Profile[]> {
+export async function searchProfiles(term: string, meId?: string): Promise<Profile[]> {
   const clean = term.trim().replace(/^@/, "");
-  let query = getSupabase().from("profiles").select("*").order("created_at", { ascending: false }).limit(40);
-  if (clean) query = query.or(`username.ilike.%${clean}%,display_name.ilike.%${clean}%`);
-  const { data, error } = await query;
-  throwIfError(error);
-  return hydrateProfiles((data ?? []) as Profile[]);
+  const supabase = getSupabase();
+  // Duas consultas separadas em vez de .or() com o termo cru: vírgula,
+  // parêntese, % e _ no que a pessoa digitou não quebram a busca nem
+  // viram curinga.
+  const pattern = `%${escapeIlike(clean)}%`;
+  const base = () => supabase.from("profiles").select("*").order("created_at", { ascending: false }).limit(40);
+  const [byUsername, byName] = clean
+    ? await Promise.all([base().ilike("username", pattern), base().ilike("display_name", pattern)])
+    : [await base(), { data: [], error: null }];
+  throwIfError(byUsername.error);
+  throwIfError(byName.error);
+  const merged = new Map<string, Profile>();
+  for (const profile of [...((byUsername.data ?? []) as Profile[]), ...((byName.data ?? []) as Profile[])]) {
+    if (!merged.has(profile.id)) merged.set(profile.id, profile);
+  }
+  const profiles = await hydrateProfiles([...merged.values()].slice(0, 40));
+  if (!meId || !profiles.length) return profiles;
+  const { data: follows } = await supabase
+    .from("follows")
+    .select("following_id,status")
+    .eq("follower_id", meId)
+    .in("following_id", profiles.map((profile) => profile.id));
+  const statusById = new Map(
+    ((follows ?? []) as Array<{ following_id: string; status: string }>).map((row) => [row.following_id, row.status]),
+  );
+  return profiles.map((profile) => ({
+    ...profile,
+    follow_status: (statusById.get(profile.id) as Profile["follow_status"]) ?? null,
+  }));
 }
 
-export async function loadSuggestions(meId: string): Promise<Profile[]> {
+export async function loadSuggestions(
+  meId: string,
+  options: { goal?: string | null; excludeIds?: string[]; limit?: number } = {},
+): Promise<Profile[]> {
   const supabase = getSupabase();
   const [{ data: follows }, { data: blocks }] = await Promise.all([
-    supabase.from("follows").select("following_id").eq("follower_id", meId),
+    supabase.from("follows").select("following_id,status").eq("follower_id", meId),
     supabase.from("blocks").select("blocked_id").eq("blocker_id", meId),
   ]);
+  const followingIds = ((follows ?? []) as Array<{ following_id: string; status: string }>)
+    .filter((row) => row.status === "accepted")
+    .map((row) => row.following_id);
   const excluded = new Set([
     meId,
-    ...(follows ?? []).map((f: { following_id: string }) => f.following_id),
-    ...(blocks ?? []).map((b: { blocked_id: string }) => b.blocked_id),
+    ...((follows ?? []) as Array<{ following_id: string }>).map((row) => row.following_id),
+    ...((blocks ?? []) as Array<{ blocked_id: string }>).map((row) => row.blocked_id),
+    ...(options.excludeIds ?? []),
   ]);
-  const { data, error } = await supabase.from("profiles").select("*").order("created_at", { ascending: false }).limit(40);
+  // Quem as pessoas que você segue também seguem (dado real da rede).
+  const mutualCount = new Map<string, number>();
+  if (followingIds.length) {
+    const { data: secondDegree } = await supabase
+      .from("follows")
+      .select("follower_id,following_id")
+      .in("follower_id", followingIds)
+      .eq("status", "accepted")
+      .limit(500);
+    for (const row of (secondDegree ?? []) as Array<{ follower_id: string; following_id: string }>) {
+      if (!excluded.has(row.following_id)) {
+        mutualCount.set(row.following_id, (mutualCount.get(row.following_id) ?? 0) + 1);
+      }
+    }
+  }
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(80);
   throwIfError(error);
-  return hydrateProfiles(((data ?? []) as Profile[]).filter((p) => !excluded.has(p.id)).slice(0, 8));
+  const myGoal = normalizeGoal(options.goal);
+  const candidates = ((data ?? []) as Profile[]).filter((profile) => !excluded.has(profile.id));
+  const scored = candidates.map((profile) => {
+    const sameGoal = Boolean(myGoal) && normalizeGoal(profile.fitness_goal) === myGoal;
+    const mutuals = mutualCount.get(profile.id) ?? 0;
+    const complete = (profile.avatar_path || profile.avatar_external_url ? 1 : 0)
+      + (profile.bio ? 1 : 0) + (profile.fitness_goal ? 1 : 0);
+    const score = (sameGoal ? 30 : 0) + Math.min(mutuals, 5) * 8 + complete * 2
+      + (profile.role === "admin" ? 4 : 0);
+    const reason = sameGoal
+      ? "Mesma meta que você"
+      : mutuals > 0
+        ? mutuals === 1 ? "Seguido por quem você segue" : `Seguido por ${mutuals} pessoas que você segue`
+        : profile.role === "admin"
+          ? "Conta oficial da Movah"
+          : profile.fitness_goal
+            ? `Meta: ${profile.fitness_goal}`
+            : "Novo na Movah";
+    return { profile: { ...profile, suggestion_reason: reason }, score };
+  });
+  scored.sort((a, b) => b.score - a.score
+    || +new Date(b.profile.created_at) - +new Date(a.profile.created_at));
+  return hydrateProfiles(scored.slice(0, options.limit ?? 8).map((entry) => entry.profile));
+}
+
+/** Hashtags em destaque no Explorar, contadas das publicações visíveis. */
+export async function loadTrendingHashtags(limit = 10): Promise<Array<{ name: string; count: number }>> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase.from("post_hashtags").select("hashtag_id").limit(1000);
+  throwIfError(error);
+  const counts = new Map<string, number>();
+  for (const row of (data ?? []) as Array<{ hashtag_id: string }>) {
+    counts.set(row.hashtag_id, (counts.get(row.hashtag_id) ?? 0) + 1);
+  }
+  if (!counts.size) return [];
+  const topIds = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([id]) => id);
+  const { data: tags, error: tagsError } = await supabase.from("hashtags").select("id,name").in("id", topIds);
+  throwIfError(tagsError);
+  return ((tags ?? []) as Array<{ id: string; name: string }>)
+    .map((tag) => ({ name: tag.name, count: counts.get(tag.id) ?? 0 }))
+    .sort((a, b) => b.count - a.count);
+}
+
+/** Seguidores/seguindo de um perfil (só aceitos). Quem chama decide se
+ * pode ver a lista (perfil privado só para o dono e seguidores); a RLS
+ * de follows/profiles continua como segunda barreira. */
+export async function loadFollowList(
+  profileId: string,
+  kind: "followers" | "following",
+  meId: string,
+): Promise<Profile[]> {
+  const supabase = getSupabase();
+  const column = kind === "followers" ? "following_id" : "follower_id";
+  const otherColumn = kind === "followers" ? "follower_id" : "following_id";
+  const { data, error } = await supabase
+    .from("follows")
+    .select(otherColumn)
+    .eq(column, profileId)
+    .eq("status", "accepted")
+    .limit(200);
+  throwIfError(error);
+  const ids = ((data ?? []) as Array<Record<string, string>>).map((row) => row[otherColumn]);
+  const profiles = await getProfiles(ids);
+  const ordered = ids.map((id) => profiles.get(id)).filter((profile): profile is Profile => Boolean(profile));
+  if (!ordered.length) return ordered;
+  const { data: myFollows } = await supabase
+    .from("follows")
+    .select("following_id,status")
+    .eq("follower_id", meId)
+    .in("following_id", ordered.map((profile) => profile.id));
+  const statusById = new Map(
+    ((myFollows ?? []) as Array<{ following_id: string; status: string }>).map((row) => [row.following_id, row.status]),
+  );
+  return ordered.map((profile) => ({
+    ...profile,
+    follow_status: (statusById.get(profile.id) as Profile["follow_status"]) ?? null,
+  }));
+}
+
+/** Quem viu o story — só o autor enxerga (policy de story_views). */
+export async function loadStoryViewers(storyId: string): Promise<Array<{ profile: Profile; viewedAt: string }>> {
+  const { data, error } = await getSupabase()
+    .from("story_views")
+    .select("viewer_id,viewed_at")
+    .eq("story_id", storyId)
+    .order("viewed_at", { ascending: false })
+    .limit(200);
+  throwIfError(error);
+  const rows = (data ?? []) as Array<{ viewer_id: string; viewed_at: string }>;
+  const profiles = await getProfiles(rows.map((row) => row.viewer_id));
+  return rows
+    .map((row) => ({ profile: profiles.get(row.viewer_id), viewedAt: row.viewed_at }))
+    .filter((entry): entry is { profile: Profile; viewedAt: string } => Boolean(entry.profile));
 }
 
 export async function loadStories(meId: string): Promise<Story[]> {

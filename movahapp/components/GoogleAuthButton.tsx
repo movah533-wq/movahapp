@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { authErrorMessage, safeNextPath } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 
-/** Botão "Continuar com Google" (login e cadastro são o mesmo fluxo OAuth). */
+/** Botão "Continuar com Google" (login e cadastro são o mesmo fluxo OAuth).
+ * Preserva o destino (link compartilhado) através do callback. */
 export default function GoogleAuthButton({ label = "Continuar com Google" }: { label?: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -11,9 +13,9 @@ export default function GoogleAuthButton({ label = "Continuar com Google" }: { l
   async function signInWithGoogle() {
     setLoading(true);
     setError("");
-    const next = new URLSearchParams(window.location.search).get("next");
+    const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
     const callback = new URL("/auth/callback", window.location.origin);
-    if (next === "/admin") callback.searchParams.set("next", "/admin");
+    if (next !== "/") callback.searchParams.set("next", next);
     const { error: authError } = await getSupabase().auth.signInWithOAuth({
       provider: "google",
       options: {
@@ -23,7 +25,7 @@ export default function GoogleAuthButton({ label = "Continuar com Google" }: { l
     });
     if (authError) {
       setLoading(false);
-      setError("Não foi possível abrir o login com Google. Confira se o provedor Google está ativado no Supabase.");
+      setError(authErrorMessage(authError, "Não foi possível abrir o login com Google. Tente de novo ou entre com e-mail e senha."));
     }
   }
 
@@ -38,7 +40,7 @@ export default function GoogleAuthButton({ label = "Continuar com Google" }: { l
         </svg>
         {loading ? "Abrindo o Google..." : label}
       </button>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       <div className="auth-divider" aria-hidden="true"><span>ou</span></div>
     </div>
   );

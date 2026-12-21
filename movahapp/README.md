@@ -504,6 +504,47 @@ Migration `20261227000000_movah_confianca_compra.sql` (também em
   unitário/frete/total detalhados; detalhe do produto com todas as fotos,
   preço anterior e variação com preço/estoque.
 
+### Chegada e descoberta (Lote 3 — 2026-12-20)
+
+Migration `20261228000000_movah_chegada_descoberta.sql` (também em
+`~/workspace/movah-chegada-descoberta.sql` para projeto já existente):
+
+- Quem chega e segue ninguém não cai no vazio: bloco **Sugestões para
+  seguir** também no feed do celular (antes só no computador), com
+  motivo real de cada sugestão — mesma meta fitness, seguido por quem
+  você segue, conta oficial — botão **Ver outras** para renovar e
+  reposição automática ao seguir alguém. Feed vazio aponta para
+  Explorar e para publicar. Explorar mostra hashtags em destaque
+  contadas das publicações visíveis e pessoas para seguir.
+- Onboarding curto depois do aceite legal: foto (aproveita a do
+  Google), meta fitness, seguir pessoas sugeridas e convite ao
+  primeiro registro de evolução privada. Tudo pulável; marca
+  `user_settings.onboarding_completed_at` e nunca repete — quem já
+  usava a Movah ou já completou o perfil não vê.
+- Google sem loop: username derivado do nome com sufixo automático
+  (`_2`, `_3`...) se já existir, nome de exibição de `full_name`/`name`
+  (nunca o prefixo do e-mail quando o Google mandou nome) e foto do
+  Google guardada em `profiles.avatar_external_url` (só
+  `googleusercontent.com` via https, validado no banco); foto enviada
+  pela pessoa tem prioridade e substitui a externa.
+- Erros de autenticação em pt-BR (login, cadastro, recuperar,
+  redefinir, callback), callback com **Tentar de novo/Voltar**,
+  cancelamento no Google tratado, reenvio de confirmação de e-mail
+  com aviso de spam, disponibilidade de username ao digitar
+  (RPC `username_available`) e regra de senha visível.
+- Link compartilhado preservado: `/?post=`, `/?profile=`,
+  `/?programa=` e `/?produto=` sem sessão vão ao login/cadastro
+  (e-mail ou Google) e depois caem no destino; publicação antiga é
+  buscada direto pelo id, respeitando privacidade e bloqueio.
+- Falha parcial não derruba o app: stories, sugestões, feed, badges
+  e partes do perfil degradam por seção com **Tentar de novo**.
+- Busca robusta (vírgula, parêntese, `%`, `_` não quebram nem viram
+  curinga), estado vazio próprio, resultado velho não sobrescreve,
+  botão Seguir/Seguindo no resultado e hashtag clicável na legenda.
+  Perfil próprio vazio orientado (completar foto/bio/meta, publicar),
+  listas de seguidores/seguindo clicáveis respeitando perfil privado
+  e bloqueio, e **Quem viu** o story visível para o autor.
+
 ## Testes executados nesta entrega
 
 Sem credenciais do Supabase, foram executados:

@@ -6,6 +6,8 @@ export interface Profile {
   display_name: string;
   bio: string;
   avatar_path: string | null;
+  /** Foto do Google (URL externa validada); avatar_path tem prioridade. */
+  avatar_external_url?: string | null;
   website: string | null;
   fitness_goal: string | null;
   is_private: boolean;
@@ -14,6 +16,10 @@ export interface Profile {
   created_at: string;
   updated_at: string;
   avatar_url?: string | null;
+  /** Por que esta pessoa foi sugerida (dado real, sem fingir algoritmo). */
+  suggestion_reason?: string;
+  /** Segue você / você segue, para botões em listas e busca. */
+  follow_status?: "accepted" | "pending" | null;
 }
 
 export interface PostMedia {

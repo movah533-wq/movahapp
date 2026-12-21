@@ -4144,3 +4144,87 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
 .admin-kanban-alert.reported {
   color: #a7f3d0; font-weight: 800; overflow-wrap: anywhere;
 }
+
+/* Lote 3 — chegada e descoberta */
+.suggestions-mobile { display: none; }
+@media (max-width: 1180px) {
+  .suggestions-mobile { display: block; }
+}
+.suggestions-block h2 { margin: 0; }
+.suggestions-block .list { margin-top: .6rem; }
+.section-error {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .8rem; flex-wrap: wrap; padding: .9rem 1rem; margin-bottom: 1rem;
+}
+.section-error p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.explore-subtitle { margin: 1rem 0 .5rem; font-size: 1rem; }
+.search-empty { margin-top: 1rem; display: grid; gap: .4rem; justify-items: start; }
+.search-empty p { margin: 0; overflow-wrap: anywhere; }
+.hashtag-chips, .goal-chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+.hashtag-chip, .goal-chip {
+  display: inline-flex; align-items: center; gap: .45rem;
+  padding: .5rem .8rem; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(255,255,255,.05);
+  color: inherit; font: inherit; min-height: 40px;
+}
+.hashtag-chip:hover, .goal-chip:hover { border-color: #d946ef; }
+.goal-chip.active {
+  background: linear-gradient(135deg, #7c3aed, #d946ef 52%, #f97316);
+  border-color: transparent; color: #fff; font-weight: 700;
+}
+.hashtag-link {
+  background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
+  color: #e879f9; font-weight: 600;
+}
+.hashtag-link:hover { text-decoration: underline; }
+.field-hint { display: block; margin-top: .3rem; font-size: .82rem; color: var(--muted); }
+.field-hint.ok { color: #34d399; }
+.field-hint.bad { color: #f87171; }
+.onboarding-card { display: grid; gap: .8rem; }
+.onboarding-steps {
+  display: flex; flex-wrap: wrap; gap: .4rem; list-style: none;
+  margin: 0; padding: 0; font-size: .78rem;
+}
+.onboarding-steps li {
+  padding: .35rem .65rem; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted);
+}
+.onboarding-steps li.active { color: #fff; border-color: #d946ef; font-weight: 700; }
+.onboarding-steps li.done { color: #34d399; border-color: rgba(52,211,153,.5); }
+.stat-button {
+  background: none; border: 0; padding: 0; font: inherit; color: var(--muted);
+  font-size: .82rem; text-align: left; cursor: pointer; min-width: 0;
+}
+.stat-button strong { display: block; color: var(--text); font-size: 1.15rem; }
+.stat-button:disabled { cursor: default; opacity: .85; }
+.profile-complete {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .8rem; flex-wrap: wrap; margin-top: 1rem; padding: .8rem 1rem;
+  border: 1px solid rgba(217,70,239,.4); border-radius: 14px;
+  background: rgba(124,58,237,.12);
+}
+.profile-complete p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.story-own-stats { gap: 1rem; }
+.story-viewers-btn {
+  display: inline-flex; align-items: center; gap: .45rem;
+  background: rgba(255,255,255,.14); color: #fff; border: 0;
+  border-radius: 999px; padding: .55rem 1rem; font: inherit;
+  font-weight: 600; cursor: pointer; min-height: 44px;
+}
+.story-viewers {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+  max-height: 62dvh; overflow-y: auto;
+  background: rgba(12,5,24,.96); backdrop-filter: blur(18px);
+  border-top: 1px solid rgba(216,180,254,.25);
+  border-radius: 22px 22px 0 0; padding: 1rem 1.1rem calc(1rem + env(safe-area-inset-bottom));
+  color: #fff;
+}
+.story-viewers-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem; margin-bottom: .6rem;
+}
+.story-viewers-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.story-viewers-list li { display: flex; align-items: center; gap: .7rem; padding: .35rem 0; min-width: 0; }
+.story-viewer-name { display: block; color: rgba(255,255,255,.72); font-size: .85rem; overflow-wrap: anywhere; }
+.story-viewer-time { color: rgba(255,255,255,.65); font-size: .82rem; white-space: nowrap; }
+.story-viewers-empty { color: rgba(255,255,255,.8); display: grid; gap: .6rem; justify-items: start; }

@@ -15,11 +15,12 @@ interface Props {
   onChanged: () => void;
   onOpenCta?: (post: Post) => void;
   onOpenReel?: (post: Post) => void;
+  onHashtag?: (tag: string) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }
 
-export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onNotice, onError }: Props) {
+export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onHashtag, onNotice, onError }: Props) {
   const [index, setIndex] = useState(0);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
   const [likes, setLikes] = useState(post.likes_count ?? 0);
@@ -41,6 +42,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
     try {
       await action();
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
       onError(err instanceof Error ? err.message : "Não foi possível concluir a ação.");
     } finally {
       setBusy(false);
@@ -283,7 +285,23 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
             </div>
           </div>
         ) : caption ? (
-          <p className="caption"><strong>@{post.author?.username}</strong> {caption}</p>
+          <p className="caption">
+            <strong>@{post.author?.username}</strong>{" "}
+            {caption.split(/(#[\p{L}\p{N}_]+)/gu).map((part, partIndex) =>
+              part.startsWith("#") && onHashtag ? (
+                <button
+                  key={partIndex}
+                  type="button"
+                  className="hashtag-link"
+                  onClick={() => onHashtag(part.slice(1).toLowerCase())}
+                >
+                  {part}
+                </button>
+              ) : (
+                <span key={partIndex}>{part}</span>
+              ),
+            )}
+          </p>
         ) : null}
 
         {showComments && (

@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "@/components/ui";
 import { ActionMenu, Icon } from "@/components/icons";
+import { loadStoryViewers } from "@/lib/data";
 import { getSupabase, timeAgo } from "@/lib/supabase";
 import { lockScroll } from "@/lib/scrollLock";
 import type { Profile, Story } from "@/lib/types";
@@ -72,6 +73,9 @@ export default function StoryViewer({
   const [sending, setSending] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
   const [sent, setSent] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
+  const [viewers, setViewers] = useState<Array<{ profile: Profile; viewedAt: string }> | null>(null);
+  const [viewersError, setViewersError] = useState("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pressRef = useRef<{ at: number; x: number } | null>(null);
   const elapsedRef = useRef(0);
@@ -88,6 +92,9 @@ export default function StoryViewer({
     setProgress(0);
     setSent(false);
     setReply("");
+    setViewersOpen(false);
+    setViewers(null);
+    setViewersError("");
   }
 
   const goNext = useCallback(() => {
@@ -131,7 +138,7 @@ export default function StoryViewer({
 
   // Avanço automático (foto 5s; vídeo pela duração real).
   useEffect(() => {
-    if (!story || paused) return;
+    if (!story || paused || viewersOpen) return;
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -147,7 +154,7 @@ export default function StoryViewer({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [story?.id, paused, goNext]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [story?.id, paused, viewersOpen, goNext]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const video = videoRef.current;
@@ -252,6 +259,17 @@ export default function StoryViewer({
     }
   }
 
+  async function openViewers() {
+    if (!story || !isOwn) return;
+    setViewersOpen(true);
+    setViewersError("");
+    try {
+      setViewers(await loadStoryViewers(story.id));
+    } catch {
+      setViewersError("Não foi possível carregar quem viu agora.");
+    }
+  }
+
   async function deleteStory() {
     if (!story) return;
     const supabase = getSupabase();
@@ -338,6 +356,10 @@ export default function StoryViewer({
               <Icon name="heart" size={24} filled={(story.likes_count ?? 0) > 0} />
               {story.likes_count ?? 0}
             </span>
+            <button type="button" className="story-viewers-btn" onClick={() => void openViewers()}>
+              <Icon name="eye" size={22} />
+              Quem viu
+            </button>
           </div>
         ) : (
           <form className="story-reply" onSubmit={sendReply}>
@@ -370,6 +392,40 @@ export default function StoryViewer({
           </form>
         )}
       </div>
+
+      {viewersOpen && isOwn && (
+        <div className="story-viewers" role="dialog" aria-modal="true" aria-label="Quem viu seu story">
+          <div className="story-viewers-head">
+            <strong>Quem viu{viewers ? ` (${viewers.length})` : ""}</strong>
+            <button type="button" className="story-icon-btn" aria-label="Fechar lista" onClick={() => setViewersOpen(false)}>
+              <Icon name="close" size={24} />
+            </button>
+          </div>
+          {viewersError ? (
+            <div className="story-viewers-empty">
+              <p>{viewersError}</p>
+              <button type="button" className="btn secondary small" onClick={() => void openViewers()}>Tentar de novo</button>
+            </div>
+          ) : viewers === null ? (
+            <p className="story-viewers-empty">Carregando...</p>
+          ) : viewers.length === 0 ? (
+            <p className="story-viewers-empty">Ninguém viu este story ainda.</p>
+          ) : (
+            <ul className="story-viewers-list">
+              {viewers.map(({ profile, viewedAt }) => (
+                <li key={profile.id}>
+                  <Avatar profile={profile} size={40} />
+                  <span className="grow">
+                    <strong>@{profile.username}</strong>
+                    <span className="story-viewer-name">{profile.display_name}</span>
+                  </span>
+                  <span className="story-viewer-time">{timeAgo(viewedAt)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }

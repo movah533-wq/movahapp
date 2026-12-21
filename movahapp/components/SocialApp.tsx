@@ -2,6 +2,8 @@
 
 import MovahLogo from "@/components/MovahLogo";
 import ConsentGate from "@/components/ConsentGate";
+import Onboarding from "@/components/Onboarding";
+import { authErrorMessage, currentSharedNext, loginUrlWithNext } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
@@ -26,6 +28,9 @@ import {
   loadEvolution,
   loadExplore,
   loadFeed,
+  loadFollowList,
+  loadPostById,
+  loadTrendingHashtags,
   loadMessages,
   loadNotifications,
   loadProducts,
@@ -139,7 +144,19 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
 }
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Algo não saiu como esperado.";
+  return authErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
+}
+
+/** Falha de uma seção (stories, sugestões, feed) sem derrubar o app. */
+function SectionError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <section className="card section-error" role="alert">
+      <p>{message}</p>
+      <button type="button" className="btn secondary small" onClick={onRetry}>
+        Tentar de novo
+      </button>
+    </section>
+  );
 }
 
 export default function SocialApp() {
@@ -188,16 +205,45 @@ export default function SocialApp() {
   const [createInitialMode, setCreateInitialMode] = useState<"feed" | "reel" | "story">("feed");
   const [createLocked, setCreateLocked] = useState(false);
   const [createKey, setCreateKey] = useState(0);
+  const [sectionErrors, setSectionErrors] = useState<{ stories?: string; suggestions?: string; feed?: string }>({});
+  const [seenSuggestionIds, setSeenSuggestionIds] = useState<string[]>([]);
+  const [onboarding, setOnboarding] = useState<"checking" | "show" | "done">("checking");
   const menuCloseRef = useRef<HTMLButtonElement>(null);
 
   const refreshBadges = useCallback(async (profileId: string) => {
-    const supabase = getSupabase();
-    const [{ count: notifications }, { data: cart }] = await Promise.all([
-      supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", profileId).is("read_at", null),
-      supabase.from("cart_items").select("quantity").eq("user_id", profileId),
-    ]);
-    setUnreadNotifications(notifications ?? 0);
-    setCartCount((cart ?? []).reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0));
+    // Badge é enfeite: se falhar, o app continua utilizável.
+    try {
+      const supabase = getSupabase();
+      const [{ count: notifications }, { data: cart }] = await Promise.all([
+        supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", profileId).is("read_at", null),
+        supabase.from("cart_items").select("quantity").eq("user_id", profileId),
+      ]);
+      setUnreadNotifications(notifications ?? 0);
+      setCartCount((cart ?? []).reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0));
+    } catch {
+      // Mantém os contadores atuais.
+    }
+  }, []);
+
+  const refreshSuggestions = useCallback(async (profile: Profile, excludeIds: string[] = []) => {
+    try {
+      const rows = await loadSuggestions(profile.id, { goal: profile.fitness_goal, excludeIds });
+      setSuggestions(rows);
+      setSectionErrors((current) => ({ ...current, suggestions: undefined }));
+      return rows;
+    } catch {
+      setSectionErrors((current) => ({ ...current, suggestions: "Não foi possível carregar sugestões agora." }));
+      return [];
+    }
+  }, []);
+
+  const refreshStories = useCallback(async (profileId: string) => {
+    try {
+      setStories(await loadStories(profileId));
+      setSectionErrors((current) => ({ ...current, stories: undefined }));
+    } catch {
+      setSectionErrors((current) => ({ ...current, stories: "Não foi possível carregar os stories agora." }));
+    }
   }, []);
 
   const loadMainPosts = useCallback(async (profile: Profile, targetView: View) => {
@@ -215,48 +261,111 @@ export default function SocialApp() {
         if (sessionError) throw sessionError;
         const user = sessionData.session?.user;
         if (!user) {
-          router.replace("/login");
+          // Link compartilhado preservado: entra e cai no destino.
+          router.replace(loginUrlWithNext(currentSharedNext()));
           return;
         }
         let profile = await getProfile(user.id);
         if (!profile) {
+          // Rede de segurança se o trigger do banco ainda não criou o
+          // perfil: nome/foto do Google e sufixo automático no username,
+          // nunca tela de erro sem saída.
           const metadata = user.user_metadata ?? {};
-          const username = String(metadata.username || user.email?.split("@")[0] || `usuario_${user.id.slice(0, 8)}`)
-            .toLowerCase().replace(/[^a-z0-9_.]/g, "").slice(0, 30);
-          const { data, error: insertError } = await supabase.from("profiles").insert({
-            id: user.id,
-            username: username.length >= 3 ? username : `usuario_${user.id.slice(0, 8)}`,
-            display_name: String(metadata.display_name || username || "Usuário Movah"),
-          }).select("*").single();
-          if (insertError) throw insertError;
-          profile = (await hydrateProfiles([data as Profile]))[0];
+          const displayName = String(metadata.display_name || metadata.full_name || metadata.name || "").trim();
+          const rawPhoto = String(metadata.avatar_url || metadata.picture || "").trim();
+          const googlePhoto = /^https:\/\/([a-z0-9-]+\.)*googleusercontent\.com\//.test(rawPhoto) && rawPhoto.length <= 500
+            ? rawPhoto : null;
+          const base = (String(metadata.username || displayName || user.email?.split("@")[0] || "")
+            .toLowerCase().replace(/[^a-z0-9_.]/g, "").replace(/^[._]+|[._]+$/g, "").slice(0, 30))
+            || `usuario_${user.id.replace(/-/g, "").slice(0, 8)}`;
+          const safeBase = base.length >= 3 ? base : `usuario_${user.id.replace(/-/g, "").slice(0, 8)}`;
+          for (let attempt = 1; attempt <= 100 && !profile; attempt += 1) {
+            const suffix = attempt === 1 ? "" : `_${attempt}`;
+            const username = `${safeBase.slice(0, 30 - suffix.length)}${suffix}`;
+            const { data, error: insertError } = await supabase.from("profiles").insert({
+              id: user.id,
+              username,
+              display_name: (displayName || username).slice(0, 80),
+              avatar_external_url: googlePhoto,
+            }).select("*").single();
+            if (!insertError && data) {
+              profile = (await hydrateProfiles([data as Profile]))[0];
+            } else if (insertError && !/duplicate|unique/i.test(insertError.message)) {
+              // Coluna nova ainda sem migration: tenta sem a foto externa.
+              const retry = await supabase.from("profiles").insert({
+                id: user.id,
+                username,
+                display_name: (displayName || username).slice(0, 80),
+              }).select("*").single();
+              if (retry.error) throw retry.error;
+              profile = (await hydrateProfiles([retry.data as Profile]))[0];
+            }
+          }
+          if (!profile) throw new Error("Não foi possível criar seu perfil agora. Tente de novo.");
           await supabase.from("user_settings").upsert({ user_id: user.id });
         }
         if (cancelled) return;
         setMe(profile);
         const params = new URLSearchParams(window.location.search);
+        const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const requestedProfileId = params.get("profile");
-        if (requestedProfileId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedProfileId)) {
+        const requestedProgramId = params.get("programa");
+        const requestedProductId = params.get("produto");
+        const postId = params.get("post");
+        if (requestedProfileId && uuid.test(requestedProfileId)) {
           setSelectedProfileId(requestedProfileId);
           setProfileInitialTab("posts");
           setView("profile");
+        } else if (requestedProgramId && uuid.test(requestedProgramId)) {
+          setSelectedProfileId(profile.id);
+          setCtaProgramId(requestedProgramId);
+          setView("programs");
+        } else if (requestedProductId && uuid.test(requestedProductId)) {
+          setSelectedProfileId(profile.id);
+          setCtaProductId(requestedProductId);
+          setView("shop");
         } else {
           setSelectedProfileId(profile.id);
         }
-        const postId = params.get("post");
-        const [storyRows, suggestionRows] = await Promise.all([loadStories(profile.id), loadSuggestions(profile.id)]);
-        if (cancelled) return;
-        setStories(storyRows);
-        setSuggestions(suggestionRows);
-        if (postId) {
-          const shared = await searchPosts(profile.id, "");
-          const found = shared.filter((p) => p.id === postId);
-          setPosts(found.length ? found : await loadFeed(profile.id));
-          if (!found.length) setNotice("A publicação compartilhada não está disponível para a sua conta.");
-        } else {
-          await loadMainPosts(profile, "feed");
+
+        // Onboarding só para quem ainda não fez e não completou o perfil.
+        const profileComplete = Boolean(profile.avatar_url && profile.fitness_goal && profile.bio);
+        try {
+          const { data: settings, error: settingsError } = await supabase
+            .from("user_settings")
+            .select("onboarding_completed_at")
+            .eq("user_id", profile.id)
+            .maybeSingle();
+          if (!cancelled) {
+            setOnboarding(!settingsError && settings && !settings.onboarding_completed_at && !profileComplete ? "show" : "done");
+          }
+        } catch {
+          if (!cancelled) setOnboarding("done");
         }
-        await refreshBadges(profile.id);
+
+        // Cada seção carrega por si: falha parcial não derruba o app.
+        const loadPosts = async () => {
+          if (postId && uuid.test(postId)) {
+            const shared = await loadPostById(profile.id, postId);
+            if (shared) {
+              setPosts([shared]);
+              setView("feed");
+              return;
+            }
+            setNotice("A publicação compartilhada não está disponível para a sua conta.");
+          }
+          setPosts(await loadFeed(profile.id));
+        };
+        const results = await Promise.allSettled([
+          refreshStories(profile.id),
+          refreshSuggestions(profile),
+          loadPosts(),
+          refreshBadges(profile.id),
+        ]);
+        if (cancelled) return;
+        if (results[2].status === "rejected") {
+          setSectionErrors((current) => ({ ...current, feed: "Não foi possível carregar seu feed agora." }));
+        }
       } catch (err) {
         if (!cancelled) setError(errorMessage(err));
       } finally {
@@ -265,7 +374,7 @@ export default function SocialApp() {
     }
     void init();
     return () => { cancelled = true; };
-  }, [loadMainPosts, refreshBadges, router]);
+  }, [refreshBadges, refreshStories, refreshSuggestions, router]);
 
   useEffect(() => {
     if (!me) return;
@@ -304,11 +413,15 @@ export default function SocialApp() {
       setBusy(true);
       try {
         await loadMainPosts(me, next);
-        if (next === "feed") setStories(await loadStories(me.id));
-      } catch (err) {
-        setError(errorMessage(err));
+        setSectionErrors((current) => ({ ...current, feed: undefined }));
+      } catch {
+        setSectionErrors((current) => ({ ...current, feed: "Não foi possível carregar as publicações agora." }));
       } finally {
         setBusy(false);
+      }
+      if (next === "feed") {
+        void refreshStories(me.id);
+        void refreshSuggestions(me, seenSuggestionIds);
       }
     }
   }
@@ -376,13 +489,38 @@ export default function SocialApp() {
         status: profile.is_private ? "pending" : "accepted",
       });
       if (followError) throw followError;
-      setSuggestions((rows) => rows.filter((row) => row.id !== profile.id));
+      const remaining = suggestions.filter((row) => row.id !== profile.id);
+      setSuggestions(remaining);
       setNotice(profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
-      if (view === "feed") await loadMainPosts(me, "feed");
+      // Repõe a sugestão com gente nova, sem repetir quem já apareceu.
+      const seen = [...seenSuggestionIds, profile.id, ...remaining.map((row) => row.id)];
+      setSeenSuggestionIds(seen);
+      const fresh = await loadSuggestions(me.id, {
+        goal: me.fitness_goal,
+        excludeIds: seen,
+        limit: 1,
+      }).catch(() => [] as Profile[]);
+      if (fresh.length) setSuggestions((rows) => [...rows, ...fresh.filter((row) => !rows.some((r) => r.id === row.id))]);
+      if (view === "feed") {
+        try { await loadMainPosts(me, "feed"); } catch { /* feed mantém o que tem */ }
+      }
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function renewSuggestions() {
+    if (!me) return;
+    const seen = [...seenSuggestionIds, ...suggestions.map((row) => row.id)];
+    const rows = await refreshSuggestions(me, seen);
+    if (rows.length) {
+      setSeenSuggestionIds(seen);
+    } else {
+      // Acabou gente nova: recomeça o ciclo em vez de deixar vazio.
+      setSeenSuggestionIds([]);
+      await refreshSuggestions(me, []);
     }
   }
 
@@ -401,8 +539,11 @@ export default function SocialApp() {
       <main className="auth-wrap">
         <section className="card auth-card">
           <h1>Não foi possível carregar sua conta.</h1>
-          {error && <div className="error">{error}</div>}
-          <button className="btn" onClick={() => router.replace("/login")}>Ir para o login</button>
+          {error && <div className="error" role="alert">{error}</div>}
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button className="btn" onClick={() => window.location.reload()}>Tentar de novo</button>
+            <button className="btn secondary" onClick={() => router.replace(loginUrlWithNext(currentSharedNext()))}>Ir para o login</button>
+          </div>
         </section>
       </main>
     );
@@ -435,6 +576,64 @@ export default function SocialApp() {
         </div>
       ))}
     </nav>
+  );
+
+  if (onboarding === "show") {
+    return (
+      <ConsentGate me={me}>
+        <Onboarding
+          me={me}
+          onDone={(profile) => {
+            setMe(profile);
+            setOnboarding("done");
+            void refreshSuggestions(profile);
+            void loadMainPosts(profile, "feed").catch(() => undefined);
+          }}
+          onOpenEvolution={(profile) => {
+            setMe(profile);
+            setOnboarding("done");
+            setProfileInitialTab("evolution");
+            setProfileViewKey((key) => key + 1);
+            setSelectedProfileId(profile.id);
+            setView("profile");
+          }}
+        />
+      </ConsentGate>
+    );
+  }
+
+  const suggestionsBlock = (className: string) => (
+    <section className={`card panel suggestions-block ${className}`} aria-label="Sugestões para seguir">
+      <div className="row">
+        <h2 className="grow">Sugestões para seguir</h2>
+        <button type="button" className="btn secondary small" disabled={busy} onClick={() => void renewSuggestions()}>
+          Ver outras
+        </button>
+      </div>
+      {sectionErrors.suggestions ? (
+        <SectionError message={sectionErrors.suggestions} onRetry={() => void refreshSuggestions(me, seenSuggestionIds)} />
+      ) : suggestions.length === 0 ? (
+        <p className="muted">Sem sugestões novas agora. Explore pessoas e hashtags em Explorar.</p>
+      ) : (
+        <div className="list">
+          {suggestions.map((profile) => (
+            <div className="list-item" key={profile.id}>
+              <Avatar profile={profile} />
+              <button className="grow" style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }} onClick={() => openProfile(profile.id)}>
+                <strong>@{profile.username}</strong>
+                <div className="muted small">
+                  {profile.display_name}
+                  {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : ""}
+                </div>
+              </button>
+              <button className="btn small" disabled={busy} onClick={() => void followSuggestion(profile)}>
+                <Icon name="userPlus" size={17} />{profile.is_private ? "Solicitar" : "Seguir"}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 
   return (
@@ -485,16 +684,40 @@ export default function SocialApp() {
         {(view === "feed" || view === "explore") && (
           <>
             {view === "feed" && (
-              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
+              sectionErrors.stories ? (
+                <SectionError message={sectionErrors.stories} onRetry={() => void refreshStories(me.id)} />
+              ) : (
+                <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
+              )
             )}
             {view === "explore" && (
-              <ExploreSearch me={me} onPosts={setPosts} onOpenProfile={openProfile} onError={setError} />
+              <ExploreSearch
+                me={me}
+                postsCount={posts.length}
+                suggestions={suggestions}
+                onPosts={setPosts}
+                onOpenProfile={openProfile}
+                onError={setError}
+                onNotice={setNotice}
+              />
             )}
+            {view === "feed" && suggestionsBlock("suggestions-mobile")}
             {busy && <Loading />}
-            {!busy && posts.length === 0 && (
+            {!busy && sectionErrors.feed && posts.length === 0 && (
+              <SectionError message={sectionErrors.feed} onRetry={() => void changeView(view)} />
+            )}
+            {!busy && !sectionErrors.feed && posts.length === 0 && view === "feed" && (
+              <Empty title="Seu feed está começando">
+                <p>Siga pessoas nas sugestões acima, descubra gente e hashtags em Explorar ou faça sua primeira publicação.</p>
+                <div className="row" style={{ flexWrap: "wrap", justifyContent: "center" }}>
+                  <button className="btn" onClick={() => navigate("explore")}><Icon name="compass" size={19} />Explorar pessoas</button>
+                  <button className="btn secondary" onClick={() => navigate("create")}>Criar publicação</button>
+                </div>
+              </Empty>
+            )}
+            {!busy && !sectionErrors.feed && posts.length === 0 && view === "explore" && (
               <Empty title="Nada por aqui ainda">
-                <p>{view === "feed" ? "Siga pessoas ou faça sua primeira publicação para movimentar seu feed." : "Quando houver publicações visíveis para você, elas aparecerão aqui."}</p>
-                <button className="btn" onClick={() => navigate("create")}>Criar publicação</button>
+                <p>Quando houver publicações visíveis para você, elas aparecerão aqui. Busque pessoas ou uma #hashtag acima.</p>
               </Empty>
             )}
             {posts.map((post) => (
@@ -507,6 +730,10 @@ export default function SocialApp() {
                 onChanged={() => void loadMainPosts(me, view)}
                 onOpenCta={openPostCta}
                 onOpenReel={(post) => { setReelStartId(post.id); void changeView("reels"); }}
+                onHashtag={(tag) => {
+                  sessionStorage.setItem("movah-explore-term", `#${tag}`);
+                  void changeView("explore");
+                }}
                 onNotice={setNotice}
                 onError={setError}
               />
@@ -541,7 +768,7 @@ export default function SocialApp() {
             onClose={() => void changeView("feed")}
             onDone={async (message) => {
               setNotice(message);
-              setStories(await loadStories(me.id));
+              void refreshStories(me.id);
               await changeView("feed");
             }}
             onError={setError}
@@ -558,6 +785,12 @@ export default function SocialApp() {
             onOpenCta={openPostCta}
             onNotice={setNotice}
             onError={setError}
+            onCreatePost={() => navigate("create")}
+            onOpenSettings={() => void changeView("settings")}
+            onHashtag={(tag) => {
+              sessionStorage.setItem("movah-explore-term", `#${tag}`);
+              void changeView("explore");
+            }}
             onMessage={async (profileId) => {
               try {
                 const { data, error: rpcError } = await getSupabase().rpc("get_or_create_direct_conversation", { other_user_id: profileId });
@@ -591,22 +824,7 @@ export default function SocialApp() {
       </main>
 
       <aside className="rightbar">
-        <section className="card panel">
-          <h2>Sugestões para seguir</h2>
-          <div className="list">
-            {suggestions.length === 0 && <p className="muted">Sem sugestões novas agora.</p>}
-            {suggestions.map((profile) => (
-              <div className="list-item" key={profile.id}>
-                <Avatar profile={profile} />
-                <button className="grow" style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }} onClick={() => openProfile(profile.id)}>
-                  <strong>@{profile.username}</strong>
-                  <div className="muted small">{profile.display_name}</div>
-                </button>
-                <button className="btn small" disabled={busy} onClick={() => void followSuggestion(profile)}><Icon name="userPlus" size={17} />Seguir</button>
-              </div>
-            ))}
-          </div>
-        </section>
+        {suggestionsBlock("suggestions-desktop")}
         <section className="card panel">
           <h2>Sua evolução</h2>
           <p className="muted">Registre fotos, peso e medidas em uma linha do tempo privada por padrão. Você escolhe o que compartilhar.</p>
@@ -716,40 +934,188 @@ function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: P
   );
 }
 
-function ExploreSearch({ me, onPosts, onOpenProfile, onError }: { me: Profile; onPosts: (posts: Post[]) => void; onOpenProfile: (id: string) => void; onError: (message: string) => void }) {
-  const [term, setTerm] = useState("");
+function ExploreSearch({
+  me, postsCount, suggestions, onPosts, onOpenProfile, onError, onNotice,
+}: {
+  me: Profile;
+  postsCount: number;
+  suggestions: Profile[];
+  onPosts: (posts: Post[]) => void;
+  onOpenProfile: (id: string) => void;
+  onError: (message: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  const [term, setTerm] = useState(() =>
+    typeof window === "undefined" ? "" : sessionStorage.getItem("movah-explore-term") ?? "");
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [hashtags, setHashtags] = useState<Array<{ name: string; count: number }>>([]);
   const [busy, setBusy] = useState(false);
+  const [searchedTerm, setSearchedTerm] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState("");
+  const seqRef = useRef(0);
+  const [suggestionOverrides, setSuggestionOverrides] = useState<Record<string, Profile>>({});
+
+  const runSearch = useCallback(async (rawTerm: string) => {
+    const clean = rawTerm.trim();
+    const seq = ++seqRef.current;
+    setBusy(true);
+    setSearchError("");
+    try {
+      const [foundPosts, foundProfiles] = await Promise.all([
+        searchPosts(me.id, clean),
+        searchProfiles(clean, me.id),
+      ]);
+      if (seqRef.current !== seq) return; // resultado velho não sobrescreve
+      onPosts(foundPosts);
+      setProfiles(foundProfiles.filter((profile) => profile.id !== me.id));
+      setSearchedTerm(clean);
+    } catch {
+      if (seqRef.current !== seq) return;
+      setSearchError("Não foi possível buscar agora. Confira sua conexão e tente de novo.");
+    } finally {
+      if (seqRef.current === seq) setBusy(false);
+    }
+  }, [me.id, onPosts]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadTrendingHashtags()
+      .then((rows) => { if (!cancelled) setHashtags(rows); })
+      .catch(() => { if (!cancelled) setHashtags([]); });
+    // Hashtag clicada numa publicação chega por aqui.
+    const pending = sessionStorage.getItem("movah-explore-term");
+    if (pending) {
+      sessionStorage.removeItem("movah-explore-term");
+      // Busca inicial ao montar; setState ocorre dentro de runSearch.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void runSearch(pending);
+    }
+    return () => { cancelled = true; };
+  }, [runSearch]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
+    await runSearch(term);
+  }
+
+  function clearSearch() {
+    seqRef.current += 1;
+    setTerm("");
+    setProfiles([]);
+    setSearchedTerm(null);
+    setSearchError("");
+    void runSearch("");
+  }
+
+  async function toggleFollow(profile: Profile, update: (next: Profile) => void) {
+    const following = profile.follow_status === "accepted" || profile.follow_status === "pending";
     try {
-      const [foundPosts, foundProfiles] = await Promise.all([searchPosts(me.id, term), searchProfiles(term)]);
-      onPosts(foundPosts);
-      setProfiles(foundProfiles.filter((p) => p.id !== me.id));
+      const supabase = getSupabase();
+      const { error } = following
+        ? await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profile.id)
+        : await supabase.from("follows").insert({
+            follower_id: me.id,
+            following_id: profile.id,
+            status: profile.is_private ? "pending" : "accepted",
+          });
+      if (error) throw error;
+      update({
+        ...profile,
+        follow_status: following ? null : profile.is_private ? "pending" : "accepted",
+      });
+      onNotice(following
+        ? `Você deixou de seguir @${profile.username}.`
+        : profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
     } catch (err) {
       onError(errorMessage(err));
-    } finally {
-      setBusy(false);
     }
   }
+
+  const personRow = (profile: Profile, update: (next: Profile) => void) => (
+    <div className="list-item" key={profile.id}>
+      <Avatar profile={profile} />
+      <button
+        className="grow"
+        style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }}
+        onClick={() => onOpenProfile(profile.id)}
+      >
+        <strong>@{profile.username}</strong>
+        <span className="muted small" style={{ display: "block" }}>
+          {profile.display_name}
+          {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}
+        </span>
+      </button>
+      {profile.is_private && <span className="badge"><Icon name="lock" size={14} />Privado</span>}
+      <button
+        type="button"
+        className={`btn small ${profile.follow_status ? "secondary" : ""}`}
+        onClick={() => void toggleFollow(profile, update)}
+      >
+        {profile.follow_status === "accepted" ? "Seguindo" : profile.follow_status === "pending" ? "Solicitado" : profile.is_private ? "Solicitar" : "Seguir"}
+      </button>
+    </div>
+  );
+
+  const showDiscovery = searchedTerm === null;
+  const nothingFound = searchedTerm !== null && searchedTerm !== "" && profiles.length === 0 && postsCount === 0 && !busy && !searchError;
+
   return (
     <section className="card searchbar">
       <h1>Explorar</h1>
       <form className="inline-form" onSubmit={submit}>
-        <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Busque pessoas, legendas ou #hashtags" />
+        <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Busque pessoas, legendas ou #hashtags" aria-label="Buscar" />
+        {term && (
+          <IconButton icon="close" label="Limpar busca" onClick={clearSearch} />
+        )}
         <IconButton icon="search" label={busy ? "Buscando" : "Buscar"} className="search-submit" type="submit" disabled={busy} />
       </form>
-      {profiles.length > 0 && (
-        <div className="list">
-          {profiles.map((profile) => (
-            <button className="list-item" key={profile.id} onClick={() => onOpenProfile(profile.id)} style={{ color: "inherit", textAlign: "left" }}>
-              <Avatar profile={profile} />
-              <span className="grow"><strong>@{profile.username}</strong><span className="muted small" style={{ display: "block" }}>{profile.display_name}{profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}</span></span>
-              {profile.is_private && <span className="badge"><Icon name="lock" size={14} />Privado</span>}
-            </button>
-          ))}
+      {searchError && (
+        <SectionError message={searchError} onRetry={() => void runSearch(term)} />
+      )}
+      {nothingFound && (
+        <div className="search-empty" role="status">
+          <p><strong>Nada encontrado para “{searchedTerm}”.</strong></p>
+          <p className="muted">Confira a escrita ou tente um nome, uma palavra da legenda ou uma #hashtag.</p>
+          <button type="button" className="btn secondary small" onClick={clearSearch}>Limpar busca</button>
         </div>
+      )}
+      {profiles.length > 0 && (
+        <>
+          <h2 className="explore-subtitle">Pessoas</h2>
+          <div className="list">
+            {profiles.map((profile) => personRow(profile, (next) =>
+              setProfiles((rows) => rows.map((row) => row.id === next.id ? next : row))))}
+          </div>
+        </>
+      )}
+      {showDiscovery && hashtags.length > 0 && (
+        <>
+          <h2 className="explore-subtitle">Hashtags em destaque</h2>
+          <div className="hashtag-chips">
+            {hashtags.map((tag) => (
+              <button
+                key={tag.name}
+                type="button"
+                className="hashtag-chip"
+                onClick={() => { setTerm(`#${tag.name}`); void runSearch(`#${tag.name}`); }}
+              >
+                #{tag.name}
+                <span className="muted small">{tag.count} {tag.count === 1 ? "publicação" : "publicações"}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {showDiscovery && suggestions.length > 0 && (
+        <>
+          <h2 className="explore-subtitle">Pessoas para seguir</h2>
+          <div className="list">
+            {suggestions.slice(0, 6).map((profile) => personRow(
+              suggestionOverrides[profile.id] ?? profile,
+              (next) => setSuggestionOverrides((current) => ({ ...current, [next.id]: next })),
+            ))}
+          </div>
+        </>
       )}
     </section>
   );
@@ -770,7 +1136,7 @@ function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; ta
       details: details || null,
     });
     setBusy(false);
-    if (error) onError(error.message);
+    if (error) onError(errorMessage(error));
     else onDone();
   }
   return (
@@ -1104,6 +1470,7 @@ function CreateView({
 
 function ProfileView({
   me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onNotice, onError, onMessage,
+  onCreatePost, onOpenSettings, onHashtag,
 }: {
   me: Profile;
   profileId: string;
@@ -1114,6 +1481,9 @@ function ProfileView({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
   onMessage: (profileId: string) => Promise<void>;
+  onCreatePost: () => void;
+  onOpenSettings: () => void;
+  onHashtag: (tag: string) => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
@@ -1125,29 +1495,52 @@ function ProfileView({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [selectedPost, setSelectedPost] = useState<Post | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [followList, setFollowList] = useState<{ kind: "followers" | "following"; rows: Profile[] } | null>(null);
+  const [followListBusy, setFollowListBusy] = useState(false);
   const isMine = profileId === me.id;
 
   const load = useCallback(async () => {
+    const supabase = getSupabase();
+    // Perfil válido continua utilizável mesmo se posts/contadores falharem.
+    let loadedProfile: Profile | null = null;
     try {
-      const supabase = getSupabase();
-      const [loadedProfile, loadedPosts, countsResult, followResult, blockResult] = await Promise.all([
-        getProfile(profileId),
-        loadProfilePosts(me.id, profileId),
-        supabase.rpc("profile_counts", { target_id: profileId }),
-        supabase.from("follows").select("status").eq("follower_id", me.id).eq("following_id", profileId).maybeSingle(),
-        supabase.from("blocks").select("blocked_id").eq("blocker_id", me.id).eq("blocked_id", profileId).maybeSingle(),
-      ]);
-      setProfile(loadedProfile);
-      setPosts(loadedPosts);
-      setCounts(countsResult.data ?? { posts: loadedPosts.length, followers: 0, following: 0 });
-      setFollowStatus((followResult.data?.status as "pending" | "accepted" | undefined) ?? "none");
-      setBlocked(Boolean(blockResult.data));
-      if (isMine) setSaved(await loadSavedPosts(me.id));
+      loadedProfile = await getProfile(profileId);
     } catch (err) {
       onError(errorMessage(err));
-    } finally {
       setLoading(false);
+      return;
     }
+    setProfile(loadedProfile);
+    if (!loadedProfile) {
+      setLoading(false);
+      return;
+    }
+    const [postsResult, countsResult, followResult, blockResult, savedResult] = await Promise.allSettled([
+      loadProfilePosts(me.id, profileId),
+      supabase.rpc("profile_counts", { target_id: profileId }),
+      supabase.from("follows").select("status").eq("follower_id", me.id).eq("following_id", profileId).maybeSingle(),
+      supabase.from("blocks").select("blocked_id").eq("blocker_id", me.id).eq("blocked_id", profileId).maybeSingle(),
+      isMine ? loadSavedPosts(me.id) : Promise.resolve([] as Post[]),
+    ]);
+    let partial = false;
+    if (postsResult.status === "fulfilled") setPosts(postsResult.value); else partial = true;
+    if (countsResult.status === "fulfilled" && !countsResult.value.error) {
+      setCounts(countsResult.value.data ?? {
+        posts: postsResult.status === "fulfilled" ? postsResult.value.length : 0,
+        followers: 0,
+        following: 0,
+      });
+    } else partial = true;
+    if (followResult.status === "fulfilled" && !followResult.value.error) {
+      setFollowStatus((followResult.value.data?.status as "pending" | "accepted" | undefined) ?? "none");
+    } else partial = true;
+    if (blockResult.status === "fulfilled" && !blockResult.value.error) {
+      setBlocked(Boolean(blockResult.value.data));
+    } else partial = true;
+    if (savedResult.status === "fulfilled") setSaved(savedResult.value); else partial = true;
+    setLoadError(partial ? "Parte do perfil não carregou agora (publicações ou contadores)." : "");
+    setLoading(false);
   }, [isMine, me.id, onError, profileId]);
 
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
@@ -1207,6 +1600,45 @@ function ProfileView({
     }
   }
 
+  const canViewFollowLists = isMine || !profile?.is_private || followStatus === "accepted";
+
+  async function openFollowList(kind: "followers" | "following") {
+    if (!profile || !canViewFollowLists) return;
+    setFollowListBusy(true);
+    try {
+      const rows = await loadFollowList(profile.id, kind, me.id);
+      setFollowList({ kind, rows });
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setFollowListBusy(false);
+    }
+  }
+
+  async function toggleFollowInList(target: Profile) {
+    const following = target.follow_status === "accepted" || target.follow_status === "pending";
+    try {
+      const supabase = getSupabase();
+      const { error } = following
+        ? await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", target.id)
+        : await supabase.from("follows").insert({
+            follower_id: me.id,
+            following_id: target.id,
+            status: target.is_private ? "pending" : "accepted",
+          });
+      if (error) throw error;
+      setFollowList((current) => current ? {
+        ...current,
+        rows: current.rows.map((row) => row.id === target.id
+          ? { ...row, follow_status: following ? null : target.is_private ? "pending" : "accepted" }
+          : row),
+      } : current);
+      onNotice(following ? `Você deixou de seguir @${target.username}.` : target.is_private ? "Solicitação enviada." : `Você começou a seguir @${target.username}.`);
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
   if (loading) return <Loading text="Carregando perfil..." />;
   if (!profile) {
     return (
@@ -1225,8 +1657,24 @@ function ProfileView({
           <span className="profile-avatar-ring"><Avatar profile={profile} /></span>
           <div className="stats">
             <span><strong>{counts.posts}</strong>publicações</span>
-            <span><strong>{counts.followers}</strong>seguidores</span>
-            <span><strong>{counts.following}</strong>seguindo</span>
+            <button
+              type="button"
+              className="stat-button"
+              disabled={!canViewFollowLists || followListBusy}
+              title={canViewFollowLists ? "Ver seguidores" : "Perfil privado: lista só para seguidores"}
+              onClick={() => void openFollowList("followers")}
+            >
+              <strong>{counts.followers}</strong>seguidores
+            </button>
+            <button
+              type="button"
+              className="stat-button"
+              disabled={!canViewFollowLists || followListBusy}
+              title={canViewFollowLists ? "Ver quem segue" : "Perfil privado: lista só para seguidores"}
+              onClick={() => void openFollowList("following")}
+            >
+              <strong>{counts.following}</strong>seguindo
+            </button>
           </div>
         </div>
         <div className="profile-identity">
@@ -1256,6 +1704,23 @@ function ProfileView({
             />
           </div>
         )}
+        {isMine && (!profile.avatar_url || !profile.bio || !profile.fitness_goal) && (
+          <div className="profile-complete">
+            <p>
+              <strong>Complete seu perfil:</strong>{" "}
+              {[
+                !profile.avatar_url ? "foto" : null,
+                !profile.bio ? "bio" : null,
+                !profile.fitness_goal ? "meta fitness" : null,
+              ].filter(Boolean).join(", ")}.
+              Perfil completo ajuda as pessoas a encontrarem você.
+            </p>
+            <button type="button" className="btn small" onClick={onOpenSettings}>
+              <Icon name="edit" size={16} />Completar agora
+            </button>
+          </div>
+        )}
+        {loadError && <SectionError message={loadError} onRetry={() => void load()} />}
         <div className="tabs icon-tabs" role="tablist" aria-label="Seções do perfil">
           <button role="tab" aria-selected={tab === "posts"} aria-label="Publicações" title="Publicações" className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}><Icon name="grid" /></button>
           {isMine && <button role="tab" aria-selected={tab === "saved"} aria-label="Salvos" title="Salvos" className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}><Icon name="bookmark" filled={tab === "saved"} /></button>}
@@ -1267,7 +1732,14 @@ function ProfileView({
         <EvolutionView me={me} profile={profile} onNotice={onNotice} onError={onError} />
       ) : visiblePosts.length === 0 ? (
         <Empty title={tab === "saved" ? "Nenhuma publicação salva" : "Nenhuma publicação ainda"}>
-          <p>{isMine ? "Suas publicações aparecerão aqui." : "Este perfil ainda não publicou nada visível para você."}</p>
+          {isMine && tab === "posts" ? (
+            <>
+              <p>Publique seu primeiro treino, foto ou vídeo curto para movimentar seu perfil.</p>
+              <button className="btn" onClick={onCreatePost}><Icon name="create" size={19} />Publicar agora</button>
+            </>
+          ) : (
+            <p>{isMine ? "Toque no marcador de uma publicação para salvá-la aqui." : "Este perfil ainda não publicou nada visível para você."}</p>
+          )}
         </Empty>
       ) : (
         <section className="grid" aria-label="Grade de publicações">
@@ -1291,6 +1763,46 @@ function ProfileView({
         </section>
       )}
 
+      {followList && (
+        <Modal
+          title={followList.kind === "followers" ? "Seguidores" : "Seguindo"}
+          onClose={() => setFollowList(null)}
+        >
+          {followList.rows.length === 0 ? (
+            <p className="muted">
+              {followList.kind === "followers"
+                ? "Nenhum seguidor ainda."
+                : "Não segue ninguém ainda."}
+            </p>
+          ) : (
+            <div className="list">
+              {followList.rows.map((row) => (
+                <div className="list-item" key={row.id}>
+                  <Avatar profile={row} />
+                  <button
+                    className="grow"
+                    style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }}
+                    onClick={() => { setFollowList(null); onOpenProfile(row.id); }}
+                  >
+                    <strong>@{row.username}</strong>
+                    <span className="muted small" style={{ display: "block" }}>{row.display_name}</span>
+                  </button>
+                  {row.id !== me.id && (
+                    <button
+                      type="button"
+                      className={`btn small ${row.follow_status ? "secondary" : ""}`}
+                      onClick={() => void toggleFollowInList(row)}
+                    >
+                      {row.follow_status === "accepted" ? "Seguindo" : row.follow_status === "pending" ? "Solicitado" : row.is_private ? "Solicitar" : "Seguir"}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Modal>
+      )}
+
       {selectedPost && (
         <Modal title="Publicação" onClose={() => setSelectedPost(null)} wide>
           <PostCard
@@ -1300,6 +1812,7 @@ function ProfileView({
             onReport={onReport}
             onChanged={() => void load()}
             onOpenCta={(post) => { setSelectedPost(null); onOpenCta(post); }}
+            onHashtag={onHashtag}
             onNotice={onNotice}
             onError={onError}
           />
@@ -1402,7 +1915,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
 
   async function changeVisibility(entry: EvolutionEntry, visibility: EvolutionEntry["visibility"]) {
     const { error } = await getSupabase().from("evolution_entries").update({ visibility }).eq("id", entry.id);
-    if (error) { onError(error.message); return; }
+    if (error) { onError(errorMessage(error)); return; }
     onNotice(visibility === "private" ? "Registro voltou a ser privado." : "Privacidade do registro atualizada.");
     await load();
   }
@@ -1411,7 +1924,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
     if (!window.confirm("Excluir este registro de evolução?")) return;
     const supabase = getSupabase();
     const { error } = await supabase.from("evolution_entries").delete().eq("id", entry.id);
-    if (error) { onError(error.message); return; }
+    if (error) { onError(errorMessage(error)); return; }
     if (entry.photo_path) await supabase.storage.from("evolution-media").remove([entry.photo_path]);
     onNotice("Registro excluído.");
     await load();
@@ -1823,7 +2336,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       lesson_id: lesson.id,
       completed_at: completed ? new Date().toISOString() : null,
     });
-    if (error) { onError(error.message); return; }
+    if (error) { onError(errorMessage(error)); return; }
     onNotice(completed ? "Aula marcada como concluída." : "Aula marcada como não concluída.");
     await load();
   }
@@ -3315,7 +3828,7 @@ function MessagesView({
     const supabase = getSupabase();
     const { error } = await supabase.from("messages").delete().eq("id", message.id);
     if (error) {
-      setLocalError(error.message);
+      setLocalError(errorMessage(error));
       return;
     }
     if (message.media_path) await supabase.storage.from("message-media").remove([message.media_path]);
@@ -3373,7 +3886,7 @@ function MessagesView({
     const { error } = await getSupabase().from("conversation_participants")
       .delete().eq("conversation_id", selected.id).eq("user_id", me.id);
     if (error) {
-      setLocalError(error.message);
+      setLocalError(errorMessage(error));
       return;
     }
     selectedIdRef.current = "";
@@ -3701,7 +4214,7 @@ function NotificationsView({
       .update({ read_at: new Date().toISOString() })
       .eq("recipient_id", me.id)
       .is("read_at", null);
-    if (error) { onError(error.message); return; }
+    if (error) { onError(errorMessage(error)); return; }
     await load();
     await onRead();
   }
@@ -3712,7 +4225,7 @@ function NotificationsView({
       ? supabase.from("follows").update({ status: "accepted" }).eq("follower_id", profile.id).eq("following_id", me.id)
       : supabase.from("follows").delete().eq("follower_id", profile.id).eq("following_id", me.id);
     const { error } = await query;
-    if (error) { onError(error.message); return; }
+    if (error) { onError(errorMessage(error)); return; }
     onNotice(accept ? `@${profile.username} agora segue você.` : "Solicitação recusada.");
     await load();
   }
@@ -3896,6 +4409,7 @@ function SettingsView({
         fitness_goal: form.fitness_goal.trim() || null,
         is_private: form.is_private,
         avatar_path: avatarPath,
+        ...(avatar ? { avatar_external_url: null } : {}),
       }).eq("id", me.id).select("*").single();
       if (error) throw error;
       const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: me.id, ...settings });
@@ -3922,7 +4436,7 @@ function SettingsView({
     setBusy(true);
     const { error } = await getSupabase().auth.updateUser({ password });
     setBusy(false);
-    if (error) onError(error.message);
+    if (error) onError(authErrorMessage(error));
     else {
       setPassword("");
       onNotice("Senha alterada.");
