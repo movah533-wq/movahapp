@@ -38,12 +38,11 @@ export function serverClients(): ServerClients | NextResponse {
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!supabaseUrl || !anonKey || supabaseUrl.includes("SEU-PROJETO")) {
-    return jsonError("Supabase não configurado no servidor. Nenhuma conta foi excluída.", 503);
+    return jsonError("A exclusão de conta está indisponível no momento. Nenhuma conta foi excluída.", 503);
   }
   if (!serviceRoleKey) {
     return jsonError(
-      "Exclusão definitiva indisponível no momento: a chave de servidor (SUPABASE_SERVICE_ROLE_KEY) " +
-        "ainda não foi configurada na hospedagem. Nenhuma conta foi excluída. " +
+      "Exclusão definitiva indisponível no momento. Nenhuma conta foi excluída. " +
         "Avise a Movah pelo canal de contato para excluir sua conta manualmente.",
       503,
     );
@@ -171,7 +170,7 @@ export async function deleteUserAccount(
   try {
     storagePaths = await collectStoragePaths(service, target);
   } catch {
-    throw new Error("Não foi possível inventariar os arquivos da conta. Nenhuma conta foi excluída.");
+    throw new Error("Não foi possível preparar a exclusão agora. Nenhuma conta foi excluída.");
   }
 
   // Auditoria sem identificar a pessoa excluída (sem username/nome).
@@ -183,7 +182,7 @@ export async function deleteUserAccount(
     details: { target_role: target.role, reason: audit.reason || null },
   });
   if (requestAuditError) {
-    throw new Error("Não foi possível registrar a auditoria. Nenhuma conta foi excluída.");
+    throw new Error("Não foi possível concluir a exclusão agora. Nenhuma conta foi excluída.");
   }
 
   const { data: anonymized, error: anonymizeError } = await service.rpc(
@@ -192,7 +191,7 @@ export async function deleteUserAccount(
   );
   if (anonymizeError) {
     throw new Error(
-      "Não foi possível anonimizar pedidos e pagamentos (função do banco ainda não aplicada?). " +
+      "Não foi possível concluir a exclusão agora. " +
         "Nenhuma conta foi excluída.",
     );
   }
@@ -204,8 +203,7 @@ export async function deleteUserAccount(
   const { data: authUser, error: authUserError } = await service.auth.admin.getUserById(target.id);
   if (authUserError && authUserError.status !== 404) {
     throw new Error(
-      "Pedidos e pagamentos já foram anonimizados, mas não foi possível consultar o usuário " +
-        "no Supabase Auth. A conta ainda existe; tente de novo ou avise a Movah.",
+      "Não foi possível concluir a exclusão agora. A conta ainda existe; tente de novo ou avise a Movah.",
     );
   }
 

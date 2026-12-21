@@ -184,17 +184,17 @@ export async function buildMyDataExport(me: Profile): Promise<{
     participantes_das_conversas: participations,
     mensagens_das_minhas_conversas: messages,
     nao_incluido: [
-      "Arquivos de foto/vídeo em si: o arquivo traz os caminhos (storage_path/photo_path/avatar_path). Baixe as mídias pelo aplicativo enquanto a conta existir.",
+      "As fotos e vídeos em si não vão neste arquivo. Baixe suas mídias pelo aplicativo enquanto a conta existir.",
       "Senha e credenciais de login: nunca são exportadas.",
-      "Notas internas da Movah sobre pedidos e evento bruto de pagamento: são registros internos da operação, não dados seus de perfil/compra (seus pedidos e pagamentos vão completos nas seções próprias).",
+      "Anotações internas da Movah sobre pedidos: seus pedidos e pagamentos vão completos nas seções próprias.",
       "Bloqueios que outras pessoas fizeram contra você: não são visíveis para a sua conta.",
-      "Curtidas/comentários em conteúdo que hoje não está mais visível para você (apagado, privado ou de conta que bloqueou você): o banco não libera a leitura.",
+      "Curtidas e comentários em conteúdo que hoje não está mais visível para você (apagado, privado ou de conta que bloqueou você).",
       "Dados de outras pessoas além do que aparece nas suas conversas, seguidores/seguindo e notificações (identificadores).",
-      "Registros internos de moderação/auditoria e cópias de segurança dos provedores.",
+      "Registros internos de moderação da Movah.",
       "Conversa e comprovante do Pix no WhatsApp e dados da sua conta Google: ficam nesses serviços, fora da Movah.",
       truncated.length
-        ? `Seções cortadas no limite de ${MAX_ROWS} registros: ${truncated.join(", ")}. Peça o restante pelo contato do encarregado na Política de Privacidade.`
-        : "Nenhuma seção foi cortada por limite de tamanho nesta exportação.",
+        ? `Algumas seções vieram incompletas nesta exportação: ${truncated.join(", ")}. Peça o restante pelo contato do encarregado na Política de Privacidade.`
+        : "Todas as seções vieram completas nesta exportação.",
     ],
     erros: errors,
   };

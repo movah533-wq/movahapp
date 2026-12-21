@@ -4890,3 +4890,26 @@ button.health-tool-card:active { transform: scale(.99); }
   .evo-compare { gap: .55rem; }
   .evo-compare-img { height: min(46dvh, 380px); }
 }
+
+/* Barra superior com fundo sólido: ao rolar, o conteúdo passa por
+   baixo sem sobrepor menu, logo, mensagem e sino. */
+@media (max-width: 1024px) {
+  .topbar {
+    top: 0; left: 0; right: 0; transform: none;
+    width: 100%; max-width: none;
+    min-height: calc(var(--mobile-topbar-h) + var(--safe-top));
+    padding: calc(var(--safe-top) + .3rem) .35rem .3rem;
+    border: 0; border-bottom: 1px solid rgba(217,70,239,.28);
+    border-radius: 0;
+    background: linear-gradient(180deg, #1d0a33 0%, #12071f 78%, #0d0518 100%);
+    backdrop-filter: none;
+    box-shadow: 0 10px 28px rgba(0,0,0,.45);
+    pointer-events: auto;
+  }
+}
+@media (min-width: 1025px) {
+  .topbar {
+    background: #140826;
+    backdrop-filter: none;
+  }
+}

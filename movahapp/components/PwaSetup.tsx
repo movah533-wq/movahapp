@@ -328,7 +328,7 @@ function usePushState(meId: string) {
       }
       const result = data as { ok?: boolean; sent?: number } | null;
       if (!result?.ok || result.sent !== 1) {
-        return { ok: false, message: "O servidor não confirmou o envio do teste. Tente de novo." };
+        return { ok: false, message: "Não foi possível confirmar o teste agora. Tente de novo." };
       }
       return {
         ok: true,

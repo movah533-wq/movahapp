@@ -205,7 +205,7 @@ export function AdminDashboard({
   if (!data) {
     return (
       <Empty title="Dashboard indisponível">
-        <p>{loadError || "Não foi possível carregar os dados reais do dashboard."}</p>
+        <p>{loadError || "Não foi possível carregar os números agora."}</p>
         <button className="btn" onClick={() => void load()}>Tentar novamente</button>
       </Empty>
     );
@@ -216,7 +216,7 @@ export function AdminDashboard({
     <div className="list admin-dashboard">
       <section className="card panel admin-dashboard-head">
         <div className="grow">
-          <span className="badge official-badge">Dados reais do Supabase</span>
+          <span className="badge official-badge">Dados da Movah</span>
           <h2>Dashboard da Movah</h2>
           <p className="muted">
             Usuários, conteúdo, programas, loja, Pix manual e alertas operacionais em um só lugar.

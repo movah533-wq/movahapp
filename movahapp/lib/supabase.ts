@@ -14,7 +14,7 @@ let client: SupabaseClient | null = null;
 export function getSupabase(): SupabaseClient {
   if (!isSupabaseConfigured || !supabaseUrl || !supabaseAnonKey) {
     throw new Error(
-      "Supabase não configurado. Preencha NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY em .env.local.",
+      "A Movah ainda não está pronta para entrar. Tente de novo mais tarde.",
     );
   }
   if (!client) {

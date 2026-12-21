@@ -75,13 +75,9 @@ export function optimizationSummary(results: OptimizeResult[]): string | null {
 
 /** Junta a mensagem de sucesso com o resumo de economia e avisos honestos. */
 export function withOptimizationNotice(base: string, results: OptimizeResult[]): string {
-  const parts = [base];
-  const summary = optimizationSummary(results);
-  if (summary) parts.push(summary);
-  for (const note of new Set(results.map((item) => item.note).filter(Boolean))) {
-    parts.push(note as string);
-  }
-  return parts.join(" ");
+  // Bastidor não vai pra tela: a pessoa só vê a confirmação do que fez.
+  void results;
+  return base;
 }
 
 function renamedFile(file: File, blob: Blob, extension: string, type: string): File {
@@ -344,10 +340,10 @@ async function reencodeVideo(
         : 0;
       if (percent !== lastPercent) {
         lastPercent = percent;
-        options.onProgress?.({ percent, label: `Otimizando vídeo… ${percent}%` });
+        options.onProgress?.({ percent, label: `Preparando vídeo… ${percent}%` });
       }
     }, 250);
-    options.onProgress?.({ percent: 0, label: "Otimizando vídeo… 0%" });
+    options.onProgress?.({ percent: 0, label: "Preparando vídeo… 0%" });
 
     await new Promise<void>((resolve, reject) => {
       const timeout = window.setTimeout(
@@ -376,7 +372,7 @@ async function reencodeVideo(
     draw();
     if (recorder.state !== "inactive") recorder.stop();
     await stopped;
-    options.onProgress?.({ percent: 100, label: "Vídeo otimizado." });
+    options.onProgress?.({ percent: 100, label: "Vídeo pronto." });
 
     const type = (recorder.mimeType || mimeType || "video/webm").split(";")[0];
     const blob = new Blob(chunks, { type });

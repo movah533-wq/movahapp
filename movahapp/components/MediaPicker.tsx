@@ -148,11 +148,11 @@ export function CameraCapture({
       if (token !== startTokenRef.current) return;
       const name = err instanceof DOMException ? err.name : "";
       if (name === "NotAllowedError" || name === "SecurityError") {
-        setError("A permissão da câmera foi negada. Libere a câmera nas configurações do navegador ou use a câmera do aparelho/galeria abaixo.");
+        setError("A permissão da câmera foi negada. Libere a câmera nas configurações do aparelho ou use a galeria abaixo.");
       } else if (name === "NotFoundError" || name === "OverconstrainedError") {
         setError("Não encontrei uma câmera disponível neste aparelho. Você pode usar a galeria abaixo.");
       } else {
-        setError("Este navegador não conseguiu abrir a câmera dentro da Movah. Use a câmera do aparelho ou a galeria abaixo.");
+        setError("Não foi possível abrir a câmera aqui. Use a câmera do aparelho ou a galeria abaixo.");
       }
     } finally {
       if (token === startTokenRef.current) setStarting(false);
@@ -205,7 +205,7 @@ export function CameraCapture({
     canvas.height = Math.round(video.videoHeight * scale);
     const context = canvas.getContext("2d");
     if (!context) {
-      setError("Não foi possível capturar a foto neste navegador.");
+      setError("Não foi possível capturar a foto agora. Tente de novo.");
       return;
     }
     if (facingMode === "user") {
@@ -237,7 +237,7 @@ export function CameraCapture({
       return;
     }
     if (typeof MediaRecorder === "undefined") {
-      setError("Este navegador não grava vídeo dentro da página. Use o botão “Câmera do aparelho” abaixo.");
+      setError("Não foi possível gravar vídeo aqui. Use o botão “Câmera do aparelho” abaixo.");
       return;
     }
     try {
@@ -266,7 +266,7 @@ export function CameraCapture({
       recorder.onerror = () => {
         clearTimer();
         setRecording(false);
-        setError("A gravação foi interrompida pelo navegador. Tente novamente ou use a câmera do aparelho.");
+        setError("A gravação foi interrompida. Tente novamente ou use a câmera do aparelho.");
       };
       recorder.onstop = () => {
         clearTimer();
@@ -300,7 +300,7 @@ export function CameraCapture({
         });
       }, 250);
     } catch {
-      setError("Não foi possível iniciar a gravação neste navegador. Use a câmera do aparelho abaixo.");
+      setError("Não foi possível iniciar a gravação agora. Use a câmera do aparelho abaixo.");
     }
   }
 

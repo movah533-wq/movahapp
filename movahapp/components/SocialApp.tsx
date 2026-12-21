@@ -1383,7 +1383,7 @@ function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: P
           <span className="small">@{story.author?.username}</span>
         </button>
       ))}
-      {grouped.length === 0 && !ownStory && <p className="muted">Nenhum story ativo. Toque no + pra publicar o primeiro.</p>}
+      {grouped.length === 0 && !ownStory && <p className="muted">Nenhum story ativo. Publique o primeiro no +.</p>}
     </section>
   );
 }
@@ -2072,7 +2072,7 @@ function CreateView({
       const isVideo = file.type.startsWith("video/");
       if (!isPhoto && !isVideo) { onError(`“${file.name}” não é foto nem vídeo.`); continue; }
       if (mode === "reel" && !isVideo) { onError("Vídeo curto precisa ser um vídeo."); continue; }
-      if (file.size > maxSizeMb * 1024 * 1024) { onError(`“${file.name}” passa de ${maxSizeMb} MB.`); continue; }
+      if (file.size > maxSizeMb * 1024 * 1024) { onError(`“${file.name}” é grande demais. Escolha um arquivo menor.`); continue; }
       valid.push(file);
     }
     if (!valid.length) return;
@@ -2096,7 +2096,7 @@ function CreateView({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!files.length) { onError("Selecione pelo menos uma foto ou vídeo."); return; }
-    if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("Vídeo curto precisa ser um arquivo de vídeo."); return; }
+    if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("Vídeo curto precisa ser um vídeo."); return; }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -2359,7 +2359,7 @@ function CreateView({
               />
             )}
             <button type="submit" className="btn create-publish-btn" disabled={busy}>
-              {optimizing ? "Otimizando…" : busy ? "Publicando…" : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
+              {optimizing ? "Preparando…" : busy ? "Publicando…" : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
             </button>
           </footer>
         </form>
@@ -2712,7 +2712,7 @@ function ProfileView({
               <button className="btn" onClick={onCreatePost}><Icon name="create" size={19} />Publicar agora</button>
             </>
           ) : (
-            <p>{isMine ? "Toque no marcador de uma publicação para salvá-la aqui." : "Este perfil ainda não publicou nada visível para você."}</p>
+            <p>{isMine ? "As publicações que você salvar aparecem aqui." : "Este perfil ainda não publicou nada visível para você."}</p>
           )}
         </Empty>
       ) : (
@@ -2876,9 +2876,9 @@ function ProfileView({
 type EvoScale = "week" | "month" | "year";
 
 const EVO_SCALES: Array<{ key: EvoScale; label: string; current: string; hint: string }> = [
-  { key: "week", label: "Semana", current: "esta semana", hint: "Uma foto por semana na linha, pra economizar seus dados. Toque pra ver inteira." },
-  { key: "month", label: "Mês", current: "este mês", hint: "Uma foto por mês na linha, pra economizar seus dados. Toque pra ver inteira." },
-  { key: "year", label: "Ano", current: "este ano", hint: "Uma foto por ano na linha, pra economizar seus dados. Toque pra ver inteira." },
+  { key: "week", label: "Semana", current: "esta semana", hint: "Monte sua linha do tempo: fotos, pesos e medidas da sua evolução, semana a semana." },
+  { key: "month", label: "Mês", current: "este mês", hint: "Monte sua linha do tempo: fotos, pesos e medidas da sua evolução, mês a mês." },
+  { key: "year", label: "Ano", current: "este ano", hint: "Monte sua linha do tempo: fotos, pesos e medidas da sua evolução, ano a ano." },
 ];
 
 function evoParseDate(value: string): Date {
@@ -5701,7 +5701,7 @@ function MessagesView({
     const mediaToRemove = typeof data === "string" && data ? data : null;
     if (mediaToRemove) {
       const { error: storageError } = await supabase.storage.from("message-media").remove([mediaToRemove]);
-      if (storageError) setLocalError("A mensagem foi apagada, mas o arquivo não saiu do armazenamento agora. Ele não aparece mais na conversa.");
+      if (storageError) setLocalError("Mensagem apagada. Ela não aparece mais na conversa.");
     }
     const deletedAt = new Date().toISOString();
     setMessages((current) => current.map((row) => {

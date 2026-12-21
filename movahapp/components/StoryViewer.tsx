@@ -244,11 +244,8 @@ export default function StoryViewer({
       const message = detail?.message ?? (err instanceof Error ? err.message : "");
       const code = detail?.code ?? "";
       if (typeof console !== "undefined") console.error("story_likes:", code, message);
-      onError(
-        /story_likes|schema cache|does not exist|permission denied/i.test(message) || code === "42501" || code === "PGRST205"
-          ? "Curtir story precisa do SQL de correção no Supabase (movah-stories-curtidas-correcao.sql)."
-          : "Não foi possível curtir o story agora. Tente de novo.",
-      );
+      void code;
+      onError("Não foi possível curtir o story agora. Tente de novo.");
     } finally {
       setLikeBusy(false);
     }

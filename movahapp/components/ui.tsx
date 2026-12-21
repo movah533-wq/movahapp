@@ -181,7 +181,7 @@ export function MediaOptimizeProgress({
       <div className="media-optimize-row">
         <span>{label}</span>
         <button type="button" className="btn secondary small" onClick={onCancel}>
-          Cancelar e enviar original
+          Pular e enviar
         </button>
       </div>
       <div

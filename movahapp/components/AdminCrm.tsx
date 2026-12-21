@@ -166,7 +166,7 @@ export function AdminSalesKanban({
               ? order.items.map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")
               : "Pedido da loja"),
           code: payment.request_code ?? order?.request_code ?? payment.id.slice(0, 8),
-          buyerLabel: payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado",
+          buyerLabel: payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)",
           expiresAt,
           overdue: column === "waiting" && Boolean(expiresAt) && new Date(expiresAt!).getTime() <= now,
           waitingLong: column === "waiting" && now - new Date(payment.created_at).getTime() > 24 * 3_600_000,

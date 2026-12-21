@@ -811,15 +811,10 @@ export default function AdminPanel({
         <Modal title={`Excluir @${deletingUser.username} definitivamente`} onClose={() => setDeletingUser(null)} wide>
           <form className="form" onSubmit={deleteUser}>
             <div className="error">
-              Esta ação exclui a conta do Supabase Auth e os dados relacionados em cascata:
-              perfil, publicações, stories, mensagens, evolução, matrículas e carrinho.
-              Pedidos, pagamentos, programas, produtos e auditoria comerciais são preservados
-              de forma anonimizada quando existirem. Não há desfazer.
+              Esta ação exclui a conta e tudo dela: perfil, publicações, stories,
+              mensagens, evolução, matrículas e carrinho. Pedidos e pagamentos ficam
+              guardados sem identificar a pessoa, como a lei pede. Não há desfazer.
             </div>
-            <p className="muted">
-              A exclusão só funciona com <code>SUPABASE_SERVICE_ROLE_KEY</code> configurada
-              somente no servidor. Se ela não estiver configurada, nada será excluído.
-            </p>
             <label>
               Digite exatamente <strong>{deletingUser.username}</strong> para confirmar
               <input
@@ -975,7 +970,7 @@ function AdminMobileDashboard({
               <div className="grow">
                 <strong className="purchase-code">{payment.request_code}</strong>
                 <div className="muted small">
-                  {payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado"}
+                  {payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)"}
                   {payment.program ? ` · ${payment.program.title}` : " · Pedido da loja"}
                   {" · "}{timeAgo(payment.created_at)}
                   {payment.buyer_paid_reported_at
@@ -1147,7 +1142,7 @@ function AdminOfficialPosts({
       return;
     }
     if (form.post_type === "reel" && files.some((file) => !file.type.startsWith("video/"))) {
-      onError("Vídeo curto oficial precisa ser um arquivo de vídeo.");
+      onError("Vídeo curto oficial precisa ser um vídeo.");
       return;
     }
     if (form.promotion_starts_at && form.promotion_ends_at
@@ -2003,7 +1998,7 @@ function AdminOrders({
               <span className="badge">{orderLabels[selected.status] ?? selected.status}</span>
               <span className="badge">{fulfillmentLabels[selected.fulfillment_status ?? "not_started"]}</span>
               <span className="muted small">
-                {selected.buyer ? `@${selected.buyer.username}` : "Comprador excluído/anonimizado"} · {formatDate(selected.created_at)}
+                {selected.buyer ? `@${selected.buyer.username}` : "Comprador (conta excluída)"} · {formatDate(selected.created_at)}
                 {selected.expires_at && selected.status === "pending_payment"
                   ? ` · expira ${formatDate(selected.expires_at)}`
                   : ""}
@@ -2424,7 +2419,7 @@ function AdminOrders({
                     </span>
                   )}
                   <div className="muted small">
-                    {payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado"}
+                    {payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)"}
                     {payment.program ? ` · Programa: ${payment.program.title}` : ""}
                     {order ? ` · Loja: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}` : ""}
                     {" · "}{formatDate(payment.created_at)}
@@ -2471,7 +2466,7 @@ function AdminOrders({
               <div className="grow">
                 <strong>{order.request_code ?? `Pedido ${order.id.slice(0, 8)}`}</strong>
                 <div className="muted small">
-                  {order.buyer ? `@${order.buyer.username}` : "Comprador excluído/anonimizado"}
+                  {order.buyer ? `@${order.buyer.username}` : "Comprador (conta excluída)"}
                   {" · "}{orderLabels[order.status] ?? order.status}
                   {" · "}{fulfillmentLabels[order.fulfillment_status ?? "not_started"]}
                   {" · "}{formatDate(order.created_at)}
@@ -2496,7 +2491,7 @@ function AdminOrders({
                   {" · "}{purchaseStatusLabel(payment)}
                 </strong>
                 <div className="muted small">
-                  {payment.buyer ? `@${payment.buyer.username}` : "Pagador excluído/anonimizado"}
+                  {payment.buyer ? `@${payment.buyer.username}` : "Pagador (conta excluída)"}
                   {payment.program ? ` · Programa: ${payment.program.title}` : ""}
                   {payment.request_code ? ` · ${payment.request_code}` : ` · ${payment.provider_payment_id}`}
                   {" · "}{formatDate(payment.created_at)}

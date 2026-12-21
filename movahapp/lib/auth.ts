@@ -96,7 +96,7 @@ export function authErrorMessage(err: unknown, fallback = "Não foi possível co
     return "Novos cadastros estão pausados no momento. Tente de novo mais tarde.";
   }
   if (/network|failed to fetch|fetch failed|timeout|timed out/.test(text)) {
-    return "Sem conexão com o servidor agora. Confira sua internet e tente de novo.";
+    return "Sem conexão agora. Confira sua internet e tente de novo.";
   }
   if (/duplicate key|profiles_username|unique constraint/.test(text)) {
     return "Este nome de usuário já está em uso. Escolha outro e tente de novo.";
