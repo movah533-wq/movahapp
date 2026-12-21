@@ -32,6 +32,7 @@ import {
   loadExplorePage,
   loadFeedPage,
   loadFollowList,
+  loadGoalChips,
   loadMessagesPage,
   loadNotifications,
   loadPostById,
@@ -229,7 +230,7 @@ export default function SocialApp() {
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
   const [postsHasMore, setPostsHasMore] = useState(false);
   const [loadingMorePosts, setLoadingMorePosts] = useState(false);
-  const [postsSource, setPostsSource] = useState<{ kind: "feed" | "explore" | "reels" | "search"; term?: string }>({ kind: "feed" });
+  const [postsSource, setPostsSource] = useState<{ kind: "feed" | "explore" | "reels" | "search"; term?: string; goal?: string | null }>({ kind: "feed" });
   const [focusPostId, setFocusPostId] = useState<string | null>(null);
   const [focusComments, setFocusComments] = useState(false);
   const postsCursorRef = useRef<string | null>(null);
@@ -324,7 +325,7 @@ export default function SocialApp() {
       const page = postsSource.kind === "feed"
         ? await loadFeedPage(me.id, cursor)
         : postsSource.kind === "explore"
-          ? await loadExplorePage(me.id, cursor)
+          ? await loadExplorePage(me.id, cursor, 20, postsSource.goal ?? null)
           : postsSource.kind === "reels"
             ? await loadReelsPage(me.id, cursor)
             : await searchPostsPage(me.id, postsSource.term ?? "", cursor);
@@ -336,16 +337,33 @@ export default function SocialApp() {
     }
   }, [applyPostsPage, loadingMorePosts, me, postsHasMore, postsSource]);
 
-  /** Atualiza só uma publicação da lista (sem recarregar o feed todo). */
-  const refreshSinglePost = useCallback(async (postId: string) => {
+  /** Filtro por meta do Explorar: recarrega a grade só com autores daquela meta. */
+  const applyExploreGoal = useCallback(async (goal: string | null) => {
     if (!me) return;
+    setPostsSource({ kind: "explore", goal });
+    setBusy(true);
+    try {
+      applyPostsPage(await loadExplorePage(me.id, null, 20, goal), false);
+      setSectionErrors((current) => ({ ...current, feed: undefined }));
+    } catch {
+      setSectionErrors((current) => ({ ...current, feed: "Não foi possível carregar as publicações agora." }));
+    } finally {
+      setBusy(false);
+    }
+  }, [applyPostsPage, me]);
+
+  /** Atualiza só uma publicação da lista (sem recarregar o feed todo). */
+  const refreshSinglePost = useCallback(async (postId: string): Promise<Post | null> => {
+    if (!me) return null;
     try {
       const fresh = await loadPostById(me.id, postId);
       setPosts((current) => fresh
         ? current.map((post) => (post.id === postId ? fresh : post))
         : current.filter((post) => post.id !== postId));
+      return fresh;
     } catch {
       // Mantém o que já está na tela.
+      return null;
     }
   }, [me]);
 
@@ -921,30 +939,46 @@ export default function SocialApp() {
         {notice && <div className="toast" role="status">{notice}</div>}
         {me.is_suspended && <div className="error">Sua conta está suspensa pela moderação. Você pode consultar seu perfil, mas não publicar ou interagir.</div>}
 
-        {(view === "feed" || view === "explore") && (
+        {view === "explore" && (
+          sectionErrors.feed && posts.length === 0 && !busy ? (
+            <SectionError message={sectionErrors.feed} onRetry={() => void changeView("explore")} />
+          ) : (
+            <ExploreView
+              me={me}
+              posts={posts}
+              busy={busy}
+              hasMore={postsHasMore}
+              loadingMore={loadingMorePosts}
+              loadMoreRef={(element) => { loadMoreSentinelRef.current = element; }}
+              onLoadMore={() => void loadMorePosts()}
+              suggestions={suggestions}
+              onSearchPage={(page, term) => {
+                setPostsSource(term ? { kind: "search", term } : { kind: "explore" });
+                applyPostsPage(page, false);
+              }}
+              onGoalFilter={(goal) => void applyExploreGoal(goal)}
+              onOpenProfile={openProfile}
+              onOpenReel={(post) => { setReelStartId(post.id); void changeView("reels"); }}
+              onOpenProgram={(id) => { setCtaProgramId(id); setCtaProductId(null); void changeView("programs"); }}
+              onOpenProduct={(id) => { setCtaProductId(id); setCtaProgramId(null); void changeView("shop"); }}
+              onCreate={() => navigate("create")}
+              onReport={(type, id) => setReportTarget({ type, id })}
+              onRefreshPost={refreshSinglePost}
+              onOpenCta={openPostCta}
+              onError={setError}
+              onNotice={setNotice}
+            />
+          )
+        )}
+
+        {view === "feed" && (
           <>
-            {view === "feed" && (
-              sectionErrors.stories ? (
-                <SectionError message={sectionErrors.stories} onRetry={() => void refreshStories(me.id)} />
-              ) : (
-                <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
-              )
+            {sectionErrors.stories ? (
+              <SectionError message={sectionErrors.stories} onRetry={() => void refreshStories(me.id)} />
+            ) : (
+              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
-            {view === "explore" && (
-              <ExploreSearch
-                me={me}
-                postsCount={posts.length}
-                suggestions={suggestions}
-                onSearchPage={(page, term) => {
-                  setPostsSource(term ? { kind: "search", term } : { kind: "explore" });
-                  applyPostsPage(page, false);
-                }}
-                onOpenProfile={openProfile}
-                onError={setError}
-                onNotice={setNotice}
-              />
-            )}
-            {view === "feed" && suggestionsBlock("suggestions-mobile")}
+            {suggestionsBlock("suggestions-mobile")}
             {busy && posts.length === 0 && (
               <div className="skeleton-list" aria-label="Carregando publicações">
                 {[0, 1].map((item) => (
@@ -959,18 +993,13 @@ export default function SocialApp() {
             {!busy && sectionErrors.feed && posts.length === 0 && (
               <SectionError message={sectionErrors.feed} onRetry={() => void changeView(view)} />
             )}
-            {!busy && !sectionErrors.feed && posts.length === 0 && view === "feed" && (
+            {!busy && !sectionErrors.feed && posts.length === 0 && (
               <Empty title="Seu feed está começando">
                 <p>Siga pessoas nas sugestões acima, descubra gente e hashtags em Explorar ou faça sua primeira publicação.</p>
                 <div className="row" style={{ flexWrap: "wrap", justifyContent: "center" }}>
                   <button className="btn" onClick={() => navigate("explore")}><Icon name="compass" size={19} />Explorar pessoas</button>
                   <button className="btn secondary" onClick={() => navigate("create")}>Criar publicação</button>
                 </div>
-              </Empty>
-            )}
-            {!busy && !sectionErrors.feed && posts.length === 0 && view === "explore" && (
-              <Empty title="Nada por aqui ainda">
-                <p>Quando houver publicações visíveis para você, elas aparecerão aqui. Busque pessoas ou uma #hashtag acima.</p>
               </Empty>
             )}
             {posts.map((post) => (
@@ -1145,7 +1174,7 @@ export default function SocialApp() {
       </main>
 
       <aside className="rightbar">
-        {suggestionsBlock("suggestions-desktop")}
+        {view !== "explore" && suggestionsBlock("suggestions-desktop")}
         <section className="card panel">
           <h2>Sua evolução</h2>
           <p className="muted">Registre fotos, peso e medidas em uma linha do tempo privada por padrão. Você escolhe o que compartilhar.</p>
@@ -1260,38 +1289,76 @@ function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: P
   );
 }
 
-function ExploreSearch({
-  me, postsCount, suggestions, onSearchPage, onOpenProfile, onError, onNotice,
+type ExploreTab = "all" | "people" | "posts" | "hashtags";
+
+/** Mistura autores na grade pra mesma pessoa não repetir em sequência,
+ * mantendo a ordem geral (oficial/recência) o máximo possível. */
+function mixAuthors(posts: Post[]): Post[] {
+  const remaining = [...posts];
+  const result: Post[] = [];
+  while (remaining.length) {
+    const lastAuthor = result[result.length - 1]?.author_id;
+    const index = remaining.findIndex((post) => post.author_id !== lastAuthor);
+    result.push(remaining.splice(index === -1 ? 0 : index, 1)[0]);
+  }
+  return result;
+}
+
+function ExploreView({
+  me, posts, busy, hasMore, loadingMore, loadMoreRef, onLoadMore,
+  suggestions, onSearchPage, onGoalFilter, onOpenProfile, onOpenReel,
+  onOpenProgram, onOpenProduct, onCreate, onReport, onRefreshPost,
+  onOpenCta, onError, onNotice,
 }: {
   me: Profile;
-  postsCount: number;
+  posts: Post[];
+  busy: boolean;
+  hasMore: boolean;
+  loadingMore: boolean;
+  loadMoreRef: (element: HTMLDivElement | null) => void;
+  onLoadMore: () => void;
   suggestions: Profile[];
   onSearchPage: (page: Page<Post>, term: string) => void;
+  onGoalFilter: (goal: string | null) => void;
   onOpenProfile: (id: string) => void;
+  onOpenReel: (post: Post) => void;
+  onOpenProgram: (id: string) => void;
+  onOpenProduct: (id: string) => void;
+  onCreate: () => void;
+  onReport: (type: string, id: string) => void;
+  onRefreshPost: (id: string) => Promise<Post | null>;
+  onOpenCta: (post: Post) => void;
   onError: (message: string) => void;
   onNotice: (message: string) => void;
 }) {
   const [term, setTerm] = useState(() =>
     typeof window === "undefined" ? "" : sessionStorage.getItem("movah-explore-term") ?? "");
+  const [tab, setTab] = useState<ExploreTab>("all");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [hashtags, setHashtags] = useState<Array<{ name: string; count: number }>>([]);
-  const [busy, setBusy] = useState(false);
+  const [goals, setGoals] = useState<Array<{ goal: string; count: number }>>([]);
+  const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
+  const [reels, setReels] = useState<Post[]>([]);
+  const [programs, setPrograms] = useState<TrainingProgram[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [searchBusy, setSearchBusy] = useState(false);
   const [searchedTerm, setSearchedTerm] = useState<string | null>(null);
   const [searchError, setSearchError] = useState("");
+  const [selectedPost, setSelectedPost] = useState<Post | null>(null);
+  const [overrides, setOverrides] = useState<Record<string, Profile>>({});
   const seqRef = useRef(0);
-  const [suggestionOverrides, setSuggestionOverrides] = useState<Record<string, Profile>>({});
 
   const runSearch = useCallback(async (rawTerm: string) => {
     const clean = rawTerm.trim();
     const seq = ++seqRef.current;
-    setBusy(true);
+    setSearchBusy(true);
     setSearchError("");
     try {
       const [foundPage, foundProfiles] = await Promise.all([
         searchPostsPage(me.id, clean),
         searchProfiles(clean, me.id),
       ]);
-      if (seqRef.current !== seq) return; // resultado velho não sobrescreve
+      if (seqRef.current !== seq) return;
       onSearchPage(foundPage, clean);
       setProfiles(foundProfiles.filter((profile) => profile.id !== me.id));
       setSearchedTerm(clean);
@@ -1299,51 +1366,86 @@ function ExploreSearch({
       if (seqRef.current !== seq) return;
       setSearchError("Não foi possível buscar agora. Confira sua conexão e tente de novo.");
     } finally {
-      if (seqRef.current === seq) setBusy(false);
+      if (seqRef.current === seq) setSearchBusy(false);
     }
   }, [me.id, onSearchPage]);
 
+  // Seções de descoberta: cada uma só aparece com conteúdo real.
   useEffect(() => {
     let cancelled = false;
-    void loadTrendingHashtags()
-      .then((rows) => { if (!cancelled) setHashtags(rows); })
-      .catch(() => { if (!cancelled) setHashtags([]); });
-    // Hashtag clicada numa publicação chega por aqui.
+    void Promise.allSettled([
+      loadTrendingHashtags(50),
+      loadGoalChips(me.id),
+      loadReelsPage(me.id, null, 12, true),
+      loadPrograms(me.id),
+      loadProducts(),
+    ]).then(([tags, goalRows, reelPage, programRows, productRows]) => {
+      if (cancelled) return;
+      if (tags.status === "fulfilled") setHashtags(tags.value);
+      if (goalRows.status === "fulfilled") setGoals(goalRows.value);
+      if (reelPage.status === "fulfilled") setReels(reelPage.value.items);
+      if (programRows.status === "fulfilled") {
+        setPrograms(programRows.value.filter((program) => program.status === "published"));
+      }
+      if (productRows.status === "fulfilled") {
+        setProducts(productRows.value.filter((product) => product.status === "active"));
+      }
+    });
     const pending = sessionStorage.getItem("movah-explore-term");
     if (pending) {
       sessionStorage.removeItem("movah-explore-term");
-      // Busca inicial ao montar; setState ocorre dentro de runSearch.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void runSearch(pending);
     }
     return () => { cancelled = true; };
-  }, [runSearch]);
+  }, [me.id, runSearch]);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    await runSearch(term);
-  }
-
-  // Busca enquanto digita: ninguém precisa apertar Enter pra achar
-  // uma pessoa. O seqRef em runSearch descarta resultado velho.
+  // Busca enquanto digita, sem precisar apertar Enter.
   const termRef = useRef(term);
   useEffect(() => {
     if (termRef.current === term) return;
     termRef.current = term;
-    const timer = window.setTimeout(() => { void runSearch(term); }, 350);
+    const timer = window.setTimeout(() => {
+      if (term.trim()) {
+        setSelectedGoal(null);
+        void runSearch(term);
+      } else {
+        seqRef.current += 1;
+        setProfiles([]);
+        setSearchedTerm(null);
+        setTab("all");
+        onGoalFilter(selectedGoal);
+      }
+    }, 350);
     return () => window.clearTimeout(timer);
-  }, [term, runSearch]);
+  }, [term, runSearch, onGoalFilter, selectedGoal]);
 
   function clearSearch() {
     seqRef.current += 1;
+    termRef.current = "";
     setTerm("");
     setProfiles([]);
     setSearchedTerm(null);
+    setTab("all");
     setSearchError("");
-    void runSearch("");
+    onGoalFilter(selectedGoal);
   }
 
-  async function toggleFollow(profile: Profile, update: (next: Profile) => void) {
+  function pickHashtag(name: string) {
+    const next = `#${name}`;
+    termRef.current = next;
+    setTerm(next);
+    setTab("posts");
+    setSelectedGoal(null);
+    void runSearch(next);
+  }
+
+  function pickGoal(goal: string | null) {
+    setSelectedGoal(goal);
+    onGoalFilter(goal);
+  }
+
+  async function toggleFollow(profile: Profile) {
     const following = profile.follow_status === "accepted" || profile.follow_status === "pending";
     try {
       const supabase = getSupabase();
@@ -1355,10 +1457,12 @@ function ExploreSearch({
             status: profile.is_private ? "pending" : "accepted",
           });
       if (error) throw error;
-      update({
+      const next = {
         ...profile,
-        follow_status: following ? null : profile.is_private ? "pending" : "accepted",
-      });
+        follow_status: following ? null : profile.is_private ? "pending" as const : "accepted" as const,
+      };
+      setOverrides((current) => ({ ...current, [profile.id]: next }));
+      setProfiles((rows) => rows.map((row) => (row.id === profile.id ? next : row)));
       onNotice(following
         ? `Você deixou de seguir @${profile.username}.`
         : profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
@@ -1367,16 +1471,20 @@ function ExploreSearch({
     }
   }
 
-  const personRow = (profile: Profile, update: (next: Profile) => void) => (
+  const followLabel = (profile: Profile) =>
+    profile.follow_status === "accepted" ? "Seguindo"
+      : profile.follow_status === "pending" ? "Solicitado"
+        : profile.is_private ? "Solicitar" : "Seguir";
+
+  const personRow = (profile: Profile) => (
     <div className="list-item" key={profile.id}>
       <Avatar profile={profile} />
       <button
-        className="grow"
-        style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }}
+        className="grow explore-person-main"
         onClick={() => onOpenProfile(profile.id)}
       >
         <strong>@{profile.username}</strong>
-        <span className="muted small" style={{ display: "block" }}>
+        <span className="muted small">
           {profile.display_name}
           {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}
         </span>
@@ -1385,29 +1493,113 @@ function ExploreSearch({
       <button
         type="button"
         className={`btn small ${profile.follow_status ? "secondary" : ""}`}
-        onClick={() => void toggleFollow(profile, update)}
+        onClick={() => void toggleFollow(profile)}
       >
-        {profile.follow_status === "accepted" ? "Seguindo" : profile.follow_status === "pending" ? "Solicitado" : profile.is_private ? "Solicitar" : "Seguir"}
+        {followLabel(profile)}
       </button>
     </div>
   );
 
-  const showDiscovery = searchedTerm === null;
-  const nothingFound = searchedTerm !== null && searchedTerm !== "" && profiles.length === 0 && postsCount === 0 && !busy && !searchError;
+  const gridTile = (post: Post) => {
+    const media = post.media?.[0];
+    const official = post.is_official;
+    return (
+      <button
+        type="button"
+        className="grid-item explore-tile"
+        key={post.id}
+        aria-label={post.post_type === "reel"
+          ? `Abrir vídeo curto de @${post.author?.username ?? "usuário"}`
+          : `Abrir publicação de @${post.author?.username ?? "usuário"}`}
+        onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
+      >
+        {media?.url ? (
+          media.media_type === "video"
+            ? <video src={media.url} muted playsInline preload="metadata" />
+            : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt={post.caption || "Publicação"} transformWidth={540} width={540} height={540} />
+        ) : (
+          <span className="explore-tile-text">{post.caption || `@${post.author?.username ?? ""}`}</span>
+        )}
+        {official && <span className="explore-tile-official">Oficial Movah</span>}
+        {post.post_type === "reel" ? (
+          <span className="explore-tile-play"><Icon name="play" filled /></span>
+        ) : (post.media?.length ?? 0) > 1 ? (
+          <span className="grid-item-badge"><Icon name="gallery" /></span>
+        ) : null}
+        <span className="grid-item-meta"><Icon name="heart" filled />{post.likes_count ?? 0}</span>
+      </button>
+    );
+  };
+
+  const renderGrid = (list: Post[]) => (
+    <section className="grid explore-grid" aria-label="Grade de descoberta">
+      {mixAuthors(list).map(gridTile)}
+    </section>
+  );
+
+  const searching = searchedTerm !== null && searchedTerm !== "";
+  const cleanTag = (searchedTerm ?? "").replace(/^#/, "").toLowerCase();
+  const matchingTags = searching
+    ? hashtags.filter((tag) => tag.name.toLowerCase().includes(cleanTag))
+    : [];
+  // Hashtag só vira seção com volume de verdade, nunca "em destaque" com 1 uso.
+  const discoveryTags = hashtags.filter((tag) => tag.count >= 2);
+  const showTags = discoveryTags.length >= 3;
+  const peopleWithGoals = goals.reduce((sum, row) => sum + row.count, 0);
+  const showGoals = peopleWithGoals >= 2;
+  const suggestionCards = suggestions
+    .map((profile) => overrides[profile.id] ?? profile)
+    .filter((profile) => !selectedGoal
+      || (profile.fitness_goal ?? "").trim().toLowerCase() === selectedGoal.trim().toLowerCase());
+  const officialItems = [
+    ...programs.map((program) => ({ kind: "program" as const, program })),
+    ...products.map((product) => ({ kind: "product" as const, product })),
+  ];
+  const nothingFound = searching && !searchBusy && !searchError
+    && profiles.length === 0 && posts.length === 0 && matchingTags.length === 0;
 
   return (
-    <section className="card searchbar">
-      <h1>Explorar</h1>
-      <form className="inline-form" onSubmit={submit}>
-        <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Busque pessoas, legendas ou #hashtags" aria-label="Buscar" />
-        {term && (
-          <IconButton icon="close" label="Limpar busca" onClick={clearSearch} />
-        )}
-        <IconButton icon="search" label={busy ? "Buscando" : "Buscar"} className="search-submit" type="submit" disabled={busy} />
+    <div className="explore-view">
+      <form
+        className="explore-search"
+        role="search"
+        onSubmit={(event) => { event.preventDefault(); void runSearch(term); }}
+      >
+        <Icon name="search" size={20} />
+        <input
+          value={term}
+          onChange={(event) => setTerm(event.target.value)}
+          placeholder="Buscar pessoas, publicações ou #hashtags"
+          aria-label="Buscar no Explorar"
+          type="search"
+        />
+        {term && <IconButton icon="close" label="Limpar busca" onClick={clearSearch} />}
       </form>
-      {searchError && (
-        <SectionError message={searchError} onRetry={() => void runSearch(term)} />
+
+      {searching && (
+        <div className="explore-tabs" role="tablist" aria-label="Resultados da busca">
+          {([
+            ["all", "Tudo"],
+            ["people", "Pessoas"],
+            ["posts", "Publicações"],
+            ["hashtags", "#Hashtags"],
+          ] as Array<[ExploreTab, string]>).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              className={tab === value ? "active" : ""}
+              onClick={() => setTab(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       )}
+
+      {searchError && <SectionError message={searchError} onRetry={() => void runSearch(term)} />}
+
       {nothingFound && (
         <div className="search-empty" role="status">
           <p><strong>Nada encontrado para “{searchedTerm}”.</strong></p>
@@ -1415,45 +1607,226 @@ function ExploreSearch({
           <button type="button" className="btn secondary small" onClick={clearSearch}>Limpar busca</button>
         </div>
       )}
-      {profiles.length > 0 && (
-        <>
-          <h2 className="explore-subtitle">Pessoas</h2>
-          <div className="list">
-            {profiles.map((profile) => personRow(profile, (next) =>
-              setProfiles((rows) => rows.map((row) => row.id === next.id ? next : row))))}
-          </div>
-        </>
+
+      {!searching && showGoals && (
+        <div className="goal-chips explore-goals" aria-label="Filtrar por meta">
+          <button
+            type="button"
+            className={`goal-chip ${selectedGoal === null ? "active" : ""}`}
+            onClick={() => pickGoal(null)}
+          >
+            Todas as metas
+          </button>
+          {goals.map((row) => (
+            <button
+              key={row.goal}
+              type="button"
+              className={`goal-chip ${selectedGoal === row.goal ? "active" : ""}`}
+              aria-pressed={selectedGoal === row.goal}
+              onClick={() => pickGoal(selectedGoal === row.goal ? null : row.goal)}
+            >
+              {row.goal}
+              <span className="muted small">{row.count}</span>
+            </button>
+          ))}
+        </div>
       )}
-      {showDiscovery && hashtags.length > 0 && (
-        <>
-          <h2 className="explore-subtitle">Hashtags em destaque</h2>
+
+      {!searching && suggestionCards.length > 0 && (
+        <section aria-label="Pessoas para seguir">
+          <h2 className="explore-section-title">Pessoas pra seguir</h2>
+          <div className="explore-people-rail">
+            {suggestionCards.map((profile) => (
+              <article className="explore-person-card" key={profile.id}>
+                <button type="button" className="explore-person-open" onClick={() => onOpenProfile(profile.id)}>
+                  <Avatar profile={profile} />
+                  <strong>@{profile.username}</strong>
+                  <span className="muted small">{profile.display_name}</span>
+                  {profile.fitness_goal && <span className="badge">{profile.fitness_goal}</span>}
+                  {profile.suggestion_reason && <span className="muted small">{profile.suggestion_reason}</span>}
+                </button>
+                <button
+                  type="button"
+                  className={`btn small ${profile.follow_status ? "secondary" : ""}`}
+                  onClick={() => void toggleFollow(profile)}
+                >
+                  {followLabel(profile)}
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!searching && reels.length > 0 && (
+        <section aria-label="Vídeos curtos">
+          <h2 className="explore-section-title">Vídeos curtos</h2>
+          <div className="explore-reels-rail">
+            {reels.map((post) => {
+              const media = post.media?.[0];
+              return (
+                <button
+                  type="button"
+                  className="explore-reel-tile"
+                  key={post.id}
+                  aria-label={`Abrir vídeo curto de @${post.author?.username ?? "usuário"}`}
+                  onClick={() => onOpenReel(post)}
+                >
+                  {media?.url && <video src={media.url} muted playsInline preload="metadata" />}
+                  <span className="explore-tile-play"><Icon name="play" filled /></span>
+                  <span className="explore-reel-author">@{post.author?.username}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {!searching && showTags && (
+        <section aria-label="Assuntos">
+          <h2 className="explore-section-title">Assuntos</h2>
           <div className="hashtag-chips">
-            {hashtags.map((tag) => (
-              <button
-                key={tag.name}
-                type="button"
-                className="hashtag-chip"
-                onClick={() => { setTerm(`#${tag.name}`); void runSearch(`#${tag.name}`); }}
-              >
+            {discoveryTags.map((tag) => (
+              <button key={tag.name} type="button" className="hashtag-chip" onClick={() => pickHashtag(tag.name)}>
+                #{tag.name}
+                <span className="muted small">{tag.count} publicações</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!searching && officialItems.length > 0 && (
+        <section aria-label="Da Movah pra você">
+          <h2 className="explore-section-title">Da Movah pra você</h2>
+          <div className="explore-official-rail">
+            {officialItems.map((item) => item.kind === "program" ? (
+              <article className="explore-official-card" key={`program-${item.program.id}`}>
+                <div className="explore-official-cover">
+                  {item.program.cover_url
+                    ? <SignedImage bucket="program-media" path={item.program.cover_path} url={item.program.cover_url} alt={item.program.title} transformWidth={540} width={540} height={360} />
+                    : <span>MOVAH</span>}
+                </div>
+                <span className="badge green">Oficial Movah · Programa</span>
+                <strong>{item.program.title}</strong>
+                <span className="price">
+                  {item.program.price_cents === 0 ? "Gratuito" : formatMoney(item.program.price_cents, item.program.currency)}
+                </span>
+                <button type="button" className="btn small" onClick={() => onOpenProgram(item.program.id)}>
+                  <Icon name="eye" size={17} />Ver programa
+                </button>
+              </article>
+            ) : (
+              <article className="explore-official-card" key={`product-${item.product.id}`}>
+                <div className="explore-official-cover">
+                  {item.product.images?.[0]?.url
+                    ? <SignedImage bucket="product-media" path={item.product.images[0].storage_path} url={item.product.images[0].url} alt={item.product.images[0].alt_text || item.product.name} transformWidth={540} width={540} height={360} />
+                    : <span>MOVAH</span>}
+                </div>
+                <span className="badge green">Oficial Movah · Loja</span>
+                <strong>{item.product.name}</strong>
+                <span className="price">{formatMoney(item.product.price_cents, item.product.currency)}</span>
+                <button type="button" className="btn small" onClick={() => onOpenProduct(item.product.id)}>
+                  <Icon name="eye" size={17} />Ver produto
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {searching && (tab === "all" || tab === "people") && profiles.length > 0 && (
+        <section aria-label="Pessoas encontradas">
+          <h2 className="explore-section-title">Pessoas</h2>
+          <div className="list">
+            {(tab === "all" ? profiles.slice(0, 5) : profiles).map(personRow)}
+          </div>
+        </section>
+      )}
+      {searching && tab === "people" && profiles.length === 0 && !searchBusy && (
+        <p className="muted" role="status">Nenhuma pessoa encontrada para “{searchedTerm}”.</p>
+      )}
+
+      {searching && (tab === "all" || tab === "hashtags") && matchingTags.length > 0 && (
+        <section aria-label="Hashtags encontradas">
+          <h2 className="explore-section-title">#Hashtags</h2>
+          <div className="hashtag-chips">
+            {matchingTags.map((tag) => (
+              <button key={tag.name} type="button" className="hashtag-chip" onClick={() => pickHashtag(tag.name)}>
                 #{tag.name}
                 <span className="muted small">{tag.count} {tag.count === 1 ? "publicação" : "publicações"}</span>
               </button>
             ))}
           </div>
-        </>
+        </section>
       )}
-      {showDiscovery && suggestions.length > 0 && (
+      {searching && tab === "hashtags" && matchingTags.length === 0 && !searchBusy && (
+        <p className="muted" role="status">Nenhuma hashtag encontrada para “{searchedTerm}”.</p>
+      )}
+
+      {(!searching || tab === "all" || tab === "posts") && (
         <>
-          <h2 className="explore-subtitle">Pessoas para seguir</h2>
-          <div className="list">
-            {suggestions.slice(0, 6).map((profile) => personRow(
-              suggestionOverrides[profile.id] ?? profile,
-              (next) => setSuggestionOverrides((current) => ({ ...current, [next.id]: next })),
-            ))}
-          </div>
+          {busy && posts.length === 0 ? (
+            <div className="grid explore-grid" aria-label="Carregando descoberta">
+              {Array.from({ length: 9 }).map((_, index) => (
+                <div className="grid-item explore-skeleton" key={index} aria-hidden="true" />
+              ))}
+            </div>
+          ) : posts.length > 0 ? (
+            <>
+              {!searching && <h2 className="explore-section-title">Descobrir</h2>}
+              {searching && tab === "all" && <h2 className="explore-section-title">Publicações</h2>}
+              {renderGrid(posts)}
+            </>
+          ) : !searching && !busy ? (
+            <Empty title={selectedGoal ? "Nada nessa meta ainda" : "Nada por aqui ainda"}>
+              <p>
+                {selectedGoal
+                  ? `Quem tem a meta “${selectedGoal}” ainda não publicou nada visível.`
+                  : "Quando outras pessoas publicarem, as fotos e vídeos aparecem aqui. Que tal publicar o seu treino?"}
+              </p>
+              <div className="row" style={{ flexWrap: "wrap", justifyContent: "center" }}>
+                {selectedGoal
+                  ? <button type="button" className="btn secondary" onClick={() => pickGoal(null)}>Ver todas as metas</button>
+                  : <button type="button" className="btn" onClick={onCreate}><Icon name="create" size={19} />Criar publicação</button>}
+              </div>
+            </Empty>
+          ) : searching && tab === "posts" && !searchBusy ? (
+            <p className="muted" role="status">Nenhuma publicação encontrada para “{searchedTerm}”.</p>
+          ) : null}
+
+          {hasMore && posts.length > 0 && (
+            <div ref={loadMoreRef} className="load-more-row">
+              <button type="button" className="btn secondary" disabled={loadingMore} onClick={onLoadMore}>
+                {loadingMore ? "Carregando..." : "Carregar mais"}
+              </button>
+            </div>
+          )}
+          {!hasMore && posts.length > 0 && !busy && (
+            <p className="muted load-more-end">Você viu tudo por aqui.</p>
+          )}
         </>
       )}
-    </section>
+
+      {selectedPost && (
+        <Modal title="Publicação" onClose={() => setSelectedPost(null)} wide>
+          <PostCard
+            post={selectedPost}
+            me={me}
+            onOpenProfile={(id) => { setSelectedPost(null); onOpenProfile(id); }}
+            onReport={onReport}
+            onChanged={() => {
+              void onRefreshPost(selectedPost.id).then((fresh) => setSelectedPost(fresh));
+            }}
+            onOpenCta={(post) => { setSelectedPost(null); onOpenCta(post); }}
+            onOpenReel={(post) => { setSelectedPost(null); onOpenReel(post); }}
+            onHashtag={(tag) => { setSelectedPost(null); pickHashtag(tag); }}
+            onNotice={onNotice}
+            onError={onError}
+          />
+        </Modal>
+      )}
+    </div>
   );
 }
 

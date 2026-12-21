@@ -314,11 +314,31 @@ export async function loadFeedPage(meId: string, cursor: string | null = null, l
   );
 }
 
-export async function loadExplorePage(meId: string, cursor: string | null = null, limit = 20): Promise<Page<Post>> {
+export async function loadExplorePage(
+  meId: string,
+  cursor: string | null = null,
+  limit = 20,
+  goal: string | null = null,
+): Promise<Page<Post>> {
+  // Descoberta é gente nova: as próprias publicações ficam fora.
+  // Com meta escolhida, só autores com aquela meta real no perfil.
+  let goalAuthorIds: string[] | null = null;
+  if (goal) {
+    const { data, error } = await getSupabase()
+      .from("profiles").select("id").eq("fitness_goal", goal).neq("id", meId);
+    throwIfError(error);
+    goalAuthorIds = ((data ?? []) as Array<{ id: string }>).map((row) => row.id);
+    if (!goalAuthorIds.length) return { items: [], hasMore: false, nextCursor: null };
+  }
+  const scope = (q: PostsQuery) => {
+    let query = q.neq("author_id", meId);
+    if (goalAuthorIds) query = query.in("author_id", goalAuthorIds);
+    return query;
+  };
   const cursors = decodeCursors(cursor);
   const [all, official] = await Promise.all([
-    postsSourcePage(meId, cursors.all ?? null, limit, (q) => q),
-    postsSourcePage(meId, cursors.official ?? null, limit, officialApply()),
+    postsSourcePage(meId, cursors.all ?? null, limit, scope),
+    postsSourcePage(meId, cursors.official ?? null, limit, (q) => scope(officialApply()(q))),
   ]);
   official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
   all.posts = dropFutureOfficial(all.posts);
@@ -333,11 +353,22 @@ export async function loadExplorePage(meId: string, cursor: string | null = null
   );
 }
 
-export async function loadReelsPage(meId: string, cursor: string | null = null, limit = 10): Promise<Page<Post>> {
+export async function loadReelsPage(
+  meId: string,
+  cursor: string | null = null,
+  limit = 10,
+  excludeOwn = false,
+): Promise<Page<Post>> {
   const cursors = decodeCursors(cursor);
   const [all, official] = await Promise.all([
-    postsSourcePage(meId, cursors.all ?? null, limit, (q) => q.eq("post_type", "reel")),
-    postsSourcePage(meId, cursors.official ?? null, limit, officialApply("reel")),
+    postsSourcePage(meId, cursors.all ?? null, limit, (q) => {
+      const query = q.eq("post_type", "reel");
+      return excludeOwn ? query.neq("author_id", meId) : query;
+    }),
+    postsSourcePage(meId, cursors.official ?? null, limit, (q) => {
+      const query = officialApply("reel")(q);
+      return excludeOwn ? query.neq("author_id", meId) : query;
+    }),
   ]);
   official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
   all.posts = dropFutureOfficial(all.posts);
@@ -416,14 +447,15 @@ export async function searchPostsPage(
   const cursors = decodeCursors(cursor);
   const { data: hashtag } = await getSupabase().from("hashtags").select("id").eq("name", clean).maybeSingle();
   const captionSource = postsSourcePage(meId, cursors.caption ?? null, limit, (q) =>
-    q.ilike("caption", `%${escapeIlike(term.trim())}%`),
+    q.neq("author_id", meId).ilike("caption", `%${escapeIlike(term.trim())}%`),
   );
   const hashtagSource = hashtag?.id
     ? postsSourcePage(meId, cursors.hashtag ?? null, limit, (q) =>
         // Join interno: só publicações com a hashtag, já paginadas.
         (q as unknown as { select: (columns: string) => PostsQuery })
           .select("*, post_hashtags!inner(hashtag_id)")
-          .eq("post_hashtags.hashtag_id", hashtag.id) as PostsQuery,
+          .eq("post_hashtags.hashtag_id", hashtag.id)
+          .neq("author_id", meId) as PostsQuery,
       )
     : Promise.resolve<PostsSourcePage>({ posts: [], hasMore: false });
   const [caption, tagged] = await Promise.all([captionSource, hashtagSource]);
@@ -634,6 +666,28 @@ export async function loadTrendingHashtags(limit = 10): Promise<Array<{ name: st
   return ((tags ?? []) as Array<{ id: string; name: string }>)
     .map((tag) => ({ name: tag.name, count: counts.get(tag.id) ?? 0 }))
     .sort((a, b) => b.count - a.count);
+}
+
+/** Metas reais cadastradas nos perfis (sem inventar categoria):
+ * nome como a pessoa escreveu + quantas pessoas têm aquela meta. */
+export async function loadGoalChips(meId: string): Promise<Array<{ goal: string; count: number }>> {
+  const { data, error } = await getSupabase()
+    .from("profiles")
+    .select("fitness_goal")
+    .neq("id", meId)
+    .not("fitness_goal", "is", null)
+    .limit(500);
+  throwIfError(error);
+  const counts = new Map<string, { goal: string; count: number }>();
+  for (const row of (data ?? []) as Array<{ fitness_goal: string | null }>) {
+    const goal = (row.fitness_goal ?? "").trim();
+    if (!goal) continue;
+    const key = normalizeGoal(goal);
+    const current = counts.get(key);
+    if (current) current.count += 1;
+    else counts.set(key, { goal, count: 1 });
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.goal.localeCompare(b.goal, "pt-BR"));
 }
 
 /** Seguidores/seguindo de um perfil (só aceitos). Quem chama decide se
