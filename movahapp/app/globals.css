@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #050308;
   --bg-2: #0d0618;
   --card: #160a26;
@@ -25,7 +26,10 @@ input, textarea, select {
   color: var(--text); padding: .82rem 1rem; outline: none;
 }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(168,85,247,.16); }
-select option { color: #160a26; }
+select { background-color: #1a0b2e; }
+select option, select optgroup { background-color: #1d0b33; color: #fbf7ff; }
+select option:checked { background-color: #7c3aed; color: #ffffff; }
+select option:disabled { color: #9d8bb5; }
 label { display: grid; gap: .45rem; color: var(--muted); font-size: .92rem; font-weight: 650; }
 .btn {
   border: 0; border-radius: 999px; padding: .78rem 1.1rem; font-weight: 800;
@@ -6386,4 +6390,115 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .shell { transition: none; }
+}
+
+/* Passos do cadastro guiado (desafio, programa, produto, anúncio):
+   atual destacado na identidade, seguintes legíveis, feito com ✓. */
+.admin-ux-steps { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 1rem 0; padding: 0; }
+.admin-ux-step { flex: 1 1 150px; min-width: 0; }
+.admin-ux-step button {
+  width: 100%; min-height: 46px; display: flex; align-items: center; gap: .55rem;
+  padding: .6rem .8rem; border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(255,255,255,.04); color: #e9ddf7; font-weight: 650; text-align: left;
+}
+.admin-ux-step button:disabled { opacity: 1; cursor: default; color: #cbb9e2; }
+.admin-ux-step button:not(:disabled):hover { border-color: rgba(217,70,239,.55); }
+.admin-ux-step-num {
+  flex: 0 0 auto; width: 26px; height: 26px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--line); background: rgba(255,255,255,.06);
+  color: #e9ddf7; font-size: .85rem; font-weight: 800;
+}
+.admin-ux-step.is-current button, .admin-ux-step.admin-ux-step-active button {
+  background: linear-gradient(135deg, rgba(124,58,237,.45), rgba(217,70,239,.35) 55%, rgba(249,115,22,.3));
+  border-color: rgba(217,70,239,.7); color: #ffffff;
+}
+.admin-ux-step.is-current .admin-ux-step-num, .admin-ux-step.admin-ux-step-active .admin-ux-step-num {
+  background: linear-gradient(135deg, #7c3aed, #d946ef 55%, #f97316); border-color: transparent; color: #fff;
+}
+.admin-ux-step.is-done button, .admin-ux-step.admin-ux-step-done button {
+  border-color: rgba(52,211,153,.55); color: #d9fbe9;
+}
+.admin-ux-step.is-done .admin-ux-step-num, .admin-ux-step.admin-ux-step-done .admin-ux-step-num {
+  background: #34d399; border-color: transparent; color: #052e1b;
+}
+/* Setinha do submenu no menu lateral do Admin. */
+.admin-nav-chevron { flex: 0 0 auto; color: var(--muted); font-size: 1.05rem; line-height: 1; transition: transform .18s ease; }
+.admin-nav-chevron.open { transform: rotate(90deg); }
+
+/* ===== Menu lateral no computador: logo com respiro, ícone sem texto
+   e recolhido vira trilho estreito só de ícones (app e Admin). ===== */
+.sidebar { padding-top: 1.5rem; }
+.sidebar-head { display: flex; align-items: center; gap: .5rem; padding: .35rem .35rem .85rem; }
+.sidebar-head .brand-logo-button { flex: 1 1 auto; min-width: 0; }
+.sidebar .brand-logo { width: auto; max-width: 215px; height: 72px; }
+.sidebar-toggle {
+  flex: 0 0 auto; width: 42px; height: 42px; min-height: 42px; padding: 0;
+  display: grid; place-items: center; border-radius: 10px;
+}
+.admin-sidebar { padding-top: 1.6rem; }
+.admin-brand { padding: .35rem .35rem 1.1rem; }
+.admin-brand-logo { width: auto; max-width: 230px; height: 76px; }
+@media (min-width: 1025px) {
+  .shell.shell-collapsed { grid-template-columns: 82px minmax(0, 920px) 320px; }
+  .shell.shell-messages.shell-collapsed { grid-template-columns: 82px minmax(0, 1fr) 308px; }
+  .shell.shell-collapsed .sidebar { display: flex; align-items: center; padding-inline: .45rem; }
+  .shell.shell-collapsed .sidebar-head { flex-direction: column; padding-inline: 0; }
+  .shell.shell-collapsed .sidebar .brand-logo { width: 58px; height: 58px; }
+  .shell.shell-collapsed .nav-section-title,
+  .shell.shell-collapsed .nav-item-main > span,
+  .shell.shell-collapsed .sidebar-profile .grow,
+  .shell.shell-collapsed .sidebar-signout span { display: none; }
+  .shell.shell-collapsed .nav button { justify-content: center; padding: .68rem .4rem; position: relative; }
+  .shell.shell-collapsed .nav button .badge { position: absolute; top: 2px; right: 2px; }
+  .shell.shell-collapsed .sidebar-signout { width: 48px; padding: .6rem 0; justify-content: center; }
+  .shell.shell-collapsed .sidebar-profile { justify-content: center; }
+}
+@media (min-width: 1025px) and (max-width: 1180px) {
+  .shell.shell-collapsed { grid-template-columns: 82px minmax(0, 920px); }
+}
+@media (min-width: 901px) {
+  .admin-shell.admin-shell-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .admin-shell-collapsed .admin-sidebar { align-items: center; padding-inline: .55rem; }
+  .admin-shell-collapsed .admin-brand { justify-items: center; padding-inline: 0; }
+  .admin-shell-collapsed .admin-brand-logo { width: 58px; height: 58px; }
+  .admin-shell-collapsed .admin-brand strong,
+  .admin-shell-collapsed .admin-brand span,
+  .admin-shell-collapsed .admin-nav-group-title,
+  .admin-shell-collapsed .admin-nav button .grow,
+  .admin-shell-collapsed .admin-nav-chevron,
+  .admin-shell-collapsed .admin-submenu,
+  .admin-shell-collapsed .admin-sidebar-footer .grow { display: none; }
+  .admin-shell-collapsed .admin-nav { width: 100%; }
+  .admin-shell-collapsed .admin-nav button { justify-content: center; padding: .78rem .4rem; position: relative; }
+  .admin-shell-collapsed .admin-nav-badge { position: absolute; top: 2px; right: 2px; }
+  .admin-shell-collapsed .admin-sidebar-footer { align-items: center; }
+  .admin-shell-collapsed .admin-sidebar-footer .row { justify-content: center; }
+}
+
+/* Admin no computador sem toolbar: barrinhas e criar novo moram no
+   menu lateral; no conteúdo, só título simples e busca da tela. */
+.admin-brand-row { display: flex; align-items: center; gap: .5rem; }
+.admin-brand-row .admin-brand-logo { flex: 1 1 auto; min-width: 0; }
+.admin-sidebar-toggle { flex: 0 0 auto; }
+.admin-brand .admin-create-menu { position: relative; }
+.admin-brand .admin-create-menu summary {
+  width: 100%; min-height: 42px; display: flex; align-items: center; justify-content: center; gap: .45rem;
+  border: 1px solid rgba(217,70,239,.45); border-radius: 10px; cursor: pointer; list-style: none;
+  background: linear-gradient(90deg, rgba(124,58,237,.35), rgba(217,70,239,.25), rgba(249,115,22,.25));
+  color: #fff; font-weight: 850;
+}
+.admin-brand .admin-create-menu summary::-webkit-details-marker { display: none; }
+.admin-brand .admin-create-menu summary::after { content: "Criar novo"; }
+.admin-brand .admin-create-menu summary svg { width: 19px; height: 19px; }
+.admin-brand .admin-create-menu .admin-more-actions-menu { left: 0; right: 0; top: calc(100% + .4rem); }
+.admin-content-head {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+  padding: .35rem 0 .9rem;
+}
+.admin-content-head h1 { margin: 0; font-size: 1.45rem; letter-spacing: -.02em; }
+.admin-content-search { margin-left: auto; width: min(420px, 100%); }
+@media (min-width: 901px) {
+  .admin-shell-collapsed .admin-brand-row { flex-direction: column; }
+  .admin-shell-collapsed .admin-brand .admin-create-menu summary::after { content: ""; }
+  .admin-shell-collapsed .admin-brand .admin-create-menu .admin-more-actions-menu { left: 0; right: auto; min-width: 210px; }
 }

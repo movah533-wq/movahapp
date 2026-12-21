@@ -79,7 +79,7 @@ function AdminUxSteps({ steps, step, onStep }: { steps: string[]; step: number; 
       {steps.map((label, index) => (
         <li key={label} className={`admin-ux-step${index === step ? " admin-ux-step-active" : ""}${index < step ? " admin-ux-step-done" : ""}`}>
           <button type="button" disabled={index > step} onClick={() => onStep(index)} aria-current={index === step ? "step" : undefined}>
-            {index + 1}. {label}
+            <span className="admin-ux-step-num" aria-hidden="true">{index < step ? "✓" : index + 1}</span> {label}
           </button>
         </li>
       ))}
@@ -830,23 +830,7 @@ export default function AdminPanel({
               </p>
             </div>
             {!isMobile && (
-            <div className="row" style={{ flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className={tab === "crm" ? "btn small" : "btn secondary small"}
-                onClick={() => setTab("crm")}
-              >
-                Kanban CRM
-              </button>
-              <button
-                type="button"
-                className={tab === "orders" ? "btn small" : "btn secondary small"}
-                onClick={() => setTab("orders")}
-              >
-                Pedidos e configurações
-              </button>
               <button className="btn secondary small" onClick={exportOrdersCsv}>Exportar planilha</button>
-            </div>
             )}
           </div>
           <AdminOrders
@@ -2496,21 +2480,6 @@ function AdminOrders({
 
   return (
     <div className="list">
-      <nav className="admin-orders-subnav" aria-label="Submenus de Pedidos e Pix">
-        {ORDERS_SUBMENUS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={submenu === item.id ? "active" : ""}
-            aria-current={submenu === item.id ? "page" : undefined}
-            onClick={() => onSubmenuChange?.(item.id)}
-          >
-            {item.label}
-            {item.id === "pix" && missingPixRecipient && <span className="admin-submenu-alert" aria-label="Falta o nome do recebedor do Pix">!</span>}
-            {item.id === "lei" && missingLegal.length > 0 && <span className="admin-submenu-alert" aria-label="Identidade do vendedor incompleta">!</span>}
-          </button>
-        ))}
-      </nav>
 
       {submenu === "pedidos" && (missingPixRecipient || missingLegal.length > 0) && (
         <div className="notice" role="alert">

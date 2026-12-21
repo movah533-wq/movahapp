@@ -331,7 +331,7 @@ export default function AdminChallenges({
                   disabled={number > step && !titleOk}
                   onClick={() => setStep(number)}
                 >
-                  <span>{number}</span> {label}
+                  <span className="admin-ux-step-num" aria-hidden="true">{step > number ? "✓" : number}</span> {label}
                 </button>
               </li>
             );

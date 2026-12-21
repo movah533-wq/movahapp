@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 /**
  * Ações secundárias do Admin agrupadas num dropdown "Mais ações",
@@ -14,8 +14,36 @@ export default function AdminMoreActions({
   label?: string;
   children: ReactNode;
 }) {
+  const ref = useRef<HTMLDetailsElement | null>(null);
+
+  // Um dropdown aberto por vez: clicar fora ou Esc fecha.
+  useEffect(() => {
+    function onPointerDown(event: PointerEvent) {
+      const el = ref.current;
+      if (el?.open && event.target instanceof Node && !el.contains(event.target)) el.open = false;
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && ref.current?.open) ref.current.open = false;
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   return (
-    <details className="admin-more-actions">
+    <details
+      ref={ref}
+      className="admin-more-actions"
+      onToggle={(event) => {
+        if (!event.currentTarget.open) return;
+        document
+          .querySelectorAll<HTMLDetailsElement>("details.admin-more-actions[open]")
+          .forEach((other) => { if (other !== event.currentTarget) other.open = false; });
+      }}
+    >
       <summary
         className="admin-tool-btn"
         aria-haspopup="menu"

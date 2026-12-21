@@ -281,9 +281,6 @@ export function AdminDashboard({
               entra na receita.
             </p>
           </div>
-          <button type="button" className="btn secondary small" onClick={() => onNavigate("crm")}>
-            Abrir Kanban CRM
-          </button>
         </div>
         {kpis.manual_pix_requests_period_count === undefined ? (
           <div className="notice">

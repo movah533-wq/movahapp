@@ -194,6 +194,9 @@ export default function AdminPage() {
   const [denied, setDenied] = useState("");
   const [section, setSection] = useState<AdminSection>("dashboard");
   const [ordersSubmenu, setOrdersSubmenu] = useState<OrdersSubmenu>("pedidos");
+  // Submenu de Pedidos e Pix: abre ao tocar no item e fecha ao tocar
+  // em outro item do menu, fora dele ou com Esc.
+  const [ordersSubmenuOpen, setOrdersSubmenuOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -236,6 +239,7 @@ export default function AdminPage() {
   const changeSection = useCallback((next: AdminSection, submenu: OrdersSubmenu = "pedidos") => {
     setSection(next);
     if (next === "orders") setOrdersSubmenu(submenu);
+    else setOrdersSubmenuOpen(false);
     setGlobalQuery("");
     setMenuOpen(false);
     setMobileSearchOpen(false);
@@ -308,8 +312,11 @@ export default function AdminPage() {
             : "content";
         setSection(initial);
         const requestedSub = new URLSearchParams(window.location.search).get("sub") as OrdersSubmenu | null;
-        if (initial === "orders" && requestedSub && ORDERS_SUBMENUS.some((item) => item.id === requestedSub)) {
-          setOrdersSubmenu(requestedSub);
+        if (initial === "orders") {
+          setOrdersSubmenuOpen(true);
+          if (requestedSub && ORDERS_SUBMENUS.some((item) => item.id === requestedSub)) {
+            setOrdersSubmenu(requestedSub);
+          }
         }
       } catch (err) {
         if (!cancelled) setDenied(errorMessage(err));
@@ -328,6 +335,43 @@ export default function AdminPage() {
   const currentSubmenu = effectiveSection === "orders"
     ? ORDERS_SUBMENUS.find((item) => item.id === ordersSubmenu)
     : undefined;
+  const handleNavClick = (id: AdminSection) => {
+    if (id === "orders") {
+      if (effectiveSection === "orders" && ordersSubmenuOpen) {
+        setOrdersSubmenuOpen(false);
+        return;
+      }
+      setOrdersSubmenuOpen(true);
+      changeSection("orders", ordersSubmenu);
+      return;
+    }
+    changeSection(id);
+  };
+
+  // Submenu/dropdown aberto fecha ao clicar fora ou com Esc.
+  useEffect(() => {
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target instanceof Element ? event.target : null;
+      if (ordersSubmenuOpen && !target?.closest("[data-orders-nav]")) setOrdersSubmenuOpen(false);
+      document
+        .querySelectorAll<HTMLDetailsElement>("details.admin-more-actions[open]")
+        .forEach((el) => { if (!target || !el.contains(target)) el.open = false; });
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOrdersSubmenuOpen(false);
+      document
+        .querySelectorAll<HTMLDetailsElement>("details.admin-more-actions[open]")
+        .forEach((el) => { el.open = false; });
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [ordersSubmenuOpen]);
+
   useEffect(() => {
     if (effectiveSection === section) return;
     const url = new URL(window.location.href);
@@ -471,7 +515,7 @@ export default function AdminPage() {
           type="button"
           className={effectiveSection === "orders" && ordersSubmenu === item.id ? "active" : ""}
           aria-current={effectiveSection === "orders" && ordersSubmenu === item.id ? "page" : undefined}
-          onClick={() => changeSection("orders", item.id)}
+          onClick={() => { changeSection("orders", item.id); if (isMobile) setOrdersSubmenuOpen(false); }}
         >
           <span className="grow">{item.label}</span>
           {item.id === "pedidos" && navBadge("orders")}
@@ -500,19 +544,57 @@ export default function AdminPage() {
   return (
     <ConsentGate me={me}>
     <div className={`admin-shell${isMobile ? " admin-shell-mobile" : ""}${!isMobile && sidebarCollapsed ? " admin-shell-collapsed" : ""}`}>
-      {!isMobile && !sidebarCollapsed && (
+      {!isMobile && (
       <aside className="admin-sidebar" aria-label="Navegação administrativa">
         <div className="admin-brand">
-          <MovahLogo className="admin-brand-logo" />
+          <div className="admin-brand-row">
+            <MovahLogo className="admin-brand-logo" markOnly={sidebarCollapsed} />
+            <button
+              type="button"
+              className="admin-tool-btn admin-sidebar-toggle"
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+              title={sidebarCollapsed ? "Expandir menu" : "Recolher menu"}
+              onClick={toggleSidebar}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
+          </div>
           <div>
             <strong>Admin Movah</strong>
             <span>{isAdmin ? "Controle total da plataforma" : "Moderação autorizada"}</span>
           </div>
+                {isAdmin && (
+                  <details className="admin-more-actions admin-create-menu">
+                    <summary className="admin-tool-btn" aria-haspopup="menu" aria-label="Criar novo" title="Criar novo">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                    </summary>
+                    <div
+                      className="admin-more-actions-menu"
+                      role="menu"
+                      onClick={(event) => {
+                        const details = event.currentTarget.closest("details");
+                        if (details) details.open = false;
+                      }}
+                    >
+                      {SHORTCUTS.map((shortcut) => (
+                        <button
+                          key={shortcut.section}
+                          type="button"
+                          className="btn secondary small"
+                          onClick={() => openNew(shortcut.section)}
+                        >
+                          {shortcut.label.replace("+ ", "")}
+                        </button>
+                      ))}
+                    </div>
+                  </details>
+                )}
         </div>
 
         <nav className="admin-nav">
           {visibleSections.map((item, index) => (
-            <div key={item.id} className="admin-nav-group">
+            <div key={item.id} className="admin-nav-group" data-orders-nav={item.id === "orders" ? true : undefined}>
               {(index === 0 || visibleSections[index - 1].group !== item.group) && (
                 <div className="admin-nav-group-title">{item.group}</div>
               )}
@@ -520,13 +602,16 @@ export default function AdminPage() {
                 type="button"
                 className={effectiveSection === item.id ? "active" : ""}
                 aria-current={effectiveSection === item.id ? "page" : undefined}
-                onClick={() => changeSection(item.id)}
+                aria-expanded={item.id === "orders" ? ordersSubmenuOpen : undefined}
+                title={item.label}
+                onClick={() => handleNavClick(item.id)}
               >
                 <SectionIcon>{item.icon}</SectionIcon>
                 <span className="grow">{item.label}</span>
+                {item.id === "orders" && <span className={`admin-nav-chevron${ordersSubmenuOpen ? " open" : ""}`} aria-hidden="true">›</span>}
                 {navBadge(item.id)}
               </button>
-              {item.id === "orders" && ordersSubmenuNav("admin-submenu")}
+              {item.id === "orders" && ordersSubmenuOpen && ordersSubmenuNav("admin-submenu")}
             </div>
           ))}
         </nav>
@@ -624,66 +709,12 @@ export default function AdminPage() {
             )}
           </header>
         ) : (
-          <header className="admin-topbar admin-toolbar">
-            <button
-              type="button"
-              className="admin-tool-btn"
-              aria-expanded={!sidebarCollapsed}
-              aria-label={sidebarCollapsed ? "Mostrar menu lateral" : "Recolher menu lateral"}
-              title={sidebarCollapsed ? "Mostrar menu" : "Recolher menu pra tela ficar inteira"}
-              onClick={toggleSidebar}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-            </button>
-            <div className="admin-title-block">
-              <nav className="admin-ux-breadcrumb" aria-label="Você está aqui">
-                <span>Admin</span>
-                <span aria-hidden="true">›</span>
-                <span>{currentSection?.group}</span>
-                {currentSubmenu && ordersSubmenu !== "pedidos" && (
-                  <>
-                    <span aria-hidden="true">›</span>
-                    <span>{currentSection?.label}</span>
-                  </>
-                )}
-              </nav>
-              <h1 title={currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.description : currentSection?.description}>
-                {currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.label : currentSection?.label ?? "Admin"}
-              </h1>
-            </div>
-            {showSearch && <div className="admin-top-actions">{searchBox}</div>}
-            <div className="admin-toolbar-actions">
-              {isAdmin && (
-                <details className="admin-more-actions admin-create-menu">
-                  <summary className="admin-tool-btn" aria-haspopup="menu" aria-label="Criar novo" title="Criar novo">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                  </summary>
-                  <div
-                    className="admin-more-actions-menu"
-                    role="menu"
-                    onClick={(event) => {
-                      const details = event.currentTarget.closest("details");
-                      if (details) details.open = false;
-                    }}
-                  >
-                    {SHORTCUTS.map((shortcut) => (
-                      <button
-                        key={shortcut.section}
-                        type="button"
-                        className="btn secondary small"
-                        onClick={() => openNew(shortcut.section)}
-                      >
-                        {shortcut.label.replace("+ ", "")}
-                      </button>
-                    ))}
-                  </div>
-                </details>
-              )}
-              <Link className="admin-tool-btn" href="/#/inicio" aria-label="Voltar pra Movah" title="Voltar pra Movah">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 11 8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z" /></svg>
-              </Link>
-            </div>
-          </header>
+          <div className="admin-content-head">
+            <h1 title={currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.description : currentSection?.description}>
+              {currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.label : currentSection?.label ?? "Admin"}
+            </h1>
+            {showSearch && <div className="admin-content-search">{searchBox}</div>}
+          </div>
         )}
 
         {isMobile && showSearch && mobileSearchOpen && (
@@ -775,7 +806,7 @@ export default function AdminPage() {
             <div className="drawer-scroll">
               <nav className="admin-drawer-nav" aria-label="Todas as seções">
                 {visibleSections.map((item, index) => (
-                  <div key={item.id}>
+                  <div key={item.id} data-orders-nav={item.id === "orders" ? true : undefined}>
                     {(index === 0 || visibleSections[index - 1].group !== item.group) && (
                       <div className="admin-nav-group-title">{item.group}</div>
                     )}
@@ -783,13 +814,15 @@ export default function AdminPage() {
                       type="button"
                       className={effectiveSection === item.id ? "active" : ""}
                       aria-current={effectiveSection === item.id ? "page" : undefined}
-                      onClick={() => changeSection(item.id)}
+                      aria-expanded={item.id === "orders" ? ordersSubmenuOpen : undefined}
+                      onClick={() => handleNavClick(item.id)}
                     >
                       <SectionIcon>{item.icon}</SectionIcon>
                       <span className="grow">{item.label}</span>
+                      {item.id === "orders" && <span className={`admin-nav-chevron${ordersSubmenuOpen ? " open" : ""}`} aria-hidden="true">›</span>}
                       {navBadge(item.id)}
                     </button>
-                    {item.id === "orders" && ordersSubmenuNav("admin-submenu admin-submenu-drawer")}
+                    {item.id === "orders" && ordersSubmenuOpen && ordersSubmenuNav("admin-submenu admin-submenu-drawer")}
                   </div>
                 ))}
               </nav>

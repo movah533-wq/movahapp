@@ -1131,6 +1131,7 @@ export default function SocialApp() {
                 type="button"
                 className={isNavActive(item.target) ? "active" : ""}
                 aria-current={isNavActive(item.target) ? "page" : undefined}
+                title={item.label}
                 onClick={() => navigate(item.target)}
               >
                 <span className="nav-item-main"><NavIcon target={item.target} /><span>{item.label}</span></span>
@@ -1207,46 +1208,34 @@ export default function SocialApp() {
     <ConsentGate me={me}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
-        <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
-          <MovahLogo className="brand-logo" />
-        </button>
-        <button
-          type="button"
-          className="sidebar-toggle"
-          aria-expanded="true"
-          aria-label="Recolher menu lateral"
-          title="Recolher menu pra tela ficar inteira"
-          onClick={toggleSidebar}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5M19 5.5l-6 6.5 6 6.5" /></svg>
-          <span>Recolher menu</span>
-        </button>
+        <div className="sidebar-head">
+          <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
+            <MovahLogo className="brand-logo" markOnly={sidebarCollapsed} />
+          </button>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+            title={sidebarCollapsed ? "Expandir menu" : "Recolher menu"}
+            onClick={toggleSidebar}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
+        </div>
         {renderNavSections()}
         <div className="grow" />
-        <div className="row">
+        <div className="row sidebar-profile">
           <Avatar profile={me} />
           <div className="grow">
             <div className="username">@{me.username}</div>
             <div className="muted small">{me.display_name}</div>
           </div>
         </div>
-        <button className="btn secondary" onClick={signOut}><Icon name="logout" size={19} />Sair</button>
+        <button className="btn secondary sidebar-signout" title="Sair" onClick={signOut}><Icon name="logout" size={19} /><span>Sair</span></button>
       </aside>
 
       <main className="main">
-        {sidebarCollapsed && (
-          <button
-            type="button"
-            className="sidebar-expand"
-            aria-expanded="false"
-            aria-label="Mostrar menu lateral"
-            title="Mostrar menu lateral"
-            onClick={toggleSidebar}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-            <span>Menu</span>
-          </button>
-        )}
         <header className="topbar">
           <button
             type="button"

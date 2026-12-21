@@ -412,7 +412,7 @@ function AdminCreatives({
                 disabled={number > step && !(titleOk && destinationOk)}
                 onClick={() => setStep(number)}
               >
-                <span>{number}</span> {label}
+                <span className="admin-ux-step-num" aria-hidden="true">{step > number ? "✓" : number}</span> {label}
               </button>
             </li>
           );
