@@ -3672,3 +3672,60 @@ html, body { overflow-y: auto; }
   .topbar .round-icon-btn { width: 52px; height: 52px; }
   .topbar .round-icon-btn .ui-icon { width: 30px; height: 30px; }
 }
+
+/* Perfil (próprio e alheio): escala de rede social, sem sobreposição */
+.profile-head { padding: 1rem; gap: .75rem; border-radius: 22px; }
+.profile-top {
+  display: flex; align-items: center; gap: 1.1rem; flex-wrap: nowrap;
+}
+.profile-avatar-ring {
+  flex: 0 0 auto; display: block; border-radius: 50%; padding: 3.5px;
+  background: conic-gradient(from 210deg, #7c3aed, #d946ef, #f97316, #d946ef, #7c3aed);
+}
+.profile-top .avatar {
+  width: 84px; height: 84px; font-size: 1.7rem;
+  border: 3px solid var(--bg, #07030d); display: grid; place-items: center;
+}
+.profile-top .stats {
+  flex: 1; min-width: 0; display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .4rem; text-align: center; padding: 0; border: 0;
+}
+.profile-top .stats span { min-width: 0; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.profile-top .stats strong { display: block; color: var(--text); font-size: 1.15rem; }
+.profile-identity { min-width: 0; }
+.profile-username { font-size: 1.18rem; overflow-wrap: anywhere; }
+.profile-display-name { font-size: .98rem; overflow-wrap: anywhere; }
+.profile-head .caption, .profile-website { overflow-wrap: anywhere; }
+.profile-actions {
+  display: flex; flex-wrap: nowrap; align-items: stretch; gap: .55rem;
+}
+.profile-actions .btn { flex: 1 1 auto; min-width: 0; min-height: 46px; }
+.profile-actions .icon-action, .profile-actions .action-menu-trigger {
+  flex: 0 0 auto; width: 48px; min-height: 46px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: rgba(255,255,255,.06);
+}
+.profile-actions .icon-action .ui-icon, .profile-actions .action-menu-trigger .ui-icon {
+  width: 24px; height: 24px;
+}
+.tabs.icon-tabs { padding-top: .55rem; }
+.tabs.icon-tabs button { min-height: 48px; }
+.tabs.icon-tabs button .ui-icon { width: 27px; height: 27px; }
+/* Grade de publicações: 3 colunas ponta a ponta */
+.grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px; width: 100%;
+}
+.grid-item { aspect-ratio: 1; border-radius: 6px; width: 100%; }
+.grid-item-badge {
+  position: absolute; top: .45rem; right: .45rem; left: auto; bottom: auto;
+  display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; padding: 0;
+}
+.grid-item-badge .ui-icon { width: 18px; height: 18px; }
+@media (max-width: 430px) {
+  .profile-top .avatar { width: 76px; height: 76px; }
+  .profile-top { gap: .85rem; }
+}

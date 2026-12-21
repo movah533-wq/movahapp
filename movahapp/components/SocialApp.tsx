@@ -1183,8 +1183,14 @@ function ProfileView({
     <>
       <section className="card profile-head">
         <div className="profile-top">
-          <Avatar profile={profile} size={96} />
-          <div className="grow profile-identity">
+          <span className="profile-avatar-ring"><Avatar profile={profile} /></span>
+          <div className="stats">
+            <span><strong>{counts.posts}</strong>publicações</span>
+            <span><strong>{counts.followers}</strong>seguidores</span>
+            <span><strong>{counts.following}</strong>seguindo</span>
+          </div>
+        </div>
+        <div className="profile-identity">
             <h1 className="profile-username">@{profile.username}</h1>
             <div className="profile-display-name">{profile.display_name}</div>
             <div className="row" style={{ marginTop: ".5rem", flexWrap: "wrap" }}>
@@ -1193,12 +1199,6 @@ function ProfileView({
               {profile.role === "moderator" && <span className="badge">Moderação</span>}
               {profile.fitness_goal && <span className="badge">Meta: {profile.fitness_goal}</span>}
             </div>
-          </div>
-          <div className="stats">
-            <span><strong>{counts.posts}</strong>publicações</span>
-            <span><strong>{counts.followers}</strong>seguidores</span>
-            <span><strong>{counts.following}</strong>seguindo</span>
-          </div>
         </div>
         {profile.bio && <p className="caption">{profile.bio}</p>}
         {profile.website && <a className="profile-website" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>}
@@ -1242,7 +1242,10 @@ function ProfileView({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={media.url} alt={post.caption || "Publicação"} />
                   ))}
-                <span className="grid-item-meta">{post.post_type === "reel" ? <Icon name="reels" /> : <><Icon name="heart" filled />{post.likes_count ?? 0}</>}</span>
+                {(post.post_type === "reel" || (post.media?.length ?? 0) > 1) && (
+                  <span className="grid-item-badge"><Icon name={post.post_type === "reel" ? "reels" : "gallery"} /></span>
+                )}
+                <span className="grid-item-meta"><Icon name="heart" filled />{post.likes_count ?? 0}</span>
               </button>
             );
           })}
