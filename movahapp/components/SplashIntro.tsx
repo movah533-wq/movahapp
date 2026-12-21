@@ -12,6 +12,11 @@
  * (só na página inicial, uma vez por abertura/sessão), tenta tocar o
  * som (se o aparelho bloquear som automático, toca no primeiro toque),
  * deixa pular tocando na tela e remove a camada no fim.
+ *
+ * Atualizar a tela (puxar pra atualizar / recarregar) NÃO repete a
+ * abertura: nesse caso aparece só a animação de carregamento — o M
+ * com o brilho correndo na moldura — por cerca de 2 segundos, mesmo
+ * que a atualização seja rápida, antes de mostrar o conteúdo.
  */
 export default function SplashIntro() {
   return (
@@ -61,15 +66,88 @@ export default function SplashIntro() {
           </g>
         </svg>
       </div>
+      {/* Carregamento de atualização: só o M, brilho correndo na
+          moldura. Nasce escondido; o script mostra só quando a
+          página foi recarregada (puxar pra atualizar). */}
+      <div className="refresh-loading" id="movah-refresh-loading" role="status" aria-label="Atualizando" hidden>
+        <span className="movah-loader" aria-hidden="true">
+          <span className="movah-loader-mark">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+              <defs>
+                <linearGradient id="refresh-loader-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#7c00ff" />
+                  <stop offset="38%" stopColor="#c026d3" />
+                  <stop offset="68%" stopColor="#ec008c" />
+                  <stop offset="100%" stopColor="#ff6a00" />
+                </linearGradient>
+              </defs>
+              <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke="url(#refresh-loader-grad)" strokeWidth="4" opacity="0.35" />
+              <rect
+                className="movah-loader-runner"
+                x="7"
+                y="7"
+                width="86"
+                height="86"
+                rx="24"
+                fill="none"
+                stroke="url(#refresh-loader-grad)"
+                strokeWidth="6"
+                strokeLinecap="round"
+                pathLength="100"
+                strokeDasharray="30 70"
+              />
+              <path
+                d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
+                fill="url(#refresh-loader-grad)"
+              />
+            </svg>
+          </span>
+        </span>
+      </div>
       <script
         dangerouslySetInnerHTML={{
           __html: `
 (function () {
   var splash = document.getElementById("movah-splash");
-  if (!splash) return;
+  var refresh = document.getElementById("movah-refresh-loading");
+  if (!splash) { if (refresh) refresh.remove(); return; }
+  // Como a página chegou: abrir o app é uma coisa, atualizar
+  // (puxar pra atualizar / recarregar) é outra. Atualizar nunca
+  // repete a abertura — mostra só o carregamento da moldura.
+  var navType = "";
+  try {
+    var entries = window.performance.getEntriesByType("navigation");
+    if (entries && entries[0]) navType = entries[0].type || "";
+  } catch (e) {}
+  if (!navType && window.performance && window.performance.navigation) {
+    navType = window.performance.navigation.type === 1 ? "reload"
+      : window.performance.navigation.type === 2 ? "back_forward" : "navigate";
+  }
+  if (navType === "reload") {
+    splash.remove();
+    try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
+    if (!refresh) return;
+    refresh.removeAttribute("hidden");
+    var startedAt = Date.now();
+    var pageLoaded = document.readyState === "complete";
+    window.addEventListener("load", function () { pageLoaded = true; });
+    // Fica visível por cerca de 2 segundos mesmo se atualizar
+    // rápido; se a página demorar, espera ela terminar (com teto
+    // pra nunca prender a pessoa na animação).
+    var check = window.setInterval(function () {
+      var elapsed = Date.now() - startedAt;
+      if ((elapsed >= 2000 && pageLoaded) || elapsed >= 6000) {
+        window.clearInterval(check);
+        refresh.classList.add("refresh-loading-done");
+        window.setTimeout(function () { refresh.remove(); }, 320);
+      }
+    }, 100);
+    return;
+  }
+  if (refresh) refresh.remove();
   var seen = false;
   try { seen = window.sessionStorage.getItem("movah-splash-seen") === "1"; } catch (e) {}
-  if (window.location.pathname !== "/" || seen) { splash.remove(); return; }
+  if (window.location.pathname !== "/" || seen || navType === "back_forward") { splash.remove(); return; }
   try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
 
   var soundsOff = false;

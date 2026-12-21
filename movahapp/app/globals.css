@@ -5662,6 +5662,22 @@ button.health-tool-card:active { transform: scale(.99); }
   .movah-loader-runner { animation: none; }
 }
 
+/* Atualizar a tela: camada só com o M e o brilho correndo na
+   moldura, por cerca de 2 segundos. Sem a animação de abertura. */
+.refresh-loading {
+  position: fixed; inset: 0; z-index: 9999;
+  display: grid; place-items: center;
+  /* Sem bloco/card de fundo: só o M centralizado sobre a tela. */
+  background: #050308;
+}
+.refresh-loading[hidden] { display: none; }
+.refresh-loading .movah-loader-mark { width: 128px; height: 128px; }
+.refresh-loading .movah-loader-mark svg {
+  width: 128px; height: 128px;
+  filter: drop-shadow(0 0 18px rgba(236, 0, 140, .5));
+}
+.refresh-loading-done { animation: splash-intro-out .3s ease forwards; }
+
 /* ===== Respiro do topo: câmera dentro da tela (furo/notch) não pode
    tampar o M nem os ícones. Além da área segura do aparelho, um
    espacinho extra no celular; telas cheias seguem o mesmo padrão. */
