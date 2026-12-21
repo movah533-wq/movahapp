@@ -651,7 +651,7 @@ export async function loadSuggestions(
 }
 
 /** Hashtags em destaque no Explorar, contadas no banco. */
-export async function loadTrendingHashtags(limit = 10): Promise<Array<{ name: string; count: number }>> {
+export async function loadTrendingHashtags(meId: string, limit = 10): Promise<Array<{ name: string; count: number }>> {
   const supabase = getSupabase();
   const { data, error } = await supabase.rpc("trending_hashtags", { p_limit: limit });
   if (!error && data) {
@@ -660,8 +660,14 @@ export async function loadTrendingHashtags(limit = 10): Promise<Array<{ name: st
       count: Number(row.post_count),
     }));
   }
-  // Banco ainda sem a função nova: conta no aparelho como antes.
-  const { data: rows, error: rowsError } = await supabase.from("post_hashtags").select("hashtag_id").limit(1000);
+  // Banco ainda sem a função nova: conta no aparelho, sem as próprias
+  // publicações nem as temporárias já vencidas (Explorar é dos outros).
+  const { data: rows, error: rowsError } = await supabase
+    .from("post_hashtags")
+    .select("hashtag_id, posts!inner(author_id, expires_at)")
+    .neq("posts.author_id", meId)
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`, { referencedTable: "posts" })
+    .limit(1000);
   throwIfError(rowsError);
   const counts = new Map<string, number>();
   for (const row of (rows ?? []) as Array<{ hashtag_id: string }>) {

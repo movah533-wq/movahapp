@@ -261,6 +261,10 @@ export default function SocialApp() {
   const [focusPostId, setFocusPostId] = useState<string | null>(null);
   const [focusComments, setFocusComments] = useState(false);
   const postsCursorRef = useRef<string | null>(null);
+  // Sequência das cargas da lista principal: resposta antiga (ex.: feed
+  // carregando enquanto a pessoa já foi pro Explorar) nunca sobrescreve
+  // a tela atual — era assim que post próprio do feed vazava no Explorar.
+  const postsLoadSeqRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const historyReadyRef = useRef(false);
   const scrollByViewRef = useRef<Record<string, number>>({});
@@ -332,21 +336,23 @@ export default function SocialApp() {
   }, []);
 
   const loadMainPosts = useCallback(async (profile: Profile, targetView: View) => {
-    if (targetView === "feed") {
-      setPostsSource({ kind: "feed" });
-      applyPostsPage(await loadFeedPage(profile.id), false);
-    } else if (targetView === "explore") {
-      setPostsSource({ kind: "explore" });
-      applyPostsPage(await loadExplorePage(profile.id), false);
-    } else if (targetView === "reels") {
-      setPostsSource({ kind: "reels" });
-      applyPostsPage(await loadReelsPage(profile.id), false);
-    }
+    const seq = ++postsLoadSeqRef.current;
+    const page = targetView === "feed"
+      ? await loadFeedPage(profile.id)
+      : targetView === "explore"
+        ? await loadExplorePage(profile.id)
+        : targetView === "reels"
+          ? await loadReelsPage(profile.id)
+          : null;
+    if (!page || postsLoadSeqRef.current !== seq) return;
+    setPostsSource({ kind: targetView as "feed" | "explore" | "reels" });
+    applyPostsPage(page, false);
   }, [applyPostsPage]);
 
   const loadMorePosts = useCallback(async () => {
     if (!me || loadingMorePosts || !postsHasMore) return;
     setLoadingMorePosts(true);
+    const seq = postsLoadSeqRef.current;
     try {
       const cursor = postsCursorRef.current;
       const page = postsSource.kind === "feed"
@@ -356,6 +362,7 @@ export default function SocialApp() {
           : postsSource.kind === "reels"
             ? await loadReelsPage(me.id, cursor)
             : await searchPostsPage(me.id, postsSource.term ?? "", cursor);
+      if (postsLoadSeqRef.current !== seq) return;
       applyPostsPage(page, true);
     } catch (err) {
       setError(errorMessage(err));
@@ -367,10 +374,16 @@ export default function SocialApp() {
   /** Filtro por meta do Explorar: recarrega a grade só com autores daquela meta. */
   const applyExploreGoal = useCallback(async (goal: string | null) => {
     if (!me) return;
+    const seq = ++postsLoadSeqRef.current;
     setPostsSource({ kind: "explore", goal });
+    setPosts([]);
+    postsCursorRef.current = null;
+    setPostsHasMore(false);
     setBusy(true);
     try {
-      applyPostsPage(await loadExplorePage(me.id, null, 20, goal), false);
+      const page = await loadExplorePage(me.id, null, 20, goal);
+      if (postsLoadSeqRef.current !== seq) return;
+      applyPostsPage(page, false);
       setSectionErrors((current) => ({ ...current, feed: undefined }));
     } catch {
       setSectionErrors((current) => ({ ...current, feed: "Não foi possível carregar as publicações agora." }));
@@ -647,7 +660,15 @@ export default function SocialApp() {
     setError("");
     if (next === "profile" && me) setSelectedProfileId(me.id);
     if (me && ["feed", "explore", "reels"].includes(next)) {
-      if (next === "reels") setPosts([]);
+      // A lista é compartilhada entre feed/explorar/vídeos: ao trocar de
+      // tela ela limpa na hora, senão o Explorar mostra os posts do feed
+      // (os próprios primeiro) até a carga nova voltar — ou pra sempre,
+      // se a carga falhar.
+      if (next !== view) {
+        setPosts([]);
+        postsCursorRef.current = null;
+        setPostsHasMore(false);
+      }
       setBusy(true);
       try {
         await loadMainPosts(me, next);
@@ -1024,8 +1045,12 @@ export default function SocialApp() {
               onLoadMore={() => void loadMorePosts()}
               suggestions={suggestions}
               onSearchPage={(page, term) => {
+                postsLoadSeqRef.current += 1;
                 setPostsSource(term ? { kind: "search", term } : { kind: "explore" });
-                applyPostsPage(page, false);
+                applyPostsPage(
+                  { ...page, items: page.items.filter((post) => post.author_id !== me.id) },
+                  false,
+                );
               }}
               onGoalFilter={(goal) => void applyExploreGoal(goal)}
               onOpenProfile={openProfile}
@@ -1448,7 +1473,7 @@ function ExploreView({
   useEffect(() => {
     let cancelled = false;
     void Promise.allSettled([
-      loadTrendingHashtags(50),
+      loadTrendingHashtags(me.id, 50),
       loadGoalChips(me.id),
       loadReelsPage(me.id, null, 12, true),
       loadPrograms(me.id),
@@ -1457,7 +1482,7 @@ function ExploreView({
       if (cancelled) return;
       if (tags.status === "fulfilled") setHashtags(tags.value);
       if (goalRows.status === "fulfilled") setGoals(goalRows.value);
-      if (reelPage.status === "fulfilled") setReels(reelPage.value.items);
+      if (reelPage.status === "fulfilled") setReels(reelPage.value.items.filter((post) => post.author_id !== me.id));
       if (programRows.status === "fulfilled") {
         setPrograms(programRows.value.filter((program) => program.status === "published"));
       }
@@ -1612,6 +1637,10 @@ function ExploreView({
     </section>
   );
 
+  // Explorar é descoberta de OUTRAS pessoas: publicação própria fora de
+  // tudo (grade, busca, vídeos), mesmo se vier resíduo de outra tela.
+  const visiblePosts = posts.filter((post) => post.author_id !== me.id);
+  const visibleReels = reels.filter((post) => post.author_id !== me.id);
   const searching = searchedTerm !== null && searchedTerm !== "";
   const cleanTag = (searchedTerm ?? "").replace(/^#/, "").toLowerCase();
   const matchingTags = searching
@@ -1623,6 +1652,7 @@ function ExploreView({
   const peopleWithGoals = goals.reduce((sum, row) => sum + row.count, 0);
   const showGoals = peopleWithGoals >= 2;
   const suggestionCards = suggestions
+    .filter((profile) => profile.id !== me.id)
     .map((profile) => overrides[profile.id] ?? profile)
     .filter((profile) => !selectedGoal
       || (profile.fitness_goal ?? "").trim().toLowerCase() === selectedGoal.trim().toLowerCase());
@@ -1631,7 +1661,7 @@ function ExploreView({
     ...products.map((product) => ({ kind: "product" as const, product })),
   ];
   const nothingFound = searching && !searchBusy && !searchError
-    && profiles.length === 0 && posts.length === 0 && matchingTags.length === 0;
+    && profiles.length === 0 && visiblePosts.length === 0 && matchingTags.length === 0;
 
   return (
     <div className="explore-view">
@@ -1733,11 +1763,11 @@ function ExploreView({
         </section>
       )}
 
-      {!searching && reels.length > 0 && (
+      {!searching && visibleReels.length > 0 && (
         <section aria-label="Vídeos curtos">
           <h2 className="explore-section-title">Vídeos curtos</h2>
           <div className="explore-reels-rail">
-            {reels.map((post) => {
+            {visibleReels.map((post) => {
               const media = post.media?.[0];
               return (
                 <button
@@ -1841,17 +1871,17 @@ function ExploreView({
 
       {(!searching || tab === "all" || tab === "posts") && (
         <>
-          {busy && posts.length === 0 ? (
+          {busy && visiblePosts.length === 0 ? (
             <div className="grid explore-grid" aria-label="Carregando descoberta">
               {Array.from({ length: 9 }).map((_, index) => (
                 <div className="grid-item explore-skeleton" key={index} aria-hidden="true" />
               ))}
             </div>
-          ) : posts.length > 0 ? (
+          ) : visiblePosts.length > 0 ? (
             <>
               {!searching && <h2 className="explore-section-title">Descobrir</h2>}
               {searching && tab === "all" && <h2 className="explore-section-title">Publicações</h2>}
-              {renderGrid(posts)}
+              {renderGrid(visiblePosts)}
             </>
           ) : !searching && !busy ? (
             <Empty title={selectedGoal ? "Nada nessa meta ainda" : "Nada por aqui ainda"}>
@@ -1870,14 +1900,14 @@ function ExploreView({
             <p className="muted" role="status">Nenhuma publicação encontrada para “{searchedTerm}”.</p>
           ) : null}
 
-          {hasMore && posts.length > 0 && (
+          {hasMore && visiblePosts.length > 0 && (
             <div ref={loadMoreRef} className="load-more-row">
               <button type="button" className="btn secondary" disabled={loadingMore} onClick={onLoadMore}>
                 {loadingMore ? "Carregando..." : "Carregar mais"}
               </button>
             </div>
           )}
-          {!hasMore && posts.length > 0 && !busy && (
+          {!hasMore && visiblePosts.length > 0 && !busy && (
             <p className="muted load-more-end">Você viu tudo por aqui.</p>
           )}
         </>
