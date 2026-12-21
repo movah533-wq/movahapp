@@ -125,25 +125,32 @@ export function PixTrustBlock({
 export function ShippingInfoBlock({ settings }: { settings: PlatformSettings | null }) {
   const preparation = settings?.preparation_estimate_text?.trim();
   const delivery = settings?.delivery_estimate_text?.trim();
+  const summary = (settings?.shipping_mode ?? "to_arrange") === "to_arrange"
+    ? "Frete a combinar na conversa, antes do Pix."
+    : `${shippingRuleLabel(settings)}.`;
   return (
-    <div className="commerce-info">
-      <p style={{ margin: 0 }}>
-        <Icon name="shop" size={18} /> <strong>Entrega:</strong>{" "}
-        {shippingRuleLabel(settings)}.
-        {(settings?.shipping_mode ?? "to_arrange") === "to_arrange" && (
-          <> O valor do frete é fechado com você na conversa <strong>antes</strong> de
-          você pagar o Pix — você só paga sabendo o total final.</>
-        )}
-      </p>
-      {preparation && <p style={{ margin: 0 }}>Preparação: {preparation}.</p>}
-      {delivery && <p style={{ margin: 0 }}>Prazo de entrega: {delivery}.</p>}
-      {!preparation && !delivery && (
-        <p className="muted small" style={{ margin: 0 }}>
-          O prazo de preparação e entrega é confirmado na conversa de vendas
-          antes do pagamento.
+    <section className="commerce-info" aria-label="Entrega e prazos">
+      <Accordion
+        title={<><Icon name="shop" size={18} /> Entrega e prazos</>}
+        summary={summary}
+      >
+        <p style={{ margin: 0 }}>
+          <strong>Entrega:</strong> {shippingRuleLabel(settings)}.
+          {(settings?.shipping_mode ?? "to_arrange") === "to_arrange" && (
+            <> O valor do frete é fechado com você na conversa <strong>antes</strong> de
+            você pagar o Pix — você só paga sabendo o total final.</>
+          )}
         </p>
-      )}
-    </div>
+        {preparation && <p style={{ margin: 0 }}>Preparação: {preparation}.</p>}
+        {delivery && <p style={{ margin: 0 }}>Prazo de entrega: {delivery}.</p>}
+        {!preparation && !delivery && (
+          <p className="muted small" style={{ margin: 0 }}>
+            O prazo de preparação e entrega é confirmado na conversa de vendas
+            antes do pagamento.
+          </p>
+        )}
+      </Accordion>
+    </section>
   );
 }
 
@@ -160,8 +167,7 @@ export function ConsumerRightsBlock({
       <Accordion
         title={<><Icon name="receipt" size={18} /> Arrependimento, troca e devolução</>}
         summary={<>
-          Você pode desistir em até <strong>7 dias</strong> e o valor volta
-          pelo Pix. Toque para ver como funciona.
+          Desistência em até <strong>7 dias</strong>, valor de volta pelo Pix.
           {showSeller && identity.sellerLegalName
             ? <> Vendido por <strong>{identity.sellerLegalName}</strong>.</>
             : null}

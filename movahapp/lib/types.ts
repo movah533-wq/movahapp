@@ -192,6 +192,7 @@ export interface TrainingProgram {
   created_at: string;
   cover_url?: string | null;
   enrolled?: boolean;
+  is_example?: boolean;
   audience_gender?: AudienceGender;
   audience_age_min?: number | null;
   audience_age_max?: number | null;
@@ -527,6 +528,7 @@ export interface Challenge {
   published_at: string | null;
   created_at: string;
   cover_url?: string | null;
+  is_example?: boolean;
   audience_gender?: AudienceGender;
   audience_age_min?: number | null;
   audience_age_max?: number | null;

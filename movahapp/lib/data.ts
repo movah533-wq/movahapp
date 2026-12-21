@@ -1252,10 +1252,15 @@ export async function loadPrograms(meId: string): Promise<TrainingProgram[]> {
       .map((e: { program_id: string }) => e.program_id),
   );
   const rows = (data ?? []) as TrainingProgram[];
-  const urls = await signedUrls("program-media", rows.map((r) => r.cover_path));
+  const urls = await signedUrls(
+    "program-media",
+    rows.map((r) => r.cover_path).filter((path) => path && !path.startsWith("examples/")),
+  );
   return rows.map((row) => ({
     ...row,
-    cover_url: row.cover_path ? urls.get(row.cover_path) ?? null : null,
+    cover_url: row.cover_path?.startsWith("examples/")
+      ? `/${row.cover_path}`
+      : row.cover_path ? urls.get(row.cover_path) ?? null : null,
     enrolled: enrolled.has(row.id),
   }));
 }

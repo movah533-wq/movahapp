@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Accordion } from "@/components/Accordion";
 import { ConsumerRightsBlock, PixTrustBlock } from "@/components/CommerceInfo";
 import { Icon } from "@/components/icons";
 import { Avatar, Empty, Loading, SignedImage, VideoThumb } from "@/components/ui";
@@ -89,8 +90,8 @@ export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) =
             <span className="challenge-card-cover">
               {challenge.cover_url ? (
                 <SignedImage
-                  bucket="program-media"
-                  path={challenge.cover_path}
+                  bucket={challenge.is_example ? undefined : "program-media"}
+                  path={challenge.is_example ? undefined : challenge.cover_path}
                   url={challenge.cover_url}
                   alt=""
                   transformWidth={640}
@@ -101,11 +102,13 @@ export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) =
                 <span className="challenge-card-fallback">MOVAH</span>
               )}
               <span className="challenge-card-price">
-                {challenge.my_status === "active"
-                  ? "Você está dentro"
-                  : challenge.price_cents === 0
-                    ? "Grátis"
-                    : formatMoney(challenge.price_cents, challenge.currency)}
+                {challenge.is_example
+                  ? "Exemplo"
+                  : challenge.my_status === "active"
+                    ? "Você está dentro"
+                    : challenge.price_cents === 0
+                      ? "Grátis"
+                      : formatMoney(challenge.price_cents, challenge.currency)}
               </span>
             </span>
             <strong>{challenge.title}</strong>
@@ -176,10 +179,6 @@ export function ChallengesView({
       {backBar}
       <section className="card panel">
         <h1>Desafios</h1>
-        <p className="muted">
-          Desafios em grupo da Movah, com videoaulas, receitas e tarefas de cada dia.
-          Você participa junto com a turma, marca o que fez e acompanha seu progresso.
-        </p>
       </section>
       {loading ? <Loading inline /> : challenges.length === 0 ? (
         <Empty title="Nenhum desafio aberto ainda">
@@ -194,8 +193,8 @@ export function ChallengesView({
               <div className="cover">
                 {challenge.cover_url ? (
                   <SignedImage
-                    bucket="program-media"
-                    path={challenge.cover_path}
+                    bucket={challenge.is_example ? undefined : "program-media"}
+                    path={challenge.is_example ? undefined : challenge.cover_path}
                     url={challenge.cover_url}
                     alt={challenge.title}
                     transformWidth={720}
@@ -216,6 +215,7 @@ export function ChallengesView({
                   {challenge.status === "archived" && challenge.my_status === "active" && (
                     <span className="badge">Encerrado — seu acesso continua</span>
                   )}
+                  {challenge.is_example && <span className="badge">Exemplo</span>}
                   {challenge.status === "draft" && <span className="badge">Rascunho (só admin vê)</span>}
                 </div>
                 <h2 style={{ margin: 0 }}>{challenge.title}</h2>
@@ -224,10 +224,12 @@ export function ChallengesView({
                   {challenge.price_cents === 0 ? "Grátis" : formatMoney(challenge.price_cents, challenge.currency)}
                 </div>
                 <span className="muted small">
-                  {(challenge.participants_count ?? 0) > 0
+                  {challenge.is_example
+                    ? "Não está à venda"
+                    : (challenge.participants_count ?? 0) > 0
                     ? `${challenge.participants_count} ${challenge.participants_count === 1 ? "pessoa participando" : "pessoas participando"}`
-                    : "Seja a primeira pessoa a entrar"}
-                  {challengeSpotsLabel(challenge) ? ` · ${challengeSpotsLabel(challenge)}` : ""}
+                      : "Seja a primeira pessoa a entrar"}
+                  {!challenge.is_example && challengeSpotsLabel(challenge) ? ` · ${challengeSpotsLabel(challenge)}` : ""}
                 </span>
                 <button className="btn" onClick={() => setSelectedId(challenge.id)}>
                   <Icon name="eye" size={19} />
@@ -292,10 +294,10 @@ function ChallengeDetail({
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    if (interestSentRef.current || isParticipant) return;
+    if (interestSentRef.current || isParticipant || challenge.is_example) return;
     interestSentRef.current = true;
     void recordSalesInterest("challenge", challenge.id, null, "view").catch(() => undefined);
-  }, [challenge.id, isParticipant]);
+  }, [challenge.id, challenge.is_example, isParticipant]);
 
   useEffect(() => {
     let cancelled = false;
@@ -453,8 +455,8 @@ function ChallengeDetail({
         <div className="cover">
           {challenge.cover_url ? (
             <SignedImage
-              bucket="program-media"
-              path={challenge.cover_path}
+              bucket={challenge.is_example ? undefined : "program-media"}
+              path={challenge.is_example ? undefined : challenge.cover_path}
               url={challenge.cover_url}
               alt={challenge.title}
               transformWidth={1080}
@@ -472,11 +474,24 @@ function ChallengeDetail({
               <span className="badge">{challenge.participants_count} participando</span>
             )}
             {spotsLabel && <span className="badge">{spotsLabel}</span>}
-            {isParticipant && <span className="badge green">Você está dentro</span>}
+            {challenge.is_example && <span className="badge">Exemplo</span>}
+            {isParticipant && !challenge.is_example && <span className="badge green">Você está dentro</span>}
           </div>
           <h1 style={{ margin: 0 }}>{challenge.title}</h1>
           {challenge.subtitle && <p className="muted">{challenge.subtitle}</p>}
-          {challenge.description && <p className="caption">{challenge.description}</p>}
+          {challenge.is_example && (
+            <p className="muted small" role="note" style={{ margin: 0 }}>
+              <strong>Exemplo</strong> — preço ilustrativo, não está à venda.
+            </p>
+          )}
+          {challenge.description && (
+            <Accordion
+              title="Sobre o desafio"
+              summary={`${challenge.description.trim().slice(0, 90)}${challenge.description.trim().length > 90 ? "…" : ""}`}
+            >
+              <p className="caption">{challenge.description}</p>
+            </Accordion>
+          )}
           <div className="challenge-inside-summary">
             <span><Icon name="video" size={18} /> {challenge.videos_count ?? 0} videoaulas</span>
             <span><Icon name="flame" size={18} /> {challenge.recipes_count ?? 0} receitas</span>
@@ -484,12 +499,12 @@ function ChallengeDetail({
             <span><Icon name="users" size={18} /> Grupo da turma</span>
           </div>
           <p className="muted small" style={{ margin: 0 }}>
-            É uma ajuda pra você se cuidar, sem promessa de resultado: os treinos e as
-            receitas não substituem um profissional de saúde. Respeite seu corpo e pare
-            se sentir dor ou mal-estar.
+            Sem promessa de resultado; não substitui um profissional de saúde.
           </p>
 
-          {isParticipant ? (
+          {challenge.is_example && me.role !== "admin" ? (
+            <button className="btn" disabled>Exemplo — não está à venda</button>
+          ) : isParticipant ? (
             <div className="list">
               <div className="challenge-progress" aria-label={`Seu progresso: ${progress}%`}>
                 <div className="challenge-progress-bar">
@@ -703,8 +718,8 @@ function ChallengeItemCard({ item, onToggle }: { item: ChallengeItem; onToggle: 
       )}
       {item.image_url && (
         <SignedImage
-          bucket="program-media"
-          path={item.image_path}
+          bucket={item.image_path?.startsWith("examples/") ? undefined : "program-media"}
+          path={item.image_path?.startsWith("examples/") ? undefined : item.image_path}
           url={item.image_url}
           alt={item.title}
           className="challenge-item-image"

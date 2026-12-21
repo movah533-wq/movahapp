@@ -1664,22 +1664,18 @@ export default function SocialApp() {
         {view === "shopping" && (
           <section className="shopping-hub" aria-label="Shopping Movah">
             <h2>Shopping</h2>
-            <p className="muted">Desafios, programas e produtos da Movah num lugar só.</p>
             <div className="shopping-hub-grid">
               <button type="button" className="shopping-hub-card" onClick={() => navigate("challenges")}>
                 <NavIcon target="challenges" />
                 <strong>Desafios</strong>
-                <span>Turmas com videoaulas, receitas e tarefas</span>
               </button>
               <button type="button" className="shopping-hub-card" onClick={() => navigate("programs")}>
                 <NavIcon target="programs" />
                 <strong>Programas</strong>
-                <span>Treinos em módulos e aulas</span>
               </button>
               <button type="button" className="shopping-hub-card" onClick={() => navigate("shop")}>
                 <NavIcon target="shop" />
                 <strong>Loja</strong>
-                <span>Suplementos, roupas e acessórios</span>
               </button>
             </div>
             <div className="shopping-hub-row">
@@ -4672,8 +4668,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError, backBar }: { me
     <div className="list">
       {backBar}
       <section className="card panel">
-        <h1>Programas de treinamento</h1>
-        <p className="muted">Programas oficiais da Movah, com acesso <strong>sem prazo definido (vitalício)</strong> depois da compra confirmada.</p>
+        <h1>Programas</h1>
         <Accordion
           title="Como funciona a compra e o acesso"
           summary="Compra pelo WhatsApp com Pix manual; o acesso libera depois que a Movah confere o Pix."
@@ -4698,8 +4693,9 @@ function ProgramsView({ me, initialProgramId, onNotice, onError, backBar }: { me
             <article className="card program-card" key={program.id}>
               <div className="cover">
                 {program.cover_url ? (
-<SignedImage bucket="program-media" path={program.cover_path} url={program.cover_url} alt={program.title} transformWidth={720} width={720} height={480} />
+<SignedImage bucket={program.is_example ? undefined : "program-media"} path={program.is_example ? undefined : program.cover_path} url={program.cover_url} alt={program.title} transformWidth={720} width={720} height={480} />
                 ) : "MOVAH"}
+                {program.is_example && <span className="store-example-badge">Exemplo</span>}
               </div>
               <div className="card-body">
                 <div className="row" style={{ flexWrap: "wrap" }}>
@@ -4717,8 +4713,9 @@ function ProgramsView({ me, initialProgramId, onNotice, onError, backBar }: { me
                 {program.subtitle && <p className="muted" style={{ margin: 0 }}>{program.subtitle}</p>}
                 <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
                 <span className="muted small">
-                  {program.duration_days ? `Conteúdo de ${program.duration_days} dias de treino · ` : ""}
-                  Acesso sem prazo definido (vitalício) após a confirmação
+                  {program.is_example
+                    ? "Não está à venda"
+                    : `${program.duration_days ? `${program.duration_days} dias · ` : ""}Acesso vitalício após a confirmação`}
                 </span>
                 <button className="btn" onClick={() => setSelected(program)}><Icon name="eye" size={19} />Ver programa</button>
               </div>
@@ -4742,7 +4739,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const [couponCode, setCouponCode] = useState("");
 
   useEffect(() => {
-    if (!program.enrolled) {
+    if (!program.enrolled && !program.is_example) {
       void recordSalesInterest("program", program.id, null, "view").catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4941,19 +4938,33 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       <section className="card program-card">
         <div className="cover">
           {program.cover_url ? (
-<SignedImage bucket="program-media" path={program.cover_path} url={program.cover_url} alt={program.title} transformWidth={1080} width={1080} height={720} eager />
+<SignedImage bucket={program.is_example ? undefined : "program-media"} path={program.is_example ? undefined : program.cover_path} url={program.cover_url} alt={program.title} transformWidth={1080} width={1080} height={720} eager />
           ) : "MOVAH"}
+          {program.is_example && <span className="store-example-badge large">Programa de exemplo</span>}
         </div>
         <div className="card-body">
           <div className="row" style={{ flexWrap: "wrap" }}>
             <span className="badge">{program.level}</span>
             {program.goal && <span className="badge">{program.goal}</span>}
+            {program.is_example && <span className="badge">Exemplo</span>}
             {program.duration_days && <span className="badge">{program.duration_days} dias</span>}
             {hasAccess && <span className="badge green">Acesso liberado</span>}
           </div>
           <h1 style={{ margin: 0 }}>{program.title}</h1>
           {program.subtitle && <p className="muted">{program.subtitle}</p>}
-          {program.description && <p className="caption">{program.description}</p>}
+          {program.is_example && (
+            <p className="muted small" role="note" style={{ margin: 0 }}>
+              <strong>Exemplo</strong> — preço ilustrativo, não está à venda.
+            </p>
+          )}
+          {program.description && (
+            <Accordion
+              title="Sobre o programa"
+              summary={`${program.description.trim().slice(0, 90)}${program.description.trim().length > 90 ? "…" : ""}`}
+            >
+              <p className="caption">{program.description}</p>
+            </Accordion>
+          )}
           <div className="price">
             {pendingPayment && isPaymentPending(pendingPayment)
               ? <>{formatMoney(pendingPayment.amount_cents, pendingPayment.currency)} <span className="muted small">(valor congelado da sua solicitação {pendingPayment.request_code})</span></>
@@ -4979,10 +4990,13 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             <strong>sem prazo definido (vitalício)</strong>, sem mensalidade —
             você faz o programa no seu ritmo e pode repetir quando quiser.
           </p>
-          {!hasAccess && program.price_cents === 0 && (
+          {!hasAccess && program.is_example && (
+            <button className="btn" disabled>Exemplo — não está à venda</button>
+          )}
+          {!hasAccess && !program.is_example && program.price_cents === 0 && (
             <button className="btn" onClick={enrollFree} disabled={busy}>{busy ? "Matriculando..." : "Matricular-se gratuitamente"}</button>
           )}
-          {!hasAccess && program.price_cents > 0 && (
+          {!hasAccess && !program.is_example && program.price_cents > 0 && (
             isWhatsappSalesActive(settings)
               || (pendingPayment && isPaymentPending(pendingPayment)
                   && isValidSalesWhatsapp(pendingPayment.sales_whatsapp_number_snapshot)) ? (
@@ -5344,7 +5358,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
             </span>
             <span className="store-card-meta">
               {product.is_example
-                ? "Preço ilustrativo · não está à venda"
+                ? "Não está à venda"
                 : (product.sold_quantity ?? 0) > 0
                   ? `${product.sold_quantity} vendido(s)`
                   : available > 0
@@ -5471,10 +5485,9 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
             <span className="badge">{selected.category?.name ?? "Loja Movah"}</span>
             <h1>{selected.name}</h1>
             {selected.is_example && (
-              <div className="notice store-example-notice" role="note">
-                <strong>Produto de exemplo.</strong> Ele está aqui só para mostrar como a
-                loja fica. O preço é ilustrativo e não dá para comprar.
-              </div>
+              <p className="muted small" role="note" style={{ margin: 0 }}>
+                <strong>Exemplo</strong> — preço ilustrativo, não está à venda.
+              </p>
             )}
             {!selected.is_example && (selected.sold_quantity ?? 0) > 0 && (
               <p className="muted small">{selected.sold_quantity} vendido(s) na Movah</p>
@@ -5488,11 +5501,9 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
               {formatMoney(selectedPrice, selected.currency)}
               {selectedDiscount > 0 && <span className="store-discount-text">{selectedDiscount}% OFF</span>}
             </div>
-            <p className="muted small">
-              {selected.is_example
-                ? "Preço ilustrativo de exemplo."
-                : "Pagamento via Pix manual pelo WhatsApp, com confirmação da Movah."}
-            </p>
+            {!selected.is_example && (
+              <p className="muted small">Pix pelo WhatsApp, com confirmação da Movah.</p>
+            )}
             <p className={selectedAvailable > 0 ? "store-stock ok" : "store-stock"}>
               {selectedAvailable > 0
                 ? `${selectedAvailable} disponível(is)${selectedAvailable <= 5 ? " — poucas unidades" : ""}`
@@ -5581,27 +5592,26 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
               <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
             )}
 
-            {selected.description.trim().length > 220 ? (
+            {selected.description.trim() ? (
               <Accordion
                 title="Descrição do produto"
-                summary={`${selected.description.trim().slice(0, 140)}… Toque para ler tudo.`}
+                summary={`${selected.description.trim().slice(0, 90)}${selected.description.trim().length > 90 ? "…" : ""}`}
               >
                 <p className="caption">{selected.description}</p>
               </Accordion>
-            ) : selected.description.trim() ? (
-              <div className="store-description">
-                <strong>Descrição</strong>
-                <p className="caption">{selected.description}</p>
-              </div>
             ) : null}
             {isSupplementProduct(selected) && (
-              <p className="notice" role="note">
-                <strong>Suplemento não é medicamento</strong> e não promete
-                resultado. Leia o rótulo antes de usar, respeite a dose
-                indicada e, se você está grávida, amamentando, tem alguma
-                doença ou toma remédio, fale com um profissional de saúde
-                antes. Mantenha fora do alcance de crianças.
-              </p>
+              <Accordion
+                title="Aviso sobre suplemento"
+                summary={<><strong>Suplemento não é medicamento</strong> e não promete resultado.</>}
+              >
+                <p className="caption" role="note">
+                  Leia o rótulo antes de usar, respeite a dose indicada e, se
+                  você está grávida, amamentando, tem alguma doença ou toma
+                  remédio, fale com um profissional de saúde antes. Mantenha
+                  fora do alcance de crianças.
+                </p>
+              </Accordion>
             )}
             <ShippingInfoBlock settings={shopSettings} />
             <ConsumerRightsBlock settings={shopSettings} />
@@ -5626,18 +5636,15 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
     <div className="store-page">
       <section className="store-hero">
         <div>
-          <span className="badge">Loja oficial Movah</span>
           <h1>Loja Movah</h1>
-          <p>Suplementos, roupas e acessórios para o seu treino.</p>
         </div>
         <Icon name="shop" size={54} />
       </section>
 
       {exampleCount > 0 && (
-        <div className="notice store-example-notice" role="note">
-          <strong>Produtos marcados como “Exemplo”</strong> estão aqui só para mostrar
-          como a loja fica. Eles têm preço ilustrativo e não estão à venda.
-        </div>
+        <p className="muted small" role="note" style={{ margin: 0 }}>
+          Itens com selo <strong>Exemplo</strong> são só para mostrar a loja — não estão à venda.
+        </p>
       )}
       {salesInactiveReason(shopSettings) && (
         <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
@@ -5712,7 +5719,6 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
               <div className="store-section-head">
                 <div>
                   <h2>{item.name}</h2>
-                  {item.description && <p>{item.description}</p>}
                 </div>
                 <div className="store-section-actions">
                   <button type="button" className="store-see-all" onClick={() => setCategory(item.id)}>
@@ -5741,7 +5747,6 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
             <div className="store-section-head">
               <div>
                 <h2>Todos os produtos</h2>
-                <p>{visible.length} produto(s) na vitrine</p>
               </div>
             </div>
             <div className="store-grid">{visible.map(renderProductCard)}</div>
@@ -5943,11 +5948,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
     <div className="list">
       <section className="card panel">
         <h1>Seu carrinho</h1>
-        <p className="muted">
-          Finalização pelo WhatsApp com Pix manual. Ao finalizar, criamos um pedido
-          pendente com código e valores congelados; o estoque fica reservado por
-          48 horas e só baixa quando a Movah confirmar o Pix.
-        </p>
+        <p className="muted">Finalização pelo WhatsApp, com Pix.</p>
         <ShippingInfoBlock settings={settings} />
       </section>
       {items.length === 0 ? (

@@ -3054,7 +3054,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
       }).select("*").single();
       if (error) throw error;
       let coverPath: string | null = null;
-      if (program.cover_path) {
+      if (program.cover_path && !program.cover_path.startsWith("examples/")) {
         const fileName = program.cover_path.split("/").pop() || "capa.jpg";
         const copiedPath = `${data.id}/cover/${fileName}`;
         const { error: copyError } = await supabase.storage.from("program-media").copy(program.cover_path, copiedPath);
@@ -3074,6 +3074,25 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         : "Programa duplicado como rascunho, mas sem a capa: escolha uma capa nova no passo 2.");
       await reload();
       startEdit({ ...(data as TrainingProgram), cover_path: coverPath, cover_url: coverPath ? program.cover_url : null });
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAllExamplePrograms() {
+    const count = programs.filter((program) => program.is_example).length;
+    if (!count) return;
+    if (!window.confirm(`Apagar todos os ${count} programas de exemplo, com módulos e aulas? Programas de verdade não são tocados.`)) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("delete_example_programs");
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_example_programs", "program", me.id, { deleted: Number(data) || count });
+      onNotice(`${Number(data) || count} programa(s) de exemplo apagado(s).`);
+      startEdit(undefined);
+      await reload();
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -3101,6 +3120,11 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
           <div className="grow">
             <p className="muted small">Seus programas de videoaulas. Rascunho só você vê; publicado aparece para todo mundo.</p>
           </div>
+          {programs.some((program) => program.is_example) && (
+            <button type="button" className="btn danger" disabled={busy} onClick={() => void deleteAllExamplePrograms()}>
+              Apagar programas de exemplo ({programs.filter((program) => program.is_example).length})
+            </button>
+          )}
           <button type="button" className="btn" disabled={busy} onClick={startNewProgram}>+ Novo programa</button>
         </div>
       </section>
@@ -3204,12 +3228,13 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
           <article className="card list-item" key={program.id}>
             <div className="admin-thumb small-thumb admin-ux-list-thumb">
               {program.cover_url
-                ? <SignedImage bucket="program-media" path={program.cover_path} url={program.cover_url} alt={program.title} transformWidth={360} width={360} height={360} />
+                ? <SignedImage bucket={program.is_example ? undefined : "program-media"} path={program.is_example ? undefined : program.cover_path} url={program.cover_url} alt={program.title} transformWidth={360} width={360} height={360} />
                 : <span className="muted small">Sem capa</span>}
             </div>
             <div className="grow">
               <strong>{program.title}</strong>
               <div className="muted small">
+                {program.is_example && <span className="badge">Exemplo</span>}{" "}
                 <AdminUxStatusBadge status={program.status} />{" "}
                 {program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}
                 {program.duration_days ? ` · ${program.duration_days} dias` : ""}

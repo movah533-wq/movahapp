@@ -6688,6 +6688,7 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   border-radius: 999px; font-size: .74rem; font-weight: 950; letter-spacing: .02em;
   box-shadow: 0 8px 22px rgba(0,0,0,.35);
 }
+.cover { position: relative; }
 .store-example-badge { left: .6rem; background: #facc15; color: #241a00; }
 .store-discount-badge { right: .6rem; background: linear-gradient(90deg,#ec008c,#ff6a00); color: #fff; }
 .store-soldout-badge { left: .6rem; top: auto; bottom: .6rem; background: #050308; color: #fff; border: 1px solid var(--line); }

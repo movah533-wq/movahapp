@@ -11,10 +11,15 @@ export async function loadChallenges(): Promise<Challenge[]> {
   const { data, error } = await getSupabase().rpc("list_challenges");
   if (error) throw error;
   const rows = (data ?? []) as Challenge[];
-  const urls = await signedUrls("program-media", rows.map((row) => row.cover_path));
+  const urls = await signedUrls(
+    "program-media",
+    rows.map((row) => row.cover_path).filter((path) => path && !path.startsWith("examples/")),
+  );
   return rows.map((row) => ({
     ...row,
-    cover_url: row.cover_path ? urls.get(row.cover_path) ?? null : null,
+    cover_url: row.cover_path?.startsWith("examples/")
+      ? `/${row.cover_path}`
+      : row.cover_path ? urls.get(row.cover_path) ?? null : null,
   }));
 }
 
@@ -58,16 +63,21 @@ export async function loadChallengeContent(
     ((checkinsResult.data ?? []) as Array<{ item_id: string }>).map((row) => row.item_id),
   );
   const items = (itemsResult.data ?? []) as ChallengeItem[];
-  const urls = await signedUrls("program-media", [
-    ...items.map((item) => item.video_path),
-    ...items.map((item) => item.video_cover_path),
-    ...items.map((item) => item.image_path),
-  ]);
+  const urls = await signedUrls(
+    "program-media",
+    [
+      ...items.map((item) => item.video_path),
+      ...items.map((item) => item.video_cover_path),
+      ...items.map((item) => item.image_path),
+    ].filter((path) => path && !path.startsWith("examples/")),
+  );
+  const resolve = (path: string | null) =>
+    path?.startsWith("examples/") ? `/${path}` : path ? urls.get(path) ?? null : null;
   const hydrated = items.map((item) => ({
     ...item,
-    video_url: item.video_path ? urls.get(item.video_path) ?? null : null,
-    video_cover_url: item.video_cover_path ? urls.get(item.video_cover_path) ?? null : null,
-    image_url: item.image_path ? urls.get(item.image_path) ?? null : null,
+    video_url: resolve(item.video_path),
+    video_cover_url: resolve(item.video_cover_path),
+    image_url: resolve(item.image_path),
     done: done.has(item.id),
   }));
   return days.map((day) => ({

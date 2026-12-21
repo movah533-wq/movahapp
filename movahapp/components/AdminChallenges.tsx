@@ -312,6 +312,25 @@ export default function AdminChallenges({
     }
   }
 
+  async function deleteAllExamples() {
+    const count = challenges.filter((challenge) => challenge.is_example).length;
+    if (!count) return;
+    if (!window.confirm(`Apagar todos os ${count} desafios de exemplo, com dias e conteúdo? Desafios de verdade não são tocados.`)) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("delete_example_challenges");
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_example_challenges", "challenge", me.id, { deleted: Number(data) || count });
+      onNotice(`${Number(data) || count} desafio(s) de exemplo apagado(s).`);
+      setEditing(null);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(challenge: Challenge) {
     if (!window.confirm(
       `Excluir o desafio "${challenge.title}"?\n\nSe já tiver participante ou solicitação, a exclusão é bloqueada: arquive em vez disso (quem entrou mantém o acesso).`,
@@ -517,6 +536,14 @@ export default function AdminChallenges({
         </form>
       </section>
 
+      {challenges.some((challenge) => challenge.is_example) && (
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button type="button" className="btn danger" disabled={busy} onClick={() => void deleteAllExamples()}>
+            Apagar desafios de exemplo ({challenges.filter((challenge) => challenge.is_example).length})
+          </button>
+        </div>
+      )}
+
       {loading ? <Loading inline /> : visible.length === 0 ? (
         <Empty title="Nenhum desafio ainda">
           <p>Crie o primeiro desafio no passo a passo acima: nome, preço e publicar.</p>
@@ -531,6 +558,7 @@ export default function AdminChallenges({
               )}
               <div className="grow">
                 <strong>{challenge.title}</strong>{" "}
+                {challenge.is_example && <span className="badge">Exemplo</span>}{" "}
                 <span className={`badge ${STATUS_BADGE[challenge.status]}`}>
                   {STATUS_LABEL[challenge.status]}
                 </span>
