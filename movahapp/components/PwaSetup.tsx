@@ -142,8 +142,12 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
         // primeira instalação não recarrega à toa.
         if (refreshing || !hadController) return;
         try {
-          if (window.sessionStorage.getItem("movah-sw-reloaded") === "1") return;
-          window.sessionStorage.setItem("movah-sw-reloaded", "1");
+          // Marca com horário: evita recarregar em loop, mas não trava
+          // as próximas atualizações na mesma sessão longa do app
+          // instalado (era isso que prendia versão velha no aparelho).
+          const lastReload = Number(window.sessionStorage.getItem("movah-sw-reloaded") ?? 0);
+          if (Date.now() - lastReload < 60000) return;
+          window.sessionStorage.setItem("movah-sw-reloaded", String(Date.now()));
         } catch { /* segue sem a marca */ }
         refreshing = true;
         reloadWhenCalm();
@@ -185,6 +189,8 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
             if (document.visibilityState === "visible") void registration.update().catch(() => undefined);
           };
           document.addEventListener("visibilitychange", checkUpdate);
+          // App aberto por horas também procura versão nova sozinho.
+          window.setInterval(checkUpdate, 15 * 60 * 1000);
         })
         .catch(() => undefined);
       return () => {
