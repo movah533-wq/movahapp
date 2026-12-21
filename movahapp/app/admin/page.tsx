@@ -12,6 +12,8 @@ import { getProfile } from "@/lib/data";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { friendlyErrorMessage, hardNavigate, signOutDestination, signOutMovah } from "@/lib/auth";
 import { lockScroll } from "@/lib/scrollLock";
+import { loadPlatformSettings } from "@/lib/commerce";
+import { legalIdentityFromSettings, missingLegalIdentityFields } from "@/lib/legal";
 import type { Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
@@ -215,6 +217,9 @@ export default function AdminPage() {
   }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
+  // Sinal discreto (!) no submenu quando falta configuração de venda:
+  // sem bloco de aviso grande duplicado dentro do conteúdo.
+  const [salesSetupMissing, setSalesSetupMissing] = useState<{ pix: boolean; lei: boolean }>({ pix: false, lei: false });
   const menuCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const isAdmin = me?.role === "admin";
@@ -409,6 +414,23 @@ export default function AdminPage() {
     };
   }, [denied, me, section]);
 
+  // Exclamação discreta nos submenus Pix/lei quando falta preencher.
+  // Recarrega ao trocar de seção/submenu pra sumir depois de salvar.
+  useEffect(() => {
+    if (!me || me.role !== "admin" || denied) return;
+    let cancelled = false;
+    void loadPlatformSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        setSalesSetupMissing({
+          pix: !settings?.pix_recipient_name?.trim(),
+          lei: missingLegalIdentityFields(legalIdentityFromSettings(settings)).length > 0,
+        });
+      })
+      .catch(() => { /* sem sinal se a leitura falhar; Visão geral avisa */ });
+    return () => { cancelled = true; };
+  }, [denied, me, section, ordersSubmenu]);
+
   // Menu lateral do Admin = mesmo comportamento do menu do usuário:
   // trava a rolagem de trás, Esc fecha e o foco vai pro botão fechar.
   useEffect(() => {
@@ -518,6 +540,14 @@ export default function AdminPage() {
           onClick={() => { changeSection("orders", item.id); if (isMobile) setOrdersSubmenuOpen(false); }}
         >
           <span className="grow">{item.label}</span>
+          {(item.id === "pix" && salesSetupMissing.pix) || (item.id === "lei" && salesSetupMissing.lei) ? (
+            <span
+              className="admin-submenu-alert"
+              role="img"
+              aria-label={item.id === "pix" ? "Falta o nome do recebedor do Pix" : "Identidade do vendedor incompleta"}
+              title={item.id === "pix" ? "Falta o nome do recebedor do Pix" : "Identidade do vendedor incompleta"}
+            >!</span>
+          ) : null}
           {item.id === "pedidos" && navBadge("orders")}
         </button>
       ))}

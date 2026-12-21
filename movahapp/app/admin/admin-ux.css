@@ -692,3 +692,69 @@ button.admin-ux-step { cursor: pointer; }
   .admin-tool-btn { width: 44px; height: 44px; }
   .admin-toolbar-search { width: 100%; }
 }
+
+/* ===== Admin compacto no computador (CRM de verdade) =====
+   O dono trabalha no computador com muitos dados: fontes, blocos,
+   espaçamentos, botões e cards menores e proporcionais, sem perder
+   função. No celular nada muda: focado no essencial, toque grande. */
+@media (min-width: 901px) {
+  .admin-shell { font-size: .875rem; line-height: 1.4; grid-template-columns: 248px minmax(0, 1fr); }
+  .admin-shell.admin-shell-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
+  .admin-shell.admin-shell-collapsed .admin-sidebar { width: 72px; }
+  .admin-sidebar { padding: .9rem .7rem; gap: .8rem; }
+  .admin-brand { padding: .2rem .25rem .7rem; }
+  .admin-brand-logo { height: 58px; max-width: 190px; }
+  .admin-shell-collapsed .admin-brand-logo { width: 50px; height: 50px; }
+  .admin-main { width: 100%; max-width: none; padding: .9rem 1.1rem 2rem; }
+  .admin-shell h1 { font-size: 1.3rem; }
+  .admin-shell h2 { font-size: 1rem; }
+  .admin-shell h3 { font-size: .92rem; }
+  .admin-dashboard, .admin-users-panel, .admin-audit-panel,
+  .admin-crm-panel, .admin-panel-content { gap: .65rem; }
+  .admin-dashboard-head h2, .admin-section-head h2 { font-size: 1.25rem; }
+  .admin-shell .panel, .admin-shell .card.panel { padding: .7rem .8rem; border-radius: 10px; }
+  .admin-shell .list { gap: .45rem; }
+  .admin-shell .list-item { padding: .55rem .7rem; gap: .6rem; border-radius: 9px; }
+  .admin-shell .btn { min-height: 34px; padding: .38rem .7rem; font-size: .85rem; border-radius: 8px; }
+  .admin-shell .btn.small { min-height: 32px; padding: .32rem .6rem; font-size: .82rem; }
+  .admin-shell input, .admin-shell select, .admin-shell textarea {
+    min-height: 38px; padding: .42rem .65rem; font-size: .88rem; border-radius: 8px;
+  }
+  .admin-shell textarea { min-height: 76px; }
+  .admin-shell .form { gap: .65rem; }
+  .admin-shell .form-row { gap: .65rem; }
+  .admin-shell label { gap: .3rem; font-size: .88rem; }
+  .admin-shell .badge, .admin-shell .admin-ux-badge { padding: .14rem .45rem; font-size: .72rem; }
+  .admin-shell .admin-nav { gap: .12rem; }
+  .admin-shell .admin-nav button { padding: .42rem .6rem; font-size: .88rem; gap: .55rem; }
+  .admin-shell .admin-nav-group-title { padding: .55rem .6rem .15rem; font-size: .68rem; }
+  .admin-shell .admin-submenu button { min-height: 34px; padding: .35rem .6rem; font-size: .85rem; }
+  .admin-tool-btn { width: 36px; height: 36px; border-radius: 8px; }
+  .admin-tool-btn svg { width: 18px; height: 18px; }
+  .admin-content-head { padding: .15rem 0 .6rem; gap: .7rem; }
+  .admin-content-head h1 { font-size: 1.3rem; }
+  .admin-kpi-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .55rem; }
+  .admin-shell .admin-kpi { padding: .65rem .75rem; border-radius: 10px; }
+  .admin-shell .admin-kpi strong { font-size: 1.3rem; }
+  .admin-shell .admin-funnel-grid strong { font-size: 1.2rem; }
+  .admin-chart-grid, .admin-ranking-grid, .admin-alert-grid { gap: .65rem; }
+  .admin-shell .admin-table th { padding: .45rem .6rem; font-size: .68rem; }
+  .admin-shell .admin-table td { padding: .5rem .6rem; font-size: .86rem; }
+  .admin-kanban { grid-auto-columns: minmax(262px, 300px); gap: .6rem; }
+  .admin-shell .admin-kanban-column { padding: .6rem; border-radius: 10px; }
+  .admin-shell .admin-kanban-card { padding: .6rem .7rem; border-radius: 10px; gap: .45rem; }
+  .admin-ux-list-card { padding: .6rem .7rem; gap: .65rem; border-radius: 10px; }
+  .admin-ux-list-card img, .admin-ux-list-card video,
+  .admin-ux-thumb, .admin-ux-list-thumb { width: 52px; height: 52px; }
+  .admin-ux-module, .admin-ux-summary, .admin-ux-empty { padding: .7rem; }
+  .admin-ux-lesson { padding: .5rem .65rem; }
+  .admin-ux-steps { margin: .7rem 0; gap: .4rem; }
+  .admin-shell .admin-rank-row, .admin-shell .admin-alert-row { padding: .5rem .65rem; }
+  .admin-shell .notice, .admin-shell .success, .admin-shell .error { padding: .55rem .75rem; }
+  .admin-create-shortcuts { padding: .7rem; }
+  .admin-ux-shortcut { min-height: 38px; padding: .45rem .75rem; font-size: .86rem; }
+  .admin-more-actions > summary { min-height: 36px; }
+  .admin-filter-select select { min-height: 38px; }
+  .admin-shell .modal { border-radius: 12px; }
+  .admin-shell .small { font-size: .8rem; }
+}

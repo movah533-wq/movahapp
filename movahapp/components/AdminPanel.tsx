@@ -1830,8 +1830,8 @@ function AdminContent({
 }
 
 function AdminOrders({
-  submenu = "pedidos", onSubmenuChange,
-  me, view, globalQuery, orders, payments, settings, reload, onNavigate, onNotice, onError,
+  submenu = "pedidos",
+  me, view, globalQuery, orders, payments, settings, reload, onNotice, onError,
 }: {
   submenu?: OrdersSubmenu;
   onSubmenuChange?: (submenu: OrdersSubmenu) => void;
@@ -2451,18 +2451,6 @@ function AdminOrders({
   if (view === "crm") {
     return (
       <div className="list">
-        {!isWhatsappSalesActive(settings) && (
-          <div className="notice">
-            {settings?.sales_whatsapp_enabled && !settings?.pix_recipient_name?.trim()
-              ? "Vendas pausadas: falta cadastrar o nome do recebedor do Pix em Pedidos e Pix. Solicitações pendentes continuam no funil."
-              : "As vendas pelo WhatsApp ainda não estão ativadas. Cadastre seu número do WhatsApp Business (55 + DDD) e o recebedor do Pix em Pedidos e Pix para novos cards entrarem no funil."}
-            <div className="row" style={{ marginTop: ".75rem" }}>
-              <button type="button" className="btn small" onClick={() => onSubmenuChange ? onSubmenuChange("pix") : onNavigate("orders")}>
-                Configurar WhatsApp de vendas
-              </button>
-            </div>
-          </div>
-        )}
         <AdminSalesKanban
           orders={orders}
           payments={payments}
@@ -2481,28 +2469,10 @@ function AdminOrders({
     );
   }
 
-  const missingLegal = missingLegalIdentityFields(legalIdentityFromSettings(settings));
-  const missingPixRecipient = !settings?.pix_recipient_name?.trim();
 
   return (
     <div className="list">
 
-      {submenu === "pedidos" && (missingPixRecipient || missingLegal.length > 0) && (
-        <div className="notice" role="alert">
-          {missingPixRecipient && (
-            <p style={{ margin: "0 0 .5rem" }}>
-              <strong>Vendas pausadas: falta o nome do recebedor do Pix.</strong>{" "}
-              <button type="button" className="btn small" onClick={() => onSubmenuChange?.("pix")}>Configurar agora</button>
-            </p>
-          )}
-          {missingLegal.length > 0 && (
-            <p style={{ margin: 0 }}>
-              <strong>Identidade do vendedor incompleta (lei):</strong> falta {missingLegal.join(", ")}.{" "}
-              <button type="button" className="btn small" onClick={() => onSubmenuChange?.("lei")}>Preencher agora</button>
-            </p>
-          )}
-        </div>
-      )}
 
       {(submenu === "pix" || submenu === "frete") && (
       <section className="card panel">
