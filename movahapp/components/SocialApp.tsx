@@ -26,6 +26,7 @@ import {
   getProfiles,
   hydrateProfiles,
   loadCart,
+  loadChatSuggestions,
   loadConversations,
   loadEvolution,
   loadExplorePage,
@@ -241,6 +242,9 @@ export default function SocialApp() {
   const [profileViewKey, setProfileViewKey] = useState(0);
   const [createInitialMode, setCreateInitialMode] = useState<"feed" | "reel" | "story">("feed");
   const [createLocked, setCreateLocked] = useState(false);
+  // Conversa que a notificação/perfil mandou abrir: vai por prop, não
+  // por sessionStorage, pra abertura não depender de remontagem.
+  const [pendingConversation, setPendingConversation] = useState<{ id: string; nonce: number } | null>(null);
   const [createKey, setCreateKey] = useState(0);
   const [sectionErrors, setSectionErrors] = useState<{ stories?: string; suggestions?: string; feed?: string }>({});
   const [seenSuggestionIds, setSeenSuggestionIds] = useState<string[]>([]);
@@ -431,7 +435,13 @@ export default function SocialApp() {
         const requestedProgramId = params.get("programa");
         const requestedProductId = params.get("produto");
         const postId = params.get("post");
-        if (requestedProfileId && uuid.test(requestedProfileId)) {
+        const requestedConversationId = params.get("conversa");
+        if (requestedConversationId && uuid.test(requestedConversationId)) {
+          // Clique em notificação do sistema/PWA: cai direto na conversa.
+          setSelectedProfileId(profile.id);
+          setPendingConversation({ id: requestedConversationId, nonce: 1 });
+          setView("messages");
+        } else if (requestedProfileId && uuid.test(requestedProfileId)) {
           setSelectedProfileId(requestedProfileId);
           setProfileInitialTab("posts");
           setView("profile");
@@ -580,6 +590,13 @@ export default function SocialApp() {
         void refreshSuggestions(me, seenSuggestionIds);
       }
     }
+  }
+
+  /** Abre direto aquela conversa (notificação de mensagem, perfil). */
+  function openConversationById(conversationId: string) {
+    sessionStorage.setItem("movah-conversation", conversationId);
+    setPendingConversation((current) => ({ id: conversationId, nonce: (current?.nonce ?? 0) + 1 }));
+    void changeView("messages");
   }
 
   function openProfile(profileId: string) {
@@ -1040,9 +1057,7 @@ export default function SocialApp() {
               try {
                 const { data, error: rpcError } = await getSupabase().rpc("get_or_create_direct_conversation", { other_user_id: profileId });
                 if (rpcError) throw rpcError;
-                sessionStorage.setItem("movah-conversation", String(data));
-                sessionStorage.setItem("movah-open-conversation", "1");
-                await changeView("messages");
+                openConversationById(String(data));
               } catch (err) { setError(errorMessage(err)); }
             }}
           />
@@ -1059,8 +1074,10 @@ export default function SocialApp() {
         )}
         {view === "messages" && (
           <MessagesView
+            key={pendingConversation ? `conv-${pendingConversation.nonce}` : "conv"}
             me={me}
             stories={stories}
+            initialConversationId={pendingConversation?.id ?? null}
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
             onNotice={setNotice}
@@ -1089,9 +1106,7 @@ export default function SocialApp() {
               await changeView("feed");
             }}
             onOpenConversation={async (conversationId) => {
-              sessionStorage.setItem("movah-conversation", conversationId);
-              sessionStorage.setItem("movah-open-conversation", "1");
-              await changeView("messages");
+              openConversationById(conversationId);
             }}
             onOpenProgram={async (programId) => {
               setCtaProgramId(programId);
@@ -1304,6 +1319,16 @@ function ExploreSearch({
     event.preventDefault();
     await runSearch(term);
   }
+
+  // Busca enquanto digita: ninguém precisa apertar Enter pra achar
+  // uma pessoa. O seqRef em runSearch descarta resultado velho.
+  const termRef = useRef(term);
+  useEffect(() => {
+    if (termRef.current === term) return;
+    termRef.current = term;
+    const timer = window.setTimeout(() => { void runSearch(term); }, 350);
+    return () => window.clearTimeout(timer);
+  }, [term, runSearch]);
 
   function clearSearch() {
     seqRef.current += 1;
@@ -3959,10 +3984,11 @@ interface PendingSend {
 }
 
 function MessagesView({
-  me, stories, onOpenProfile, onReport, onNotice, onUnreadChanged,
+  me, stories, initialConversationId, onOpenProfile, onReport, onNotice, onUnreadChanged,
 }: {
   me: Profile;
   stories: Story[];
+  initialConversationId?: string | null;
   onOpenProfile: (id: string) => void;
   onReport: (type: string, id: string) => void;
   onNotice: (m: string) => void;
@@ -3970,9 +3996,10 @@ function MessagesView({
   onUnreadChanged: () => Promise<void>;
 }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selectedId, setSelectedId] = useState<string>(() => sessionStorage.getItem("movah-conversation") ?? "");
+  const [selectedId, setSelectedId] = useState<string>(() => initialConversationId ?? sessionStorage.getItem("movah-conversation") ?? "");
   const selectedIdRef = useRef(selectedId);
-  const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(() => sessionStorage.getItem("movah-open-conversation") === "1");
+  const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(() =>
+    Boolean(initialConversationId) || sessionStorage.getItem("movah-open-conversation") === "1");
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [messagesCursor, setMessagesCursor] = useState<string | null>(null);
   const [messagesHasMore, setMessagesHasMore] = useState(false);
@@ -4026,6 +4053,14 @@ function MessagesView({
   const [groupSearch, setGroupSearch] = useState("");
   const [groupCandidates, setGroupCandidates] = useState<Profile[]>([]);
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
+  // Procurar pessoa pra conversar: resultado da busca e sugestões
+  // pra tela nunca ficar vazia sem explicação.
+  const [peopleResults, setPeopleResults] = useState<Profile[]>([]);
+  const [peopleBusy, setPeopleBusy] = useState(false);
+  const [peopleSearched, setPeopleSearched] = useState("");
+  const [chatSuggestions, setChatSuggestions] = useState<Profile[]>([]);
+  const peopleSeqRef = useRef(0);
+  const groupSeqRef = useRef(0);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mobileChatOpenRef = useRef(mobileChatOpen);
@@ -4264,6 +4299,55 @@ function MessagesView({
     }
   }
 
+  // Digitar na busca procura pessoa de verdade (nome ou @usuário),
+  // não só conversa que já existe. Sem digitar, mostra sugestões.
+  useEffect(() => {
+    const term = search.trim();
+    const seq = ++peopleSeqRef.current;
+    if (!term) return;
+    const timer = window.setTimeout(() => {
+      setPeopleBusy(true);
+      searchProfiles(term, me.id)
+        .then((rows) => {
+          if (peopleSeqRef.current !== seq) return;
+          setPeopleResults(rows.filter((profile) => profile.id !== me.id));
+          setPeopleSearched(term);
+        })
+        .catch((err) => {
+          if (peopleSeqRef.current !== seq) return;
+          setPeopleResults([]);
+          setPeopleSearched(term);
+          setLocalError(errorMessage(err));
+        })
+        .finally(() => {
+          if (peopleSeqRef.current === seq) setPeopleBusy(false);
+        });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search, me.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadChatSuggestions(me.id)
+      .then((rows) => { if (!cancelled) setChatSuggestions(rows); })
+      .catch(() => { if (!cancelled) setChatSuggestions([]); });
+    return () => { cancelled = true; };
+  }, [me.id]);
+
+  async function startDirectConversation(profile: Profile) {
+    try {
+      const { data, error } = await getSupabase().rpc("get_or_create_direct_conversation", {
+        other_user_id: profile.id,
+      });
+      if (error) throw error;
+      setSearch("");
+      await loadConversationsList();
+      await selectConversation(String(data));
+    } catch (err) {
+      setLocalError(errorMessage(err));
+    }
+  }
+
   function closeMobileChat() {
     if ((window.history.state as { movahChatOpen?: boolean } | null)?.movahChatOpen) {
       window.history.back();
@@ -4456,14 +4540,25 @@ function MessagesView({
     await loadConversationsList();
   }
 
-  async function searchGroupCandidates() {
+  async function searchGroupCandidates(term = groupSearch) {
+    const seq = ++groupSeqRef.current;
     try {
-      const rows = await searchProfiles(groupSearch);
+      const rows = await searchProfiles(term, me.id);
+      if (groupSeqRef.current !== seq) return;
       setGroupCandidates(rows.filter((profile) => profile.id !== me.id && !groupMembers.some((member) => member.id === profile.id)));
     } catch (err) {
-      setLocalError(errorMessage(err));
+      if (groupSeqRef.current === seq) setLocalError(errorMessage(err));
     }
   }
+
+  // No grupo também busca enquanto digita; abrindo sem digitar,
+  // já mostra gente pra adicionar.
+  useEffect(() => {
+    if (!showGroup) return;
+    const timer = window.setTimeout(() => { void searchGroupCandidates(groupSearch); }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showGroup, groupSearch, groupMembers.length]);
 
   async function createGroup(event: FormEvent) {
     event.preventDefault();
@@ -4549,14 +4644,14 @@ function MessagesView({
 
         <div className="conversation-items">
           {loadingList && conversations.length === 0 && <p className="muted messages-state">Carregando conversas...</p>}
-          {!loadingList && conversations.length === 0 && (
+          {!loadingList && conversations.length === 0 && !search.trim() && (
             <div className="messages-empty">
               <strong>Nenhuma conversa ainda</strong>
-              <p>Abra um perfil e toque em Mensagem, ou crie um grupo.</p>
+              <p>Toque numa pessoa abaixo pra começar, ou procure pelo nome ou @usuário.</p>
             </div>
           )}
-          {!loadingList && conversations.length > 0 && filteredConversations.length === 0 && (
-            <p className="muted messages-state">Nenhuma conversa encontrada para “{search}”.</p>
+          {!loadingList && search.trim() && filteredConversations.length === 0 && peopleResults.length === 0 && peopleSearched === search.trim() && (
+            <p className="muted messages-state">Nenhuma pessoa encontrada para “{search.trim()}”. Confira o nome ou o @usuário.</p>
           )}
           {filteredConversations.map((conversation) => {
             const others = conversation.participants?.filter((profile) => profile.id !== me.id) ?? [];
@@ -4600,6 +4695,63 @@ function MessagesView({
               </button>
             );
           })}
+
+          {search.trim() && peopleBusy && peopleSearched !== search.trim() && (
+            <p className="muted messages-state">Procurando pessoas...</p>
+          )}
+          {search.trim() && peopleResults.length > 0 && (
+            <>
+              <p className="messages-section-label">Pessoas</p>
+              {peopleResults.map((profile) => (
+                <button
+                  type="button"
+                  key={profile.id}
+                  className="conversation-item"
+                  onClick={() => void startDirectConversation(profile)}
+                  aria-label={`Conversar com ${profile.display_name}, @${profile.username}`}
+                >
+                  <span className="conversation-avatar"><Avatar profile={profile} size={64} /></span>
+                  <span className="conversation-copy">
+                    <span className="conversation-title-row"><strong>{profile.display_name}</strong></span>
+                    <span className="conversation-preview-row">
+                      <span className="conversation-preview">
+                        @{profile.username}{profile.is_private ? " · perfil privado" : ""}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
+
+          {!search.trim() && chatSuggestions.length > 0 && (
+            <>
+              <p className="messages-section-label">Pra conversar</p>
+              {chatSuggestions
+                .filter((profile) => !conversations.some((conversation) =>
+                  conversation.type === "direct"
+                  && (conversation.participants ?? []).some((participant) => participant.id === profile.id)))
+                .map((profile) => (
+                  <button
+                    type="button"
+                    key={profile.id}
+                    className="conversation-item"
+                    onClick={() => void startDirectConversation(profile)}
+                    aria-label={`Conversar com ${profile.display_name}, @${profile.username}`}
+                  >
+                    <span className="conversation-avatar"><Avatar profile={profile} size={64} /></span>
+                    <span className="conversation-copy">
+                      <span className="conversation-title-row"><strong>{profile.display_name}</strong></span>
+                      <span className="conversation-preview-row">
+                        <span className="conversation-preview">
+                          @{profile.username}{profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : ""}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                ))}
+            </>
+          )}
         </div>
       </div>
 
@@ -4728,6 +4880,17 @@ function MessagesView({
         </div>
 
         <form className="chat-form" onSubmit={sendMessage}>
+          {localError && mobileChatOpen && (
+            <div className="error messages-error" role="alert">
+              <span>{localError}</span>
+              <button type="button" onClick={() => setLocalError("")}>Entendi</button>
+            </div>
+          )}
+          {selected?.type === "direct" && otherParticipants.length === 0 && (
+            <div className="error messages-error" role="alert">
+              <span>A outra pessoa não está mais nesta conversa, então a mensagem não chegaria a ninguém. Procure a pessoa na busca pra reabrir a conversa.</span>
+            </div>
+          )}
           {optimizing && (
             <MediaOptimizeProgress
               percent={optimizing.percent}
@@ -4769,7 +4932,7 @@ function MessagesView({
             <button
               type="submit"
               className="chat-send"
-              disabled={busy || !selected || (!body.trim() && !file)}
+              disabled={busy || !selected || (selected.type === "direct" && otherParticipants.length === 0) || (!body.trim() && !file)}
               aria-label={busy ? "Enviando mensagem" : "Enviar mensagem"}
             >
               {busy ? <Icon name="refresh" size={20} /> : <Icon name="send" size={21} />}
@@ -4918,7 +5081,9 @@ function NotificationsView({
 
   /** Toque na notificação leva ao destino de verdade. */
   async function openNotification(notification: NotificationRow) {
-    await markOneRead(notification);
+    // Marca como lida sem travar a navegação: se a rede demorar, o
+    // toque ainda abre o destino na hora.
+    void markOneRead(notification).catch(() => undefined);
     const adminSection = adminSectionFor(notification);
     if (adminSection) {
       router.push(`/admin?section=${adminSection}`);

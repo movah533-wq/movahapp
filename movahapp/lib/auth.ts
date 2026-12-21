@@ -33,7 +33,7 @@ export function safeNextPath(raw: string | null | undefined): string {
 export function currentSharedNext(): string {
   if (typeof window === "undefined") return "/";
   const params = new URLSearchParams(window.location.search);
-  for (const key of ["post", "profile", "programa", "produto"]) {
+  for (const key of ["post", "profile", "programa", "produto", "conversa"]) {
     const value = params.get(key);
     if (value && UUID.test(value)) return `/?${key}=${value}`;
   }

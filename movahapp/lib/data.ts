@@ -465,21 +465,33 @@ export async function searchPosts(meId: string, term: string): Promise<Post[]> {
 export async function searchProfiles(term: string, meId?: string): Promise<Profile[]> {
   const clean = term.trim().replace(/^@/, "");
   const supabase = getSupabase();
-  // Duas consultas separadas em vez de .or() com o termo cru: vírgula,
-  // parêntese, % e _ no que a pessoa digitou não quebram a busca nem
-  // viram curinga.
-  const pattern = `%${escapeIlike(clean)}%`;
-  const base = () => supabase.from("profiles").select("*").order("created_at", { ascending: false }).limit(40);
-  const [byUsername, byName] = clean
-    ? await Promise.all([base().ilike("username", pattern), base().ilike("display_name", pattern)])
-    : [await base(), { data: [], error: null }];
-  throwIfError(byUsername.error);
-  throwIfError(byName.error);
-  const merged = new Map<string, Profile>();
-  for (const profile of [...((byUsername.data ?? []) as Profile[]), ...((byName.data ?? []) as Profile[])]) {
-    if (!merged.has(profile.id)) merged.set(profile.id, profile);
+  // RPC no banco: ignora acento e caixa ("joao" acha "João", "rafael"
+  // acha Rafael Ponticelli) e respeita a RLS de profiles — perfil
+  // privado aparece na busca, só o conteúdo é privado.
+  let found: Profile[] | null = null;
+  const { data: rpcData, error: rpcError } = await supabase.rpc("search_profiles", {
+    term: clean,
+    max_results: 40,
+  });
+  if (!rpcError && Array.isArray(rpcData)) {
+    found = rpcData as Profile[];
+  } else {
+    // Banco ainda sem a migration: duas consultas separadas em vez de
+    // .or() com o termo cru, pra vírgula/parêntese/%/_ não quebrarem.
+    const pattern = `%${escapeIlike(clean)}%`;
+    const base = () => supabase.from("profiles").select("*").order("created_at", { ascending: false }).limit(40);
+    const [byUsername, byName] = clean
+      ? await Promise.all([base().ilike("username", pattern), base().ilike("display_name", pattern)])
+      : [await base(), { data: [], error: null }];
+    throwIfError(byUsername.error);
+    throwIfError(byName.error);
+    const merged = new Map<string, Profile>();
+    for (const profile of [...((byUsername.data ?? []) as Profile[]), ...((byName.data ?? []) as Profile[])]) {
+      if (!merged.has(profile.id)) merged.set(profile.id, profile);
+    }
+    found = [...merged.values()];
   }
-  const profiles = await hydrateProfiles([...merged.values()].slice(0, 40));
+  const profiles = await hydrateProfiles(found.slice(0, 40));
   if (!meId || !profiles.length) return profiles;
   const { data: follows } = await supabase
     .from("follows")
@@ -493,6 +505,45 @@ export async function searchProfiles(term: string, meId?: string): Promise<Profi
     ...profile,
     follow_status: (statusById.get(profile.id) as Profile["follow_status"]) ?? null,
   }));
+}
+
+/**
+ * Pessoas pra começar uma conversa sem precisar digitar: quem você
+ * segue, quem segue você e, pra completar, gente recente da Movah.
+ * Nunca inclui você nem quem você bloqueou.
+ */
+export async function loadChatSuggestions(meId: string, limit = 12): Promise<Profile[]> {
+  const supabase = getSupabase();
+  const [{ data: following }, { data: followers }, { data: blocks }] = await Promise.all([
+    supabase.from("follows").select("following_id").eq("follower_id", meId).eq("status", "accepted"),
+    supabase.from("follows").select("follower_id").eq("following_id", meId).eq("status", "accepted"),
+    supabase.from("blocks").select("blocked_id").eq("blocker_id", meId),
+  ]);
+  const blocked = new Set(((blocks ?? []) as Array<{ blocked_id: string }>).map((row) => row.blocked_id));
+  const reasonById = new Map<string, string>();
+  for (const row of (following ?? []) as Array<{ following_id: string }>) {
+    if (row.following_id !== meId && !blocked.has(row.following_id)) reasonById.set(row.following_id, "Você segue");
+  }
+  for (const row of (followers ?? []) as Array<{ follower_id: string }>) {
+    if (row.follower_id !== meId && !blocked.has(row.follower_id) && !reasonById.has(row.follower_id)) {
+      reasonById.set(row.follower_id, "Segue você");
+    }
+  }
+  const known = await getProfiles([...reasonById.keys()]);
+  const result: Profile[] = [];
+  for (const [id, reason] of reasonById.entries()) {
+    const profile = known.get(id);
+    if (profile) result.push({ ...profile, suggestion_reason: reason });
+  }
+  if (result.length < limit) {
+    const recent = await searchProfiles("", meId);
+    for (const profile of recent) {
+      if (result.length >= limit) break;
+      if (profile.id === meId || blocked.has(profile.id) || reasonById.has(profile.id)) continue;
+      result.push({ ...profile, suggestion_reason: "Na Movah" });
+    }
+  }
+  return result.slice(0, limit);
 }
 
 export async function loadSuggestions(

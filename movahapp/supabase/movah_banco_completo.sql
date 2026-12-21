@@ -8268,3 +8268,119 @@ revoke all on function public.delete_my_health_data() from anon;
 grant execute on function public.delete_my_health_data() to authenticated;
 
 notify pgrst, 'reload schema';
+
+-- ===== Busca de pessoas + conversa direta (2026-12-21) =====
+-- Busca de pessoas sem tropeçar em acento/caixa: "rafael" acha
+-- "Rafael Ponticelli", "joao" acha "João". SECURITY INVOKER: a RLS de
+-- profiles continua valendo (perfil privado aparece na busca, só o
+-- conteúdo é privado; suspenso/bloqueado segue escondido pela policy).
+
+create or replace function public.fold_search_text(value text)
+returns text
+language sql
+immutable
+set search_path = public
+as $$
+  select lower(translate(
+    coalesce(value, ''),
+    'áàâãäéèêëíìîïóòôõöúùûüçñýÿÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝ',
+    'aaaaaeeeeiiiiooooouuuucnyyAAAAAEEEEIIIIOOOOOUUUUCNY'
+  ));
+$$;
+
+create or replace function public.search_profiles(term text, max_results integer default 40)
+returns setof public.profiles
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with cleaned as (
+    select public.fold_search_text(regexp_replace(trim(coalesce(term, '')), '^@', '')) as needle
+  ),
+  pattern as (
+    select '%' || replace(replace(replace(needle, '\', '\\'), '%', '\%'), '_', '\_') || '%' as like_pattern,
+           needle
+    from cleaned
+  )
+  select p.*
+  from public.profiles p, pattern
+  where pattern.needle = ''
+     or public.fold_search_text(p.username) like pattern.like_pattern escape '\'
+     or public.fold_search_text(p.display_name) like pattern.like_pattern escape '\'
+  order by
+    case
+      when pattern.needle <> '' and public.fold_search_text(p.username) = pattern.needle then 0
+      when pattern.needle <> '' and public.fold_search_text(p.username) like replace(replace(replace(pattern.needle, '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\' then 1
+      when pattern.needle <> '' and public.fold_search_text(p.display_name) like replace(replace(replace(pattern.needle, '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\' then 2
+      else 3
+    end,
+    p.created_at desc
+  limit greatest(1, least(coalesce(max_results, 40), 80));
+$$;
+
+revoke all on function public.search_profiles(text, integer) from public;
+grant execute on function public.search_profiles(text, integer) to authenticated;
+grant execute on function public.fold_search_text(text) to authenticated;
+
+notify pgrst, 'reload schema';
+grant execute on function public.search_profiles(text, integer) to service_role;
+grant execute on function public.fold_search_text(text) to service_role;
+-- Conversa direta órfã: se uma pessoa saía da conversa, a linha dela
+-- em conversation_participants sumia e get_or_create_direct_conversation
+-- devolvia a mesma conversa sem recolocar o participante. A mensagem
+-- entrava no banco, mas não chegava a ninguém (sem destinatário, sem
+-- notificação) — parecia que o envio tinha parado.
+-- Correção: ao reaproveitar a conversa, garante os dois participantes;
+-- e repara as conversas diretas já quebradas usando o direct_key.
+
+create or replace function public.get_or_create_direct_conversation(other_user_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me uuid := auth.uid();
+  key text;
+  conversation_id uuid;
+begin
+  if me is null or other_user_id is null or me = other_user_id then
+    raise exception 'Usuário inválido.';
+  end if;
+  if not public.current_user_active() or public.is_blocked_between(me, other_user_id) then
+    raise exception 'Não é possível iniciar esta conversa.';
+  end if;
+  if not exists (select 1 from public.profiles where id = other_user_id and is_suspended = false) then
+    raise exception 'Perfil não encontrado.';
+  end if;
+  key := least(me::text, other_user_id::text) || ':' || greatest(me::text, other_user_id::text);
+  select id into conversation_id from public.conversations where direct_key = key;
+  if conversation_id is null then
+    insert into public.conversations (type, direct_key, created_by)
+    values ('direct', key, me)
+    returning id into conversation_id;
+  end if;
+  -- Conversa nova ou reaproveitada: os dois participantes sempre dentro.
+  insert into public.conversation_participants (conversation_id, user_id, role) values
+    (conversation_id, me, 'owner'),
+    (conversation_id, other_user_id, 'member')
+  on conflict do nothing;
+  return conversation_id;
+end;
+$$;
+
+grant execute on function public.get_or_create_direct_conversation(uuid) to authenticated;
+
+-- Reparo: conversa direta com participante faltando volta a ter os dois
+-- (os ids estão no direct_key "id1:id2").
+insert into public.conversation_participants (conversation_id, user_id, role)
+select c.id, participant_id::uuid, 'member'
+from public.conversations c
+cross join lateral unnest(string_to_array(c.direct_key, ':')) as participant_id
+where c.type = 'direct'
+  and c.direct_key is not null
+  and exists (select 1 from public.profiles p where p.id = participant_id::uuid)
+on conflict do nothing;
+
+notify pgrst, 'reload schema';
