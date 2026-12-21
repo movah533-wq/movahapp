@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import type { Profile } from "@/lib/types";
 import { IconButton } from "@/components/icons";
 import {
@@ -198,8 +198,48 @@ export function MediaOptimizeProgress({
   );
 }
 
+/**
+ * Animação de carregamento da Movah: anel em degradê girando em volta
+ * do M (pulsando de leve) e as letras "ovah" acendendo em sequência.
+ * Leve (só CSS) e respeita quem prefere menos movimento.
+ */
+export function MovahLoader({ small = false }: { small?: boolean }) {
+  const grad = `movah-loader-grad-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  return (
+    <span className={small ? "movah-loader small" : "movah-loader"} aria-hidden="true">
+      <span className="movah-loader-mark">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <linearGradient id={grad} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#7c00ff" />
+              <stop offset="38%" stopColor="#c026d3" />
+              <stop offset="68%" stopColor="#ec008c" />
+              <stop offset="100%" stopColor="#ff6a00" />
+            </linearGradient>
+          </defs>
+          <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke={`url(#${grad})`} strokeWidth="4" />
+          <path
+            d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
+            fill={`url(#${grad})`}
+          />
+        </svg>
+      </span>
+      {!small && (
+        <span className="movah-loader-word">
+          <span>o</span><span>v</span><span>a</span><span>h</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function Loading({ text = "Carregando..." }: { text?: string }) {
-  return <section className="card empty">{text}</section>;
+  return (
+    <section className="card empty movah-loading" role="status" aria-label={text}>
+      <MovahLoader />
+      <span className="movah-loading-text">{text}</span>
+    </section>
+  );
 }
 
 export function PasswordField({

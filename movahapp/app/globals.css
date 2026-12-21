@@ -5572,3 +5572,102 @@ button.health-tool-card:active { transform: scale(.99); }
 @media (prefers-reduced-motion: reduce) {
   .iv-tap::after { animation: none; }
 }
+
+/* ===== Abertura da Movah: M sozinho no centro, afasta pra trás e
+   as letras "ovah" deslizam da lateral até formar a logo no meio.
+   Camada por cima de tudo, com o app carregando atrás; toque pula. */
+.splash-intro {
+  position: fixed; inset: 0; z-index: 9999;
+  display: grid; place-items: center;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(124, 0, 255, .38), transparent 55%),
+    radial-gradient(circle at 78% 78%, rgba(255, 106, 0, .16), transparent 45%),
+    #050308;
+  animation: splash-intro-out .38s ease 1.52s forwards;
+}
+.splash-intro-done { animation: splash-intro-out .3s ease forwards; }
+@keyframes splash-intro-out { to { opacity: 0; visibility: hidden; } }
+.splash-logo { width: min(74vw, 390px); height: auto; display: block; overflow: visible; }
+.splash-mark, .splash-word { transform-box: fill-box; transform-origin: center; }
+.splash-mark { animation: splash-mark 1.5s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes splash-mark {
+  0% { transform: translate(67px, 0) scale(1.6); opacity: 0; }
+  14% { transform: translate(67px, 0) scale(1.66); opacity: 1; }
+  34% { transform: translate(67px, 0) scale(1.6); opacity: 1; }
+  72% { transform: translate(0, 0) scale(.96); opacity: 1; }
+  86% { transform: translate(0, 0) scale(1.03); opacity: 1; }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+.splash-word { animation: splash-word 1.5s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes splash-word {
+  0%, 36% { transform: translate(150px, 0); opacity: 0; }
+  74% { transform: translate(-5px, 0); opacity: 1; }
+  88% { transform: translate(2px, 0); opacity: 1; }
+  100% { transform: translate(0, 0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-intro { animation: splash-intro-out .3s ease .7s forwards; }
+  .splash-mark, .splash-word { animation: none; }
+}
+
+/* Logo completa agora é ícone (M) + "ovah": mais estreita que antes.
+   Larguras ajustadas pra manter a mesma altura/tamanho visual de
+   sempre, grande e centralizada na barra superior. */
+.landing-topbar-logo { width: min(156px, 40vw); }
+@media (max-width: 430px) {
+  .topbar .brand-logo { width: min(128px, 34vw); height: auto; }
+  .landing-topbar-logo { width: min(124px, 38vw); }
+}
+
+/* ===== Carregamento da Movah: anel em degradê girando em volta do M
+   e as letras "ovah" acendendo em sequência. Só aparece se o
+   carregamento passar de um instante, pra não piscar à toa. */
+.movah-loading {
+  display: grid; justify-items: center; gap: .8rem;
+  opacity: 0; animation: movah-loading-in .3s ease .35s forwards;
+}
+@keyframes movah-loading-in { to { opacity: 1; } }
+.movah-loading-text { color: var(--muted); font-weight: 700; }
+.movah-loading-inline { display: flex; align-items: center; gap: .55rem; }
+.movah-loader { display: inline-flex; align-items: center; gap: .45rem; }
+.movah-loader-mark {
+  position: relative; width: 54px; height: 54px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  animation: movah-loader-pulse 1.4s ease-in-out infinite;
+}
+.movah-loader-mark svg { width: 42px; height: 42px; display: block; }
+.movah-loader-mark::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 18%, #7c00ff 38%, #ec008c 62%, #ff6a00 82%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: movah-loader-spin 1.1s linear infinite;
+}
+@keyframes movah-loader-spin { to { transform: rotate(360deg); } }
+@keyframes movah-loader-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
+}
+.movah-loader-word {
+  display: inline-flex; font-size: 1.9rem; font-weight: 800;
+  letter-spacing: -.04em; line-height: 1; color: #fff;
+}
+.movah-loader-word span { opacity: .22; animation: movah-loader-letter 1.4s ease-in-out infinite; }
+.movah-loader-word span:nth-child(2) { animation-delay: .14s; }
+.movah-loader-word span:nth-child(3) { animation-delay: .28s; }
+.movah-loader-word span:nth-child(4) { animation-delay: .42s; }
+@keyframes movah-loader-letter {
+  0%, 100% { opacity: .22; }
+  35% { opacity: 1; }
+}
+.movah-loader.small .movah-loader-mark { width: 24px; height: 24px; }
+.movah-loader.small .movah-loader-mark svg { width: 18px; height: 18px; }
+.movah-loader.small .movah-loader-mark::before {
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+}
+@media (prefers-reduced-motion: reduce) {
+  .movah-loading { animation: none; opacity: 1; }
+  .movah-loader-mark, .movah-loader-mark::before, .movah-loader-word span { animation: none; }
+  .movah-loader-word span { opacity: .85; }
+}

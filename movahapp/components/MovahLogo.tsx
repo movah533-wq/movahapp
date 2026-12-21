@@ -3,8 +3,10 @@ import { useId } from "react";
 /**
  * Logo oficial da Movah recriada em SVG, sem fundo atrás:
  * letra M em degradê roxo-magenta-laranja dentro de quadrado
- * arredondado preto com borda em degradê, nome "movah" branco
- * em minúsculas ao lado. Flutua sobre qualquer fundo do app.
+ * arredondado preto com borda em degradê e "ovah" branco em
+ * minúsculas ao lado — o M do ícone já é a primeira letra, então
+ * lê-se "Movah" uma vez só, sem M duplicado. Flutua sobre qualquer
+ * fundo do app.
  */
 export default function MovahLogo({ className = "brand-logo" }: { className?: string }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -12,7 +14,7 @@ export default function MovahLogo({ className = "brand-logo" }: { className?: st
   return (
     <svg
       className={className}
-      viewBox="0 0 290 100"
+      viewBox="0 0 234 100"
       role="img"
       aria-label="Movah"
       preserveAspectRatio="xMidYMid meet"
@@ -40,9 +42,11 @@ export default function MovahLogo({ className = "brand-logo" }: { className?: st
         fontSize="56"
         fontWeight="800"
         letterSpacing="-2"
+        textLength="120"
+        lengthAdjust="spacingAndGlyphs"
         style={{ fontFamily: "inherit" }}
       >
-        movah
+        ovah
       </text>
     </svg>
   );

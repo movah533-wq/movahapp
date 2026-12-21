@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { APP_NAME } from "@/lib/supabase";
+import SplashIntro from "@/components/SplashIntro";
 
 export const metadata: Metadata = {
   title: `${APP_NAME} — fitness, saúde e bem-estar`,
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               "window.addEventListener('appinstalled',function(){window.__movahInstallPrompt=null;});",
           }}
         />
+        <SplashIntro />
         {children}
       </body>
     </html>

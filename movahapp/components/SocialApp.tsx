@@ -19,7 +19,7 @@ import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/Media
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, PasswordField, SignedImage } from "@/components/ui";
+import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage } from "@/components/ui";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
@@ -2284,7 +2284,7 @@ function CreateView({
             </button>
             <strong>{mode === "story" ? "Novo story" : mode === "reel" ? "Novo vídeo curto" : "Nova publicação"}</strong>
             <button type="submit" className="create-publish-link" disabled={busy}>
-              {busy ? "Publicando…" : "Publicar"}
+              {busy ? <><MovahLoader small /> Publicando…</> : "Publicar"}
             </button>
           </header>
 
@@ -2371,7 +2371,7 @@ function CreateView({
               />
             )}
             <button type="submit" className="btn create-publish-btn" disabled={busy}>
-              {optimizing ? "Preparando…" : busy ? "Publicando…" : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
+              {optimizing ? <><MovahLoader small /> Preparando…</> : busy ? <><MovahLoader small /> Publicando…</> : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
             </button>
           </footer>
         </form>
@@ -5995,7 +5995,7 @@ function MessagesView({
         )}
 
         <div className="conversation-items">
-          {loadingList && conversations.length === 0 && <p className="muted messages-state">Carregando conversas...</p>}
+          {loadingList && conversations.length === 0 && <p className="muted messages-state movah-loading-inline"><MovahLoader small /> Carregando conversas...</p>}
           {!loadingList && conversations.length === 0 && !search.trim() && (
             <div className="messages-empty">
               <strong>Nenhuma conversa ainda</strong>
@@ -6183,7 +6183,7 @@ function MessagesView({
               <p>Escolha uma conversa ao lado ou abra o perfil de alguém para começar.</p>
             </div>
           )}
-          {selected && loadingChat && messages.length === 0 && <p className="muted messages-state">Carregando mensagens...</p>}
+          {selected && loadingChat && messages.length === 0 && <p className="muted messages-state movah-loading-inline"><MovahLoader small /> Carregando mensagens...</p>}
           {selected && messagesHasMore && (
             <div className="load-older-row">
               <button type="button" className="btn secondary small" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
