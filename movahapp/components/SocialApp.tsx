@@ -5959,25 +5959,22 @@ function MessagesView({
     setBusy(true);
     const supabase = getSupabase();
     try {
-      const { data: conversation, error } = await supabase.from("conversations").insert({
-        type: "group",
-        title: groupTitle.trim(),
-        created_by: me.id,
-      }).select("*").single();
+      // Criar grupo é uma função do banco que já coloca todo mundo
+      // dentro de uma vez (inserir a conversa e depois os participantes
+      // pela tela esbarrava na regra de leitura: quem cria ainda não é
+      // participante e o banco escondia a conversa dele mesmo).
+      const { data: conversationId, error } = await supabase.rpc("create_group_conversation", {
+        p_title: groupTitle.trim(),
+        p_member_ids: groupMembers.map((member) => member.id),
+      });
       if (error) throw error;
-      const participants = [
-        { conversation_id: conversation.id, user_id: me.id, role: "owner" },
-        ...groupMembers.map((member) => ({ conversation_id: conversation.id, user_id: member.id, role: "member" })),
-      ];
-      const { error: participantsError } = await supabase.from("conversation_participants").insert(participants);
-      if (participantsError) throw participantsError;
       setShowGroup(false);
       setGroupTitle("");
       setGroupSearch("");
       setGroupCandidates([]);
       setGroupMembers([]);
       await loadConversationsList();
-      await selectConversation(conversation.id);
+      await selectConversation(conversationId as string);
       onNotice("Grupo criado.");
     } catch (err) {
       setLocalError(errorMessage(err));
