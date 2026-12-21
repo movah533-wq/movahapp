@@ -7,8 +7,12 @@
  * Cerca de 3,3 segundos; tocar pula.
  *
  * Atualizar (puxar pra atualizar / recarregar): NUNCA a abertura.
- * Só o M bem grande, fixo no centro exato da tela, sem bloco de
- * fundo, com o brilho correndo na moldura, por cerca de 2 segundos.
+ * O M bem grande com o brilho correndo na moldura e "movah" escrito
+ * embaixo, fixo no centro exato da tela, sem bloco/card atrás da
+ * logo, por cerca de 2 segundos. O fundo é sólido da identidade:
+ * nada de animação girando transparente na frente do app já aberto.
+ * Quando o conteúdo fica pronto (sinal do aplicativo), a camada
+ * sai de vez, respeitando os ~2 segundos pedidos.
  *
  * As duas camadas nascem ESCONDIDAS e com o visual crítico embutido
  * aqui mesmo (estilo inline), sem depender do CSS externo: assim,
@@ -32,10 +36,12 @@ const CRITICAL_CSS = `
 @keyframes movah-splash-mark{0%{transform:translateY(46px) scale(1.55);opacity:0}10%{transform:translateY(46px) scale(1.62);opacity:1}38%{transform:translateY(46px) scale(1.55);opacity:1}62%{transform:translateY(0) scale(.97);opacity:1}70%{transform:translateY(0) scale(1.03);opacity:1}78%,100%{transform:translateY(0) scale(1);opacity:1}}
 #movah-splash .splash-word{animation:movah-splash-word 2.9s cubic-bezier(.22,1,.36,1) both}
 @keyframes movah-splash-word{0%,40%{transform:translateY(30px);opacity:0}64%{transform:translateY(-4px);opacity:1}72%{transform:translateY(2px);opacity:1}80%,100%{transform:translateY(0);opacity:1}}
-#movah-refresh-loading{position:fixed;inset:0;z-index:9999;display:none;place-items:center;background:transparent;pointer-events:none}
+#movah-refresh-loading{position:fixed;inset:0;z-index:9999;display:none;place-items:center;background:radial-gradient(circle at 50% 42%,rgba(124,0,255,.30),transparent 55%),radial-gradient(circle at 78% 78%,rgba(255,106,0,.12),transparent 45%),#050308;pointer-events:none}
 #movah-refresh-loading.movah-show{display:grid}
 #movah-refresh-loading.movah-done{animation:movah-splash-out .3s ease forwards}
+#movah-refresh-loading .movah-refresh-inner{display:flex;flex-direction:column;align-items:center;gap:.9rem}
 #movah-refresh-loading .movah-refresh-mark{width:min(52vw,240px);height:min(52vw,240px);display:block}
+#movah-refresh-loading .movah-refresh-word{color:#fff;font-weight:800;letter-spacing:-.03em;line-height:1;font-size:clamp(2.2rem,11vw,3.6rem)}
 #movah-refresh-loading .movah-refresh-mark svg{width:100%;height:100%;display:block;overflow:visible;filter:drop-shadow(0 0 26px rgba(236,0,140,.55))}
 #movah-refresh-loading .movah-loader-runner{animation:movah-loader-run 1.15s linear infinite}
 @keyframes movah-loader-run{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}
@@ -90,10 +96,12 @@ export default function SplashIntro() {
           </g>
         </svg>
       </div>
-      {/* Carregamento de atualização: só o M bem grande no centro,
-          brilho correndo na moldura, sem bloco de fundo. */}
+      {/* Carregamento de atualização: M bem grande no centro com o
+          brilho correndo na moldura e "movah" embaixo, sem bloco
+          atrás da logo. */}
       <div id="movah-refresh-loading" role="status" aria-label="Atualizando" style={{ display: "none" }}>
-        <span className="movah-refresh-mark" aria-hidden="true">
+        <span className="movah-refresh-inner" aria-hidden="true">
+        <span className="movah-refresh-mark">
           <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
             <defs>
               <linearGradient id="refresh-loader-grad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -123,6 +131,8 @@ export default function SplashIntro() {
               fill="url(#refresh-loader-grad)"
             />
           </svg>
+        </span>
+        <span className="movah-refresh-word">movah</span>
         </span>
       </div>
       <script
@@ -313,9 +323,14 @@ export default function SplashIntro() {
     var startedAt = Date.now();
     var pageLoaded = document.readyState === "complete";
     window.addEventListener("load", function () { pageLoaded = true; });
+    // O aplicativo avisa quando o conteúdo ficou pronto; aí a camada
+    // sai de vez (respeitando os ~2s), sem sobrar girando na frente
+    // do app já aberto esperando imagem/recurso lento da página.
+    var appReady = document.documentElement.getAttribute("data-movah-ready") === "1";
+    window.addEventListener("movah:app-ready", function () { appReady = true; });
     var check = window.setInterval(function () {
       var elapsed = Date.now() - startedAt;
-      if ((elapsed >= 2000 && pageLoaded) || elapsed >= 6000) {
+      if ((elapsed >= 2000 && (appReady || pageLoaded)) || elapsed >= 6000) {
         window.clearInterval(check);
         refresh.classList.add("movah-done");
         window.setTimeout(function () {

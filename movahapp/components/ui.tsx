@@ -199,9 +199,10 @@ export function MediaOptimizeProgress({
 }
 
 /**
- * Animação de carregamento da Movah: só o M parado e o brilho em
+ * Animação de carregamento da Movah: o M parado com o brilho em
  * degradê correndo pela moldura colorida do ícone, como uma barrinha
- * de progresso andando pela borda. Diferente da abertura, sem letras.
+ * de progresso andando pela borda, e "movah" escrito embaixo, como a
+ * logo completa. A versão pequenininha (botão/conversa) é só o M.
  * Leve (só CSS) e respeita quem prefere menos movimento.
  */
 export function MovahLoader({ small = false }: { small?: boolean }) {
@@ -239,13 +240,15 @@ export function MovahLoader({ small = false }: { small?: boolean }) {
           />
         </svg>
       </span>
+      {!small && <span className="movah-loader-word">movah</span>}
     </span>
   );
 }
 
 export function Loading({ text = "Carregando" }: { text?: string }) {
-  // Só o M com o brilho na moldura, sem texto visível. O texto fica
-  // só no aria-label, pra leitor de tela.
+  // M com o brilho na moldura e "movah" embaixo, bem no meio da
+  // tela. Nada de texto "carregando": ele fica só no aria-label,
+  // pra leitor de tela.
   return (
     <section className="movah-loading" role="status" aria-label={text}>
       <MovahLoader />

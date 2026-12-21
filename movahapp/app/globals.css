@@ -5624,20 +5624,30 @@ button.health-tool-card:active { transform: scale(.99); }
   .landing-topbar-logo { width: min(150px, 42vw); }
 }
 
-/* ===== Carregamento da Movah: só o M parado e o brilho em degradê
+/* ===== Carregamento da Movah: o M parado com o brilho em degradê
    correndo pela moldura colorida do ícone, como progresso andando
-   pela borda. Diferente da abertura, sem letras. Só aparece se o
-   carregamento passar de um instante, pra não piscar à toa. */
+   pela borda, e "movah" escrito embaixo, como a logo completa.
+   Sempre bem no meio da tela, em qualquer tela — nunca no topo.
+   Fundo sólido da identidade: quando o conteúdo aparece, a camada
+   sai de vez, sem ficar girando transparente na frente do app.
+   Só aparece se o carregamento passar de um instante, pra não
+   piscar à toa. */
 .movah-loading {
-  display: grid; justify-items: center; align-content: center; gap: 1rem;
-  min-height: min(56dvh, 520px); width: 100%;
+  position: fixed; inset: 0; z-index: 9000;
+  display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 42%, rgba(124, 0, 255, .30), transparent 55%), radial-gradient(circle at 78% 78%, rgba(255, 106, 0, .12), transparent 45%), #050308;
   opacity: 0; animation: movah-loading-in .3s ease .35s forwards;
+}
+.movah-loader-word {
+  color: #ffffff; font-weight: 800; letter-spacing: -.03em; line-height: 1;
+  font-size: clamp(2.2rem, 11vw, 3.6rem);
 }
 .movah-loading .movah-loader-mark { width: min(52vw, 240px); height: min(52vw, 240px); }
 .movah-loading .movah-loader-mark svg { width: 100%; height: 100%; }
 @keyframes movah-loading-in { to { opacity: 1; } }
 .movah-loading-inline { display: flex; align-items: center; gap: .55rem; }
-.movah-loader { display: inline-flex; align-items: center; gap: .45rem; }
+.movah-loader { display: inline-flex; flex-direction: column; align-items: center; gap: .9rem; }
+.movah-loader.small { flex-direction: row; gap: .45rem; }
 .movah-loader-mark {
   position: relative; width: 54px; height: 54px; flex: 0 0 auto;
   display: grid; place-items: center;
@@ -5664,13 +5674,13 @@ button.health-tool-card:active { transform: scale(.99); }
   .movah-loader-runner { animation: none; }
 }
 
-/* Atualizar a tela: camada só com o M e o brilho correndo na
-   moldura, por cerca de 2 segundos. Sem a animação de abertura. */
+/* Atualizar a tela: M grande com o brilho correndo na moldura e
+   "movah" embaixo, bem no meio da tela, por cerca de 2 segundos.
+   Sem a animação de abertura e sem bloco/card atrás da logo. */
 .refresh-loading {
   position: fixed; inset: 0; z-index: 9999;
   display: grid; place-items: center;
-  /* Sem bloco/card de fundo: só o M centralizado flutuando sobre a tela. */
-  background: transparent;
+  background: radial-gradient(circle at 50% 42%, rgba(124, 0, 255, .30), transparent 55%), radial-gradient(circle at 78% 78%, rgba(255, 106, 0, .12), transparent 45%), #050308;
   pointer-events: none;
 }
 .refresh-loading[hidden] { display: none; }

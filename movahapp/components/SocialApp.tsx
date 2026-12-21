@@ -641,6 +641,14 @@ export default function SocialApp() {
     return () => { cancelled = true; };
   }, [applyPostsPage, loadMainPosts, refreshBadges, refreshStories, refreshSuggestions, router]);
 
+  // Avisa a camada de carregamento/atualização que o conteúdo ficou
+  // pronto, pra ela sair de vez sem ficar girando na frente do app.
+  useEffect(() => {
+    if (loading) return;
+    document.documentElement.setAttribute("data-movah-ready", "1");
+    window.dispatchEvent(new Event("movah:app-ready"));
+  }, [loading]);
+
   useEffect(() => {
     if (!me) return;
     const supabase = getSupabase();
