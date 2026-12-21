@@ -292,6 +292,60 @@ function loadVideoMetadata(file: File): Promise<VideoMetadata> {
   });
 }
 
+/**
+ * Captura o frame de um momento do vídeo como imagem de capa, já
+ * comprimida como as outras imagens (lado maior até 1080, WebP ou
+ * JPEG). Lança erro claro se o aparelho não conseguir ler o vídeo.
+ */
+export async function captureVideoFrame(file: File, seconds: number): Promise<File> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  try {
+    video.preload = "auto";
+    video.muted = true;
+    video.playsInline = true;
+    video.src = url;
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("timeout")), 15_000);
+      video.onloadedmetadata = () => { window.clearTimeout(timer); resolve(); };
+      video.onerror = () => { window.clearTimeout(timer); reject(new Error("metadata")); };
+    });
+    const target = Math.min(
+      Math.max(0, seconds),
+      Number.isFinite(video.duration) && video.duration > 0.2 ? video.duration - 0.1 : 0,
+    );
+    if (Math.abs(video.currentTime - target) > 0.05) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error("seek")), 15_000);
+        video.onseeked = () => { window.clearTimeout(timer); resolve(); };
+        video.onerror = () => { window.clearTimeout(timer); reject(new Error("seek")); };
+        video.currentTime = target;
+      });
+    }
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    if (!width || !height) throw new Error("frame");
+    const scale = Math.min(1, 1080 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("frame");
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const webp = await canvasToBlob(canvas, "image/webp", 0.82);
+    const blob = webp && webp.type === "image/webp"
+      ? webp
+      : await canvasToBlob(canvas, "image/jpeg", 0.82);
+    if (!blob) throw new Error("frame");
+    const extension = blob.type === "image/webp" ? "webp" : "jpg";
+    return new File([blob], `capa.${extension}`, { type: blob.type, lastModified: Date.now() });
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 type VideoFrameCallback = (now: number, metadata: unknown) => void;
 type VideoWithFrameCallback = HTMLVideoElement & {
   requestVideoFrameCallback?: (callback: VideoFrameCallback) => number;

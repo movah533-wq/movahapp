@@ -182,7 +182,10 @@ export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]>
   throwIfError(programsResult.error);
   throwIfError(productsResult.error);
   const media = (mediaResult.data ?? []) as Array<Post["media"] extends Array<infer T> | undefined ? T : never>;
-  const mediaUrls = await signedUrls("post-media", media.map((m) => m.storage_path));
+  const mediaUrls = await signedUrls("post-media", [
+    ...media.map((m) => m.storage_path),
+    ...media.map((m) => m.cover_path).filter((path): path is string => Boolean(path)),
+  ]);
   return posts.map((post) => {
     const counts = engagement.get(post.id);
     return {
@@ -190,7 +193,11 @@ export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]>
       author: authors.get(post.author_id),
       media: media
         .filter((m) => m.post_id === post.id)
-        .map((m) => ({ ...m, url: mediaUrls.get(m.storage_path) ?? null })),
+        .map((m) => ({
+          ...m,
+          url: mediaUrls.get(m.storage_path) ?? null,
+          cover_url: m.cover_path ? mediaUrls.get(m.cover_path) ?? null : null,
+        })),
       likes_count: Number(counts?.likes_count ?? 0),
       comments_count: Number(counts?.comments_count ?? 0),
       shares_count: Number(counts?.shares_count ?? 0),

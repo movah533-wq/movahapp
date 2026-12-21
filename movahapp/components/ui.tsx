@@ -135,6 +135,88 @@ export function SignedImage({
   );
 }
 
+/**
+ * Faz o vídeo parado mostrar o primeiro frame em vez de fundo vazio:
+ * alguns navegadores só pintam o frame depois de avançar um tiquinho.
+ */
+export function primeVideoFrame(video: HTMLVideoElement) {
+  try {
+    if (video.paused && video.currentTime < 0.1 && Number.isFinite(video.duration) && video.duration > 0.2) {
+      video.currentTime = 0.1;
+    }
+  } catch {
+    // Sem frame disponível: o play por cima continua indicando o vídeo.
+  }
+}
+
+/**
+ * Miniatura de vídeo: capa escolhida pela pessoa quando houver; senão,
+ * o primeiro frame do próprio vídeo — nunca só o fundo vazio. Só busca
+ * o frame quando a miniatura está perto da tela.
+ */
+export function VideoThumb({
+  src,
+  coverUrl,
+  coverPath,
+  className,
+}: {
+  src?: string | null;
+  coverUrl?: string | null;
+  coverPath?: string | null;
+  className?: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  useEffect(() => {
+    if (nearViewport || coverUrl) return;
+    const element = videoRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "400px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [nearViewport, coverUrl]);
+
+  if (coverUrl) {
+    return (
+      <SignedImage
+        bucket={coverPath ? "post-media" : undefined}
+        path={coverPath}
+        url={coverUrl}
+        alt=""
+        className={className}
+        transformWidth={540}
+        width={540}
+        height={540}
+      />
+    );
+  }
+  if (!src) return null;
+  return (
+    <video
+      ref={videoRef}
+      className={className}
+      src={nearViewport ? `${src}#t=0.1` : undefined}
+      muted
+      playsInline
+      preload="metadata"
+      aria-hidden="true"
+      tabIndex={-1}
+      onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)}
+    />
+  );
+}
+
 export function Avatar({ profile, size }: { profile?: Profile | null; size?: number }) {
   const initials = (profile?.display_name || profile?.username || "M")
     .split(/\s+/)

@@ -7,7 +7,9 @@ import { Loading } from "@/components/ui";
 import {
   isAdultBirthDate,
   loadMyConsent,
+  PRIVACY_VERSION,
   recordLegalConsent,
+  TERMS_VERSION,
   type ConsentStatus,
 } from "@/lib/legal";
 import { friendlyErrorMessage, signOutMovah } from "@/lib/auth";
@@ -22,13 +24,67 @@ import type { Profile } from "@/lib/types";
  */
 // Aceite conferido em paralelo com a abertura: a tela inicial já
 // dispara a leitura enquanto o feed carrega, e o portão reaproveita
-// a mesma promessa em vez de esperar uma segunda ida ao banco.
+// o resultado em vez de esperar uma segunda ida ao banco.
+//
+// Confirmou uma vez, não pede de novo: o resultado "aceito" fica
+// guardado nesta sessão (trocar entre app e administração não
+// reconfere do zero) e marcado no aparelho por conta e versão dos
+// documentos. A marca só é escrita depois de o banco confirmar o
+// aceite; se a versão dos documentos mudar, a marca não vale e a
+// confirmação volta uma única vez, como a regra legal pede.
 const consentPreload = new Map<string, Promise<ConsentStatus>>();
+const consentKnown = new Map<string, ConsentStatus>();
+const CONSENT_MARKER_PREFIX = "movah-consent:";
+
+function consentMarkerValue(): string {
+  return `${TERMS_VERSION}|${PRIVACY_VERSION}`;
+}
+
+function readConsentMarker(userId: string): boolean {
+  try {
+    return window.localStorage.getItem(`${CONSENT_MARKER_PREFIX}${userId}`) === consentMarkerValue();
+  } catch {
+    return false;
+  }
+}
+
+function writeConsentMarker(userId: string): void {
+  try {
+    window.localStorage.setItem(`${CONSENT_MARKER_PREFIX}${userId}`, consentMarkerValue());
+  } catch {
+    // Aparelho sem espaço/permissão: vale o registro na conta.
+  }
+}
+
+function clearConsentMarker(userId: string): void {
+  try {
+    window.localStorage.removeItem(`${CONSENT_MARKER_PREFIX}${userId}`);
+  } catch {
+    // Nada a fazer.
+  }
+}
+
+/** Registra o aceite confirmado (banco) nesta sessão e no aparelho. */
+function rememberConsent(userId: string, status: ConsentStatus): void {
+  if (status.state === "accepted") {
+    consentKnown.set(userId, status);
+    consentPreload.set(userId, Promise.resolve(status));
+    writeConsentMarker(userId);
+  } else if (status.state === "missing") {
+    consentKnown.set(userId, status);
+    clearConsentMarker(userId);
+  }
+}
 
 export function preloadConsent(userId: string): void {
-  if (!consentPreload.has(userId)) {
-    consentPreload.set(userId, loadMyConsent(userId).catch(() => ({ state: "error" as const })));
-  }
+  if (consentKnown.has(userId) || consentPreload.has(userId)) return;
+  const pending = loadMyConsent(userId)
+    .then((status) => {
+      rememberConsent(userId, status);
+      return status;
+    })
+    .catch(() => ({ state: "error" as const }));
+  consentPreload.set(userId, pending);
 }
 
 export default function ConsentGate({
@@ -38,7 +94,16 @@ export default function ConsentGate({
   me: Profile;
   children: ReactNode;
 }) {
-  const [status, setStatus] = useState<ConsentStatus | null>(null);
+  const [status, setStatus] = useState<ConsentStatus | null>(() => {
+    const known = consentKnown.get(me.id);
+    if (known) return known;
+    // Já confirmou neste aparelho na versão vigente: entra direto,
+    // sem piscar a tela de confirmação a cada troca de tela/entrada.
+    if (typeof window !== "undefined" && readConsentMarker(me.id)) {
+      return { state: "accepted" };
+    }
+    return null;
+  });
   const [birthDate, setBirthDate] = useState("");
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
@@ -46,14 +111,26 @@ export default function ConsentGate({
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
+    // Aceite já conhecido nesta sessão: nada a reconferir.
+    if (loadAttempt === 0 && consentKnown.get(me.id)?.state === "accepted") return;
     let cancelled = false;
     const pending = loadAttempt === 0
       ? consentPreload.get(me.id) ?? loadMyConsent(me.id)
       : loadMyConsent(me.id);
     void pending.then((result) => {
-      if (!cancelled) setStatus(result);
+      if (cancelled) return;
+      rememberConsent(me.id, result);
+      setStatus((current) => {
+        // Entrando pela marca do aparelho, só uma resposta definitiva
+        // do banco de que falta confirmação volta a pedir; falha de
+        // conexão não faz quem já confirmou confirmar de novo.
+        if (current?.state === "accepted" && result.state === "error") return current;
+        return result;
+      });
     }).catch(() => {
-      if (!cancelled) setStatus({ state: "error" });
+      if (!cancelled) {
+        setStatus((current) => current?.state === "accepted" ? current : { state: "error" });
+      }
     });
     return () => { cancelled = true; };
   }, [me.id, loadAttempt]);
@@ -111,6 +188,9 @@ export default function ConsentGate({
     setBusy(true);
     try {
       await recordLegalConsent(birthDate);
+      // Fica registrado na conta, nesta sessão e no aparelho:
+      // trocar de tela ou entrar de novo não pede outra vez.
+      rememberConsent(me.id, { state: "accepted" });
       setStatus({ state: "accepted" });
     } catch (err) {
       setError(friendlyErrorMessage(err, "Não foi possível registrar o aceite. Tente de novo."));

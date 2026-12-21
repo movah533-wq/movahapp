@@ -552,7 +552,7 @@ function ReelItem({
   async function deleteReel() {
     await run(async () => {
       const supabase = getSupabase();
-      const paths = post.media?.map((item) => item.storage_path) ?? [];
+      const paths = (post.media ?? []).flatMap((item) => item.cover_path ? [item.storage_path, item.cover_path] : [item.storage_path]);
       const { error } = await supabase.from("posts").delete().eq("id", post.id);
       if (error) throw error;
       setConfirmingDelete(false);
@@ -582,6 +582,7 @@ function ReelItem({
           ref={videoRef}
           className="reel-video"
           src={videoSrc}
+          poster={media.cover_url ?? undefined}
           loop
           muted={muted}
           playsInline

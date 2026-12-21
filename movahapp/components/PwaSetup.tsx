@@ -13,6 +13,36 @@ interface BeforeInstallPromptEvent extends Event {
 
 const INSTALL_DISMISSED_KEY = "movah-install-dismissed-at";
 const PUSH_INVITE_DISMISSED_KEY = "movah-push-invite-dismissed-at";
+// Regra do dono: aviso vem ATIVADO por padrão. Só fica desativado quem
+// desativou de propósito — esta marca guarda essa escolha por conta
+// neste aparelho, pra nunca reativar nem ficar convidando de novo.
+const PUSH_DISABLED_PREFIX = "movah-push-disabled:";
+
+function pushDisabledByChoice(meId: string): boolean {
+  try {
+    return window.localStorage.getItem(PUSH_DISABLED_PREFIX + meId) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setPushDisabledByChoice(meId: string, disabled: boolean) {
+  try {
+    if (disabled) window.localStorage.setItem(PUSH_DISABLED_PREFIX + meId, "1");
+    else window.localStorage.removeItem(PUSH_DISABLED_PREFIX + meId);
+  } catch {
+    // Sem armazenamento: vale só nesta sessão.
+  }
+}
+
+function pushInviteDismissedRecently(): boolean {
+  try {
+    const dismissedAt = Number(window.localStorage.getItem(PUSH_INVITE_DISMISSED_KEY) ?? 0);
+    return Date.now() - dismissedAt < 14 * 24 * 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
 // Chave PÚBLICA VAPID da Movah: ela é pública por desenho e pode ficar no
 // código. A chave privada vive só nos secrets da função de envio no
 // Supabase (supabase/functions/movah-push), nunca aqui.
@@ -49,7 +79,25 @@ function useDesktopLike(): boolean {
  * versão nova sem prender a pessoa na antiga e convida a instalar o app
  * depois do login — com instrução do iPhone, onde não há botão automático.
  */
-export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNotice: (message: string) => void; hideInstallCard?: boolean }) {
+export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = false }: { meId: string; onNotice: (message: string) => void; onError: (message: string) => void; hideInstallCard?: boolean }) {
+  const push = usePushState(meId);
+  const desktop = useDesktopLike();
+  const [pushDismissed, setPushDismissed] = useState(() => pushInviteDismissedRecently());
+  // Aviso ativado é o padrão: logo ao entrar, quem ainda não ativou
+  // (e nunca desativou de propósito) vê o convite com explicação
+  // simples. A janelinha de permissão é do próprio aparelho — só
+  // aparece depois do toque em "Ativar avisos".
+  const showPushPrompt =
+    !pushDismissed && !push.disabledByChoice && push.state === "off" && !hideInstallCard;
+
+  function dismissPushPrompt() {
+    setPushDismissed(true);
+    try {
+      window.localStorage.setItem(PUSH_INVITE_DISMISSED_KEY, String(Date.now()));
+    } catch {
+      // Só esconde nesta sessão.
+    }
+  }
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosHelp, setShowIosHelp] = useState(false);
   const [iosStepsOpen, setIosStepsOpen] = useState(false);
@@ -200,7 +248,52 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
 
   return (
     <>
-      {!dismissed && !hideInstallCard && (
+      {showPushPrompt && (
+        <aside className="install-float-card" aria-label="Ativar avisos da Movah">
+          <button
+            type="button"
+            className="install-float-close"
+            aria-label="Agora não"
+            onClick={dismissPushPrompt}
+          >
+            <Icon name="close" size={16} />
+          </button>
+          <span className="install-float-tile" aria-hidden="true">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/movah-icon-v2.png" alt="" />
+          </span>
+          <span className="install-float-copy">
+            <strong>Ative os avisos da Movah</strong>
+            <span>
+              {desktop
+                ? "Mensagem, curtida, comentário e seguidor novo sobem como card na tela e tocam som, mesmo com a aba fechada."
+                : "Mensagem, curtida, comentário e seguidor novo tocam e aparecem na tela, mesmo com a Movah fechada ou o celular bloqueado."}{" "}
+              O aparelho vai pedir sua permissão — toque em <strong>Permitir</strong>. Dá pra
+              desativar quando quiser em Configurações.
+            </span>
+            <span className="row" style={{ flexWrap: "wrap", marginTop: ".35rem" }}>
+              <button
+                type="button"
+                className="btn small install-float-btn"
+                disabled={push.busy}
+                onClick={() => void push.enable().then((ok) =>
+                  ok
+                    ? onNotice(desktop
+                        ? "Avisos ativados neste computador. Em Configurações você pode enviar um teste."
+                        : "Avisos ativados: o celular toca mesmo com a tela bloqueada.")
+                    : onError("Sem a sua permissão, os avisos não são ativados. Você pode ativar depois em Configurações."),
+                )}
+              >
+                Ativar avisos
+              </button>
+              <button type="button" className="btn secondary small" onClick={dismissPushPrompt}>
+                Agora não
+              </button>
+            </span>
+          </span>
+        </aside>
+      )}
+      {!dismissed && !hideInstallCard && !showPushPrompt && (
         <aside className="install-float-card" aria-label="Baixar o aplicativo da Movah">
           <button
             type="button"
@@ -277,6 +370,7 @@ async function saveSubscription(meId: string, subscription: PushSubscription): P
 function usePushState(meId: string) {
   const [state, setState] = useState<PushState>("checking");
   const [busy, setBusy] = useState(false);
+  const [disabledByChoice, setDisabledByChoice] = useState(() => pushDisabledByChoice(meId));
 
   useEffect(() => {
     let cancelled = false;
@@ -299,7 +393,10 @@ function usePushState(meId: string) {
           // falhar, a tela mostra desativado, nunca um falso ativado.
           try {
             await saveSubscription(meId, subscription);
-            if (!cancelled) setState("on");
+            // Está ativado de verdade: qualquer marca antiga de
+            // "desativado" não vale mais.
+            setPushDisabledByChoice(meId, false);
+            if (!cancelled) { setDisabledByChoice(false); setState("on"); }
           } catch {
             if (!cancelled) setState("off");
           }
@@ -328,6 +425,8 @@ function usePushState(meId: string) {
         applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
       });
       await saveSubscription(meId, subscription);
+      setPushDisabledByChoice(meId, false);
+      setDisabledByChoice(false);
       setState("on");
       return true;
     } catch {
@@ -347,6 +446,10 @@ function usePushState(meId: string) {
         await getSupabase().from("push_subscriptions").delete().eq("endpoint", subscription.endpoint);
         await subscription.unsubscribe();
       }
+      // Desativou de propósito: fica desativado até a pessoa
+      // reativar em Configurações. Nada de convite de novo.
+      setPushDisabledByChoice(meId, true);
+      setDisabledByChoice(true);
       setState("off");
       return true;
     } catch {
@@ -401,7 +504,7 @@ function usePushState(meId: string) {
     }
   }
 
-  return { state, busy, enable, disable, sendTest };
+  return { state, busy, disabledByChoice, enable, disable, sendTest };
 }
 
 const PUSH_EXPLAINER_MOBILE =
@@ -546,9 +649,10 @@ export function PushSetup({
 }
 
 /**
- * Convite pra ativar os avisos, no momento certo: na tela de Notificações,
- * quando a pessoa já está vendo o valor deles — nunca na chegada ao app.
- * Some por 14 dias se dispensado e pra sempre depois de ativar.
+ * Convite pra ativar os avisos na tela de Notificações, reforçando o
+ * card da entrada. Aviso ativado é o padrão: some por 14 dias se a
+ * pessoa dispensar, pra sempre depois de ativar — e nunca aparece
+ * pra quem desativou de propósito em Configurações.
  */
 export function PushInvite({
   meId,
@@ -559,18 +663,11 @@ export function PushInvite({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const { state, busy, enable } = usePushState(meId);
+  const { state, busy, disabledByChoice, enable } = usePushState(meId);
   const desktop = useDesktopLike();
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      const dismissedAt = Number(window.localStorage.getItem(PUSH_INVITE_DISMISSED_KEY) ?? 0);
-      return Date.now() - dismissedAt < 14 * 24 * 60 * 60 * 1000;
-    } catch {
-      return false;
-    }
-  });
+  const [dismissed, setDismissed] = useState(() => pushInviteDismissedRecently());
 
-  if (dismissed || state === "checking" || state === "on" || state === "denied" || state === "unsupported") {
+  if (dismissed || disabledByChoice || state === "checking" || state === "on" || state === "denied" || state === "unsupported") {
     return null;
   }
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal } from "@/components/ui";
+import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, VideoThumb } from "@/components/ui";
+import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
@@ -1068,6 +1069,7 @@ function AdminOfficialPosts({
 }) {
   const [editing, setEditing] = useState<Post | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [covers, setCovers] = useState<Record<string, File>>({});
   const [busy, setBusy] = useState(false);
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
@@ -1100,6 +1102,7 @@ function AdminOfficialPosts({
   function startEdit(post?: Post) {
     setEditing(post ?? null);
     setFiles([]);
+    setCovers({});
     setForm(post ? {
       post_type: post.post_type,
       caption: post.caption,
@@ -1167,11 +1170,25 @@ function AdminOfficialPosts({
           .upload(path, file, { contentType: file.type });
         if (uploadError) throw uploadError;
         uploadedPaths.push(path);
+        let coverPath: string | null = null;
+        const chosenCover = file.type.startsWith("video/")
+          ? covers[`${selected.name}-${selected.lastModified}-${selected.size}`]
+          : undefined;
+        if (chosenCover) {
+          const coverResult = await optimizeMediaForUpload(chosenCover, { maxDimension: 1080, quality: 0.82 });
+          coverPath = `${me.id}/${postId}/capa-${safeFileName(coverResult.file.name)}`;
+          const { error: coverError } = await supabase.storage
+            .from("post-media")
+            .upload(coverPath, coverResult.file, { contentType: coverResult.file.type });
+          if (coverError) throw coverError;
+          uploadedPaths.push(coverPath);
+        }
         const { error: mediaError } = await supabase.from("post_media").insert({
           post_id: postId,
           storage_path: path,
           media_type: file.type.startsWith("video/") ? "video" : "image",
           position: startPosition + offset,
+          cover_path: coverPath,
         });
         if (mediaError) throw mediaError;
       }
@@ -1267,7 +1284,7 @@ function AdminOfficialPosts({
     setBusy(true);
     try {
       const supabase = getSupabase();
-      const paths = post.media?.map((media) => media.storage_path) ?? [];
+      const paths = (post.media ?? []).flatMap((media) => media.cover_path ? [media.storage_path, media.cover_path] : [media.storage_path]);
       const { error } = await supabase.from("posts").delete().eq("id", post.id);
       if (error) throw error;
       if (paths.length) await supabase.storage.from("post-media").remove(paths);
@@ -1346,6 +1363,24 @@ function AdminOfficialPosts({
             />
           </label>
           {files.length > 0 && <p className="muted small">{files.map((file) => file.name).join(", ")}</p>}
+          {files.filter((file) => file.type.startsWith("video/")).map((file) => {
+            const key = `${file.name}-${file.lastModified}-${file.size}`;
+            return (
+              <VideoCoverPicker
+                key={key}
+                file={file}
+                cover={covers[key] ?? null}
+                disabled={busy}
+                onError={onError}
+                onChange={(cover) => setCovers((current) => {
+                  const next = { ...current };
+                  if (cover) next[key] = cover;
+                  else delete next[key];
+                  return next;
+                })}
+              />
+            );
+          })}
           <label>Legenda
             <textarea rows={5} maxLength={2200} value={form.caption} onChange={(e) => setForm({ ...form, caption: e.target.value })} placeholder="Divulgue o projeto, programa ou produto..." />
           </label>
@@ -1435,7 +1470,7 @@ function AdminOfficialPosts({
                 {firstMedia?.url && firstMedia.media_type === "image" ? (
 <SignedImage bucket="post-media" path={firstMedia.storage_path} url={firstMedia.url} alt={post.caption || "Publicação oficial"} transformWidth={360} width={360} height={360} />
                 ) : firstMedia?.url && firstMedia.media_type === "video" ? (
-                  <video src={firstMedia.url} muted playsInline preload="metadata" />
+                  <VideoThumb src={firstMedia.url} coverUrl={firstMedia.cover_url} coverPath={firstMedia.cover_path} />
                 ) : (
                   <span>Sem mídia</span>
                 )}
@@ -1643,7 +1678,7 @@ function AdminContent({
               {firstMedia?.url && firstMedia.media_type === "image" ? (
 <SignedImage bucket="post-media" path={firstMedia.storage_path} url={firstMedia.url} alt={post.caption || "Publicação"} transformWidth={360} width={360} height={360} />
               ) : firstMedia?.url && firstMedia.media_type === "video" ? (
-                <video src={firstMedia.url} muted playsInline preload="metadata" />
+                <VideoThumb src={firstMedia.url} coverUrl={firstMedia.cover_url} coverPath={firstMedia.cover_path} />
               ) : <span>Sem mídia</span>}
             </div>
             <div className="grow">
@@ -1661,7 +1696,7 @@ function AdminContent({
               ) : (
                 <div className="row admin-row-actions" style={{ flexWrap: "wrap" }}>
                   <button className="btn secondary small" disabled={busy} onClick={() => setEditing({ kind: "post", id: post.id, title: "Editar legenda", text: post.caption, expiresAt: "" })}>Editar legenda</button>
-                  <button className="btn danger small" disabled={busy} onClick={() => void remove("post", post.id, "post-media", post.media?.map((media) => media.storage_path) ?? [])}>Excluir</button>
+                  <button className="btn danger small" disabled={busy} onClick={() => void remove("post", post.id, "post-media", (post.media ?? []).flatMap((media) => media.cover_path ? [media.storage_path, media.cover_path] : [media.storage_path]))}>Excluir</button>
                 </div>
               )}
             </div>
@@ -1675,7 +1710,7 @@ function AdminContent({
             {story.url && story.media_type === "image" ? (
 <SignedImage bucket="story-media" path={story.storage_path} url={story.url} alt={story.caption || "Story"} transformWidth={360} width={360} height={640} />
             ) : story.url && story.media_type === "video" ? (
-              <video src={story.url} muted playsInline preload="metadata" />
+              <VideoThumb src={story.url} />
             ) : <span>Story</span>}
           </div>
           <div className="grow">

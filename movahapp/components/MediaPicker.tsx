@@ -4,6 +4,7 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { Icon } from "@/components/icons";
 import { lockScroll } from "@/lib/scrollLock";
 import { validateMediaFiles } from "@/lib/mediaValidation";
+import { VideoThumb } from "@/components/ui";
 
 export type CaptureMode = "photo" | "video";
 type FacingMode = "user" | "environment";
@@ -738,7 +739,7 @@ export default function MediaPicker({
               )}
               {url && file.type.startsWith("video/") && (
                 <>
-                  <video src={url} muted playsInline preload="metadata" />
+                  <VideoThumb src={url} />
                   <span className="media-picker-video-badge"><Icon name="video" /></span>
                 </>
               )}

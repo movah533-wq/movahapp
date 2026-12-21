@@ -35,7 +35,10 @@ export interface PostMedia {
   storage_path: string;
   media_type: "image" | "video";
   position: number;
+  /** Capa escolhida pela pessoa (frame ou imagem); nulo = primeiro frame. */
+  cover_path?: string | null;
   url?: string | null;
+  cover_url?: string | null;
 }
 
 export interface Post {

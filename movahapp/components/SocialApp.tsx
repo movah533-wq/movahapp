@@ -19,7 +19,8 @@ import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/Media
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage } from "@/components/ui";
+import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
+import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { validateMediaFiles } from "@/lib/mediaValidation";
 import { openOverlay } from "@/lib/overlay";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
@@ -1231,7 +1232,7 @@ export default function SocialApp() {
             Você está sem internet. O que você escrever fica guardado aqui — quando a conexão voltar, tente de novo.
           </div>
         )}
-        <PwaSetup onNotice={showNotice} hideInstallCard={view === "messages" || view === "create" || view === "reels" || view === "cart" || view === "purchases" || Boolean(toast)} />
+        <PwaSetup meId={me.id} onNotice={showNotice} onError={showError} hideInstallCard={view === "messages" || view === "create" || view === "reels" || view === "cart" || view === "purchases" || Boolean(toast)} />
 
         {toast && (
           <div
@@ -1958,7 +1959,7 @@ function ExploreView({
       >
         {media?.url ? (
           media.media_type === "video"
-            ? <video src={media.url} muted playsInline preload="none" />
+            ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
             : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
         ) : (
           <span className="explore-tile-text">{post.caption || `@${post.author?.username ?? ""}`}</span>
@@ -2152,7 +2153,7 @@ function ExploreView({
                   aria-label={`Abrir vídeo curto de @${post.author?.username ?? "usuário"}`}
                   onClick={() => onOpenReel(post)}
                 >
-                  {media?.url && <video src={media.url} muted playsInline preload="none" />}
+                  {media?.url && <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />}
                   <span className="explore-tile-play"><Icon name="play" filled /></span>
                   <span className="explore-reel-author">@{post.author?.username}</span>
                 </button>
@@ -2407,6 +2408,10 @@ function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; ta
   );
 }
 
+function coverKeyFor(file: File): string {
+  return `${file.name}-${file.lastModified}-${file.size}`;
+}
+
 function CreateView({
   me, initialMode = "feed", lockMode = false, onClose, onDone, onError,
 }: {
@@ -2432,6 +2437,9 @@ function CreateView({
   const [location, setLocation] = useState("");
   const [allowComments, setAllowComments] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
+  // Capa escolhida por vídeo (momento do vídeo ou imagem da galeria).
+  // Sem capa aqui, a miniatura é o primeiro frame automático.
+  const [covers, setCovers] = useState<Record<string, File>>({});
   const [busy, setBusy] = useState(false);
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
@@ -2571,6 +2579,7 @@ function CreateView({
     else {
       setVisibleViewport(null);
       setFiles([]);
+      setCovers({});
       setSelectedPreview(0);
       setStep("capture");
     }
@@ -2658,12 +2667,27 @@ function CreateView({
       // enquanto o envio acontece. Se algo falhar, limpa o que subiu.
       const postId = crypto.randomUUID();
       const uploadedPaths: string[] = [];
+      const coverPaths: Array<string | null> = uploadFiles.map(() => null);
+      const mediaPaths: string[] = [];
       try {
         for (const [position, file] of uploadFiles.entries()) {
           const path = `${me.id}/${postId}/${position}-${safeFileName(file.name)}`;
           const { error: uploadError } = await supabase.storage.from("post-media").upload(path, file, { contentType: file.type });
           if (uploadError) throw uploadError;
           uploadedPaths.push(path);
+          mediaPaths.push(path);
+          // Capa escolhida: comprimida como as outras imagens e
+          // guardada junto do vídeo (some junto quando ele some).
+          const chosenCover = file.type.startsWith("video/") ? covers[coverKeyFor(files[position])] : undefined;
+          if (chosenCover) {
+            const coverResult = await optimizeMediaForUpload(chosenCover, { maxDimension: 1080, quality: 0.82 });
+            const coverFile = coverResult.file;
+            const coverPath = `${me.id}/${postId}/${position}-capa-${safeFileName(coverFile.name)}`;
+            const { error: coverError } = await supabase.storage.from("post-media").upload(coverPath, coverFile, { contentType: coverFile.type });
+            if (coverError) throw coverError;
+            uploadedPaths.push(coverPath);
+            coverPaths[position] = coverPath;
+          }
         }
         const expiresAt = mode === "feed" && !(mayPublishPermanent && duration === "permanent")
           ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
@@ -2681,9 +2705,10 @@ function CreateView({
         const { error: mediaError } = await supabase.from("post_media").insert(
           uploadFiles.map((file, position) => ({
             post_id: postId,
-            storage_path: uploadedPaths[position],
+            storage_path: mediaPaths[position],
             media_type: file.type.startsWith("video/") ? "video" : "image",
             position,
+            cover_path: coverPaths[position],
           })),
         );
         if (mediaError) {
@@ -2827,7 +2852,7 @@ function CreateView({
               {previews[Math.min(selectedPreview, Math.max(0, previews.length - 1))] && (() => {
                 const preview = previews[Math.min(selectedPreview, previews.length - 1)];
                 return preview.file.type.startsWith("video/")
-                  ? <video key={preview.url} src={preview.url} controls playsInline preload="metadata" />
+                  ? <video key={preview.url} src={preview.url} controls playsInline preload="metadata" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} />
                   // eslint-disable-next-line @next/next/no-img-element
                   : <img key={preview.url} src={preview.url} alt="Prévia da publicação" />;
               })()}
@@ -2853,7 +2878,7 @@ function CreateView({
                       onClick={() => setSelectedPreview(index)}
                     >
                       {file.type.startsWith("video/")
-                        ? <video src={url} muted playsInline preload="none" />
+                        ? <VideoThumb src={url} />
                         // eslint-disable-next-line @next/next/no-img-element
                         : <img src={url} alt="" />}
                     </button>
@@ -2910,6 +2935,27 @@ function CreateView({
                 )}
               </div>
             )}
+
+            {mode !== "story" && (() => {
+              const selected = files[Math.min(selectedPreview, Math.max(0, files.length - 1))];
+              if (!selected || !selected.type.startsWith("video/")) return null;
+              const key = coverKeyFor(selected);
+              return (
+                <VideoCoverPicker
+                  key={key}
+                  file={selected}
+                  cover={covers[key] ?? null}
+                  disabled={busy}
+                  onError={onError}
+                  onChange={(cover) => setCovers((current) => {
+                    const next = { ...current };
+                    if (cover) next[key] = cover;
+                    else delete next[key];
+                    return next;
+                  })}
+                />
+              );
+            })()}
 
             <label className="create-field">
               <span>{mode === "story" ? "Texto do story (opcional)" : "Legenda"}</span>
@@ -3477,7 +3523,7 @@ function ProfileView({
                 onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
               >
                 {media?.url && (media.media_type === "video"
-                  ? <video src={media.url} muted playsInline preload="none" />
+                  ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
                   : (
                     <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
                   ))}
@@ -4755,7 +4801,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       {selectedLesson && (
         <Modal title={selectedLesson.title} onClose={() => { setSelectedLesson(null); setContent(null); }} wide>
           {busy && <Loading inline text="Carregando aula..." />}
-          {content?.video_url && <video src={content.video_url} controls playsInline style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
+          {content?.video_url && <video src={content.video_url} controls playsInline preload="metadata" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
           {!content?.video_url && content?.external_video_url && (
             <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer"><Icon name="play" size={18} />Abrir vídeo da aula</a></p>
           )}
@@ -5941,6 +5987,7 @@ function ChatVideo({ src }: { src: string }) {
         controls
         playsInline
         preload="metadata"
+        onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}

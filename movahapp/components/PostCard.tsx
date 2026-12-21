@@ -7,7 +7,7 @@ import Comments, { RichText } from "@/components/Comments";
 import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, temporaryPostLabel, type Post, type PostMedia, type Profile } from "@/lib/types";
-import { Avatar, ConfirmDialog, SignedImage } from "@/components/ui";
+import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
 interface Props {
@@ -189,7 +189,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
   async function deletePost() {
     await run(async () => {
       const supabase = getSupabase();
-      const paths = post.media?.map((m) => m.storage_path) ?? [];
+      const paths = (post.media ?? []).flatMap((m) => m.cover_path ? [m.storage_path, m.cover_path] : [m.storage_path]);
       const { error } = await supabase.from("posts").delete().eq("id", post.id);
       if (error) throw error;
       setConfirmingDelete(false);
@@ -491,10 +491,12 @@ function RenewVideo({
     <video
       ref={videoRef}
       src={src}
+      poster={media.cover_url ?? undefined}
       controls={controls}
       muted={muted}
       playsInline
-      preload={preload}
+      preload={preload === "none" ? "metadata" : preload}
+      onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)}
       onError={() => {
         if (renewedRef.current) return;
         renewedRef.current = true;
