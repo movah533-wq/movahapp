@@ -6455,6 +6455,14 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 }
 @media (min-width: 1025px) and (max-width: 1180px) {
   .shell.shell-collapsed { grid-template-columns: 82px minmax(0, 920px); }
+  /* Sem espaço pra coluna da direita: ela some em vez de quebrar
+     pra linha de baixo e empurrar o conteúdo. */
+  .shell.shell-collapsed .rightbar { display: none; }
+}
+@media (min-width: 1025px) and (max-width: 1440px) {
+  /* Mensagens recolhido: trilho de ícones + conversa com o resto. */
+  .shell.shell-messages.shell-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .shell.shell-messages.shell-collapsed .rightbar { display: none; }
 }
 @media (min-width: 901px) {
   .admin-shell.admin-shell-collapsed { grid-template-columns: 82px minmax(0, 1fr); }

@@ -299,11 +299,15 @@ button.admin-ux-step { cursor: pointer; }
 }
 
 /* ===== Menu lateral recolhível no computador =====
-   Recolhido, a lateral some e os dados ficam com a tela inteira.
-   O botão "Menu" no topo traz a lateral de volta. */
+   Recolhido, a lateral vira um trilho estreito só de ícones na
+   esquerda (estilos do trilho em globals.css) e os dados ocupam
+   o resto da tela. Nunca uma coluna só: isso jogava o conteúdo
+   pra fora e deixava os ícones no meio da tela. */
 @media (min-width: 901px) {
   .admin-shell { transition: grid-template-columns .25s ease; }
-  .admin-shell.admin-shell-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .admin-shell.admin-shell-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .admin-shell.admin-shell-collapsed .admin-sidebar { width: 82px; min-width: 0; }
+  .admin-shell.admin-shell-collapsed .admin-main { min-width: 0; }
   .admin-shell.admin-shell-collapsed .admin-main {
     width: 100%; max-width: none; margin: 0;
   }
