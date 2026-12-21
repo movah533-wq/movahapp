@@ -12,6 +12,7 @@ import {
   currentSharedNext,
   isInstalledApp,
   loginUrlWithNext,
+  markEnteredApp,
   safeNextPath,
 } from "@/lib/auth";
 import { markExternalUiOpening } from "@/lib/notificationSounds";
@@ -32,6 +33,7 @@ function isStandaloneDisplay(): boolean {
 /** Abrir a Movah com remontagem: na raiz, só trocar o hash não sai
  * da página de baixar (o app já montou como landing). */
 function openMovahApp() {
+  markEnteredApp();
   hardNavigate("/#/inicio");
 }
 
@@ -55,7 +57,10 @@ function isIosSafari(): boolean {
 
 function useInstallState() {
   const [platform, setPlatform] = useState<Platform>("unknown");
-  const [standalone, setStandalone] = useState(false);
+  // Já nasce sabendo se é o aplicativo instalado: nada de piscar o
+  // bloco "Baixar o aplicativo" dentro dele no login/cadastro.
+  const [standalone, setStandalone] = useState(() =>
+    typeof window !== "undefined" && isStandaloneDisplay());
   const [iosSafari, setIosSafari] = useState(false);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
@@ -328,6 +333,10 @@ export function DownloadAppButton() {
   const [busy, setBusy] = useState(false);
   const alreadyApp = standalone || installed;
 
+  // Dentro do aplicativo instalado o bloco de baixar não aparece:
+  // a pessoa já está com o app na mão.
+  if (standalone) return null;
+
   // Tocar em baixar SEMPRE faz alguma coisa: instala direto quando o
   // navegador oferece; senão abre a página de instalar já com o passo a
   // passo do aparelho na tela.
@@ -572,7 +581,11 @@ export default function InstallApp() {
   const [guide, setGuide] = useState<"android" | "ios" | "desktop" | null>(null);
   const [showSteps, setShowSteps] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() =>
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("conta-excluida") === "1"
+      ? "Sua conta foi excluída. Obrigado por ter feito parte da Movah."
+      : "");
   const stepsRef = useRef<HTMLElement | null>(null);
 
   const activeGuide = guide ?? (platform === "ios" ? "ios" : platform === "desktop" ? "desktop" : "android");

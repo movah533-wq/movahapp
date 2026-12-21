@@ -45,8 +45,23 @@ export function audienceFromRow(row: AudienceRow | null | undefined): AudienceFo
   };
 }
 
-/** Erro em linguagem simples, ou null se está tudo certo. */
-export function validateAudience(value: AudienceFormValue): string | null {
+/**
+ * Erro em linguagem simples, ou null se está tudo certo. Com
+ * `relatedOptions` (já carregadas), o item atrelado precisa estar
+ * entre os publicados/ativos e não-exemplo oferecidos na tela.
+ */
+export function validateAudience(
+  value: AudienceFormValue,
+  relatedOptions?: RelatedOption[] | null,
+): string | null {
+  if (
+    value.related
+    && relatedOptions
+    && !relatedOptions.some((option) => `${option.type}:${option.id}` === value.related)
+  ) {
+    return "O item atrelado não está mais publicado/à venda (ou é um exemplo). " +
+      "Escolha outro item atrelado ou deixe sem atrelar.";
+  }
   const min = value.audience_age_min.trim() ? Number(value.audience_age_min) : null;
   const max = value.audience_age_max.trim() ? Number(value.audience_age_max) : null;
   if (min !== null && (!Number.isInteger(min) || min < 18 || min > 120)) {
@@ -98,51 +113,50 @@ export interface RelatedOption {
   title: string;
 }
 
-/** Itens reais para atrelar (desafios, programas e produtos cadastrados). */
+/**
+ * Itens para atrelar: só publicado (desafio/programa) ou à venda
+ * (produto), nunca exemplo — atrelar a rascunho/arquivado/exemplo
+ * apontaria a oferta para algo que a pessoa não consegue abrir.
+ * `loaded` distingue "ainda carregando" de "nenhum item válido".
+ */
 export function useRelatedOptions(
   exclude?: { type: SalesSourceType; id: string } | null,
-): RelatedOption[] {
+): { options: RelatedOption[]; loaded: boolean } {
   const [options, setOptions] = useState<RelatedOption[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const excludeKey = exclude ? `${exclude.type}:${exclude.id}` : "";
   useEffect(() => {
     let cancelled = false;
     const supabase = getSupabase();
     void Promise.all([
-      supabase.from("challenges").select("id,title,status").order("created_at", { ascending: false }),
-      supabase.from("training_programs").select("id,title,status").order("created_at", { ascending: false }),
-      supabase.from("products").select("id,name,status,is_example").eq("is_example", false).order("created_at", { ascending: false }),
+      supabase.from("challenges").select("id,title")
+        .eq("status", "published").eq("is_example", false)
+        .order("created_at", { ascending: false }),
+      supabase.from("training_programs").select("id,title")
+        .eq("status", "published").eq("is_example", false)
+        .order("created_at", { ascending: false }),
+      supabase.from("products").select("id,name")
+        .eq("status", "active").eq("is_example", false)
+        .order("created_at", { ascending: false }),
     ]).then(([challenges, programs, products]) => {
       if (cancelled) return;
-      const statusLabel = (status: string) =>
-        status === "published" || status === "active" ? "" : " (não publicado)";
       const rows: RelatedOption[] = [
-        ...(((challenges.data ?? []) as Array<{ id: string; title: string; status: string }>).map(
-          (row) => ({
-            type: "challenge" as const,
-            id: row.id,
-            title: `Desafio: ${row.title}${statusLabel(row.status)}`,
-          }),
+        ...(((challenges.data ?? []) as Array<{ id: string; title: string }>).map(
+          (row) => ({ type: "challenge" as const, id: row.id, title: `Desafio: ${row.title}` }),
         )),
-        ...(((programs.data ?? []) as Array<{ id: string; title: string; status: string }>).map(
-          (row) => ({
-            type: "program" as const,
-            id: row.id,
-            title: `Programa: ${row.title}${statusLabel(row.status)}`,
-          }),
+        ...(((programs.data ?? []) as Array<{ id: string; title: string }>).map(
+          (row) => ({ type: "program" as const, id: row.id, title: `Programa: ${row.title}` }),
         )),
-        ...(((products.data ?? []) as Array<{ id: string; name: string; status: string }>).map(
-          (row) => ({
-            type: "product" as const,
-            id: row.id,
-            title: `Produto: ${row.name}${statusLabel(row.status)}`,
-          }),
+        ...(((products.data ?? []) as Array<{ id: string; name: string }>).map(
+          (row) => ({ type: "product" as const, id: row.id, title: `Produto: ${row.name}` }),
         )),
       ];
       setOptions(rows.filter((row) => `${row.type}:${row.id}` !== excludeKey));
+      setLoaded(true);
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [excludeKey]);
-  return options;
+  return { options, loaded };
 }
 
 export function AudienceFields({
@@ -203,6 +217,12 @@ export function AudienceFields({
           onChange={(e) => onChange({ ...value, related: e.target.value })}
         >
           <option value="">Nenhum item atrelado</option>
+          {value.related
+            && !relatedOptions.some((option) => `${option.type}:${option.id}` === value.related) && (
+            <option value={value.related}>
+              Item atrelado atual (não está publicado/à venda — escolha outro)
+            </option>
+          )}
           {relatedOptions.map((option) => (
             <option
               key={`${option.type}:${option.id}`}

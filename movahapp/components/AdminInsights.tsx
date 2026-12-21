@@ -181,11 +181,68 @@ export function AdminDashboard({
     setLoading(true);
     setLoadError("");
     try {
-      const { data: result, error } = await getSupabase().rpc("admin_dashboard", {
-        p_period_days: period,
-      });
+      const supabase = getSupabase();
+      const [{ data: result, error }, realCounts] = await Promise.all([
+        supabase.rpc("admin_dashboard", { p_period_days: period }),
+        // Exemplo não é produto/programa real: as contagens de
+        // programas/produtos são refeitas aqui sem os exemplos, e
+        // rankings/estoque baixo escondem item de exemplo.
+        (async () => {
+          const countOf = async (
+            table: "training_programs" | "products",
+            status?: string,
+          ) => {
+            let query = supabase.from(table)
+              .select("id", { count: "exact", head: true })
+              .eq("is_example", false);
+            if (status) query = query.eq("status", status);
+            const { count, error } = await query;
+            return error ? null : count ?? 0;
+          };
+          const [
+            programsTotal, programsPublished, productsTotal, productsActive,
+            examplePrograms, exampleProducts,
+          ] = await Promise.all([
+            countOf("training_programs"),
+            countOf("training_programs", "published"),
+            countOf("products"),
+            countOf("products", "active"),
+            supabase.from("training_programs").select("id").eq("is_example", true),
+            supabase.from("products").select("id").eq("is_example", true),
+          ]);
+          if (
+            programsTotal === null || programsPublished === null
+            || productsTotal === null || productsActive === null
+          ) return null;
+          return {
+            programs_total: programsTotal,
+            programs_published: programsPublished,
+            products_total: productsTotal,
+            products_active: productsActive,
+            exampleProgramIds: new Set(
+              ((examplePrograms.data ?? []) as Array<{ id: string }>).map((row) => row.id),
+            ),
+            exampleProductIds: new Set(
+              ((exampleProducts.data ?? []) as Array<{ id: string }>).map((row) => row.id),
+            ),
+          };
+        })().catch(() => null),
+      ]);
       if (error) throw error;
-      setData(result as AdminDashboardData);
+      const dashboard = result as AdminDashboardData;
+      if (realCounts) {
+        dashboard.kpis.programs_total = realCounts.programs_total;
+        dashboard.kpis.programs_published = realCounts.programs_published;
+        dashboard.kpis.products_total = realCounts.products_total;
+        dashboard.kpis.products_active = realCounts.products_active;
+        dashboard.rankings.top_programs = dashboard.rankings.top_programs
+          .filter((item) => !realCounts.exampleProgramIds.has(item.id));
+        dashboard.rankings.top_products = dashboard.rankings.top_products
+          .filter((item) => !item.id || !realCounts.exampleProductIds.has(item.id));
+        dashboard.alerts.low_stock = dashboard.alerts.low_stock
+          .filter((item) => !realCounts.exampleProductIds.has(item.id));
+      }
+      setData(dashboard);
     } catch (err) {
       const message = errorMessage(err);
       setLoadError(

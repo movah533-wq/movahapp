@@ -821,6 +821,8 @@ function VacuumTool({
   const [totalHold, setTotalHold] = useState(0);
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const [pendingSave, setPendingSave] = useState<{ total: number; sets: number } | null>(null);
   const savedRef = useRef(false);
   // Cronômetro pelo relógio de parede: guardamos a hora em que a
   // fase termina, não contamos "ticks". Se o aparelho travar a tela
@@ -830,17 +832,27 @@ function VacuumTool({
   const holdAccumulatedMsRef = useRef(0);
   const holdStartedAtRef = useRef(0);
 
-  const saveSession = useCallback(async (total: number, sets: number) => {
-    if (total <= 0 || savedRef.current) return;
+  const saveSession = useCallback(async (total: number, sets: number): Promise<boolean> => {
+    if (total <= 0 || savedRef.current) return savedRef.current;
     savedRef.current = true;
     setBusy(true);
+    setSaveState("saving");
+    setPendingSave({ total, sets });
     try {
       const session = await addVacuumSession(me.id, total, sets, level.hold);
       onSessionsChanged([session, ...sessions]);
+      setSaveState("saved");
+      setPendingSave(null);
       onNotice(`Guardado! Você segurou ${formatDuration(total)} no total, em ${sets} ${sets === 1 ? "vez" : "vezes"}.`);
+      return true;
     } catch (err) {
       savedRef.current = false;
-      onError(errorMessage(err));
+      setSaveState("failed");
+      onError(
+        `Não consegui guardar esta sessão de vácuo (${errorMessage(err)}). ` +
+        "Ela ainda NÃO está no seu histórico — toque em Tentar guardar de novo.",
+      );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -888,11 +900,14 @@ function VacuumTool({
   }, [running, inSession, phase, setsDone, level]);
 
   useEffect(() => {
-    if (phase === "done") void saveSession(totalHold, setsDone);
-  }, [phase, totalHold, setsDone, saveSession]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (phase === "done" && saveState === "idle") void saveSession(totalHold, setsDone);
+  }, [phase, totalHold, setsDone, saveSession, saveState]);
 
   function start() {
     savedRef.current = false;
+    setSaveState("idle");
+    setPendingSave(null);
     holdAccumulatedMsRef.current = 0;
     holdStartedAtRef.current = Date.now();
     phaseEndsAtRef.current = Date.now() + level.hold * 1000;
@@ -926,6 +941,8 @@ function VacuumTool({
     setTotalHold(0);
     holdAccumulatedMsRef.current = 0;
     savedRef.current = false;
+    setSaveState("idle");
+    setPendingSave(null);
   }
 
   function discard() {
@@ -938,8 +955,10 @@ function VacuumTool({
       + (phase === "hold" && running ? Date.now() - holdStartedAtRef.current : 0);
     const total = Math.floor(heldMs / 1000);
     setRunning(false);
+    setTotalHold(total);
+    setPhase("done");
+    setSecondsLeft(0);
     await saveSession(total, setsDone);
-    reset();
   }
 
   async function removeSession(session: VacuumSession) {
@@ -1035,13 +1054,36 @@ function VacuumTool({
 
       {phase === "done" && (
         <section className="card panel health-center">
-          <div className="health-huge-number">✓</div>
+          <div className="health-huge-number">{saveState === "failed" ? "!" : "✓"}</div>
           <h2>Você conseguiu!</h2>
           <p className="muted">
-            Segurou {formatDuration(totalHold)} no total, em {setsDone} {setsDone === 1 ? "vez" : "vezes"}.
-            {busy ? " Guardando..." : " Já ficou guardado no seu histórico, só pra você."}
+            Segurou {formatDuration(pendingSave?.total ?? totalHold)} no total, em{" "}
+            {(pendingSave?.sets ?? setsDone)} {(pendingSave?.sets ?? setsDone) === 1 ? "vez" : "vezes"}.
+            {busy || saveState === "saving"
+              ? " Guardando..."
+              : saveState === "failed"
+                ? " Mas atenção: ainda NÃO ficou guardado no seu histórico."
+                : " Já ficou guardado no seu histórico, só pra você."}
           </p>
-          <button type="button" className="btn secondary health-touch-btn" onClick={reset}>Fazer de novo</button>
+          {saveState === "failed" && pendingSave && (
+            <div className="list" role="alert">
+              <p className="notice" style={{ margin: 0 }}>
+                Não guardou desta vez (pode ser a conexão). Sua sessão continua
+                aqui na tela — tente guardar de novo antes de sair.
+              </p>
+              <button
+                type="button"
+                className="btn health-touch-btn"
+                disabled={busy}
+                onClick={() => void saveSession(pendingSave.total, pendingSave.sets)}
+              >
+                {busy ? "Tentando guardar..." : "Tentar guardar de novo"}
+              </button>
+            </div>
+          )}
+          <button type="button" className="btn secondary health-touch-btn" disabled={busy} onClick={reset}>
+            {saveState === "failed" ? "Descartar sem guardar" : "Fazer de novo"}
+          </button>
         </section>
       )}
 

@@ -321,15 +321,19 @@ export default function SplashIntro() {
   var openingPath = window.location.pathname === "/" ||
     window.location.pathname === "/instalar" ||
     window.location.pathname === "/login";
+  // Voltou do segundo plano e o sistema recarregou a página
+  // descartada: isso não é abrir o app de novo — sem abertura
+  // repetida (document.wasDiscarded é o sinal dessa restauração).
+  var wasDiscarded = document.wasDiscarded === true;
   var isOpening = fromInstalledApp && openingPath &&
-    navType !== "reload" && navType !== "back_forward" && !sessionSeen;
+    navType !== "reload" && navType !== "back_forward" && !sessionSeen && !wasDiscarded;
   // Atualizar/recarregar nunca é abertura: só o carregamento do M —
   // e só dentro do aplicativo (instalado, tela do app no hash ou
   // destino compartilhado). Recarregar a página de baixar/login no
   // navegador abre direto, sem prender 2s no carregamento.
   var inAppSurface = fromInstalledApp ||
     window.location.hash.indexOf("#/") === 0 ||
-    /[?&](conversa|post|profile|programa|produto|story)=/.test(window.location.search);
+    /[?&](conversa|post|profile|programa|produto|story|desafio)=/.test(window.location.search);
   var isRefresh = !isOpening && navType === "reload" && inAppSurface;
 
   if (isRefresh) {

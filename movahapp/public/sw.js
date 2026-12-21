@@ -3,7 +3,7 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v41";
+const VERSION = "movah-shell-v42";
 const SHELL = ["/", "/login", "/instalar", "/manifest.webmanifest", "/movah-icon-192-v2.png", "/movah-icon-v2.png"];
 
 self.addEventListener("install", (event) => {
@@ -155,7 +155,10 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const rawUrl = (event.notification.data && event.notification.data.url) || "/";
-  const url = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/";
+  let url = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/";
+  // Aviso genérico/de teste: abre o aplicativo, nunca a página de
+  // baixar (a raiz limpa no navegador é a página de baixar).
+  if (url === "/") url = "/#/inicio";
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
       const sameOrigin = clients.filter(
@@ -167,13 +170,23 @@ self.addEventListener("notificationclick", (event) => {
         sameOrigin.find((candidate) => new URL(candidate.url).pathname === "/") || sameOrigin[0];
       if (client) {
         try {
-          await client.navigate(url);
+          // Já na raiz (app aberto): destino de hash só troca o hash
+          // e o aplicativo troca a tela. Vindo de outra página
+          // (Admin), marca a origem pra não cair na página de baixar.
+          const clientPath = new URL(client.url).pathname;
+          const target = url.startsWith("/#") && clientPath !== "/"
+            ? "/?origem=push" + url.slice(1)
+            : url;
+          await client.navigate(target);
         } catch {
           // Se a navegação falhar, focar a janela existente ainda ajuda.
         }
         return client.focus();
       }
-      return self.clients.openWindow(url);
+      // Janela nova vinda de aviso: marca a origem pra tela com
+      // hash abrir o aplicativo, sem cair na página de baixar.
+      const openUrl = url.startsWith("/#") ? "/?origem=push" + url.slice(1) : url;
+      return self.clients.openWindow(openUrl);
     }),
   );
 });

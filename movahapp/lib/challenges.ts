@@ -104,7 +104,10 @@ export async function loadChallengeRanking(
   const urls = await signedUrls("avatars", rows.map((row) => row.avatar_path));
   return rows.map((row) => ({
     ...row,
-    avatar_url: row.avatar_path ? urls.get(row.avatar_path) ?? null : null,
+    // Foto do Google (externa) vale quando não há foto enviada à Movah.
+    avatar_url: row.avatar_path
+      ? urls.get(row.avatar_path) ?? row.avatar_external_url ?? null
+      : row.avatar_external_url ?? null,
   }));
 }
 

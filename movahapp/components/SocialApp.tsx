@@ -10,7 +10,8 @@ import { formatQuantity, loadRecipeIngredients, type RecipeForList } from "@/lib
 import { FeedAds, GlobalAdBanner, SideBannerCarousel, StoryAdButton } from "@/components/Ads";
 import { recordSalesInterest } from "@/lib/sales";
 import Onboarding from "@/components/Onboarding";
-import { authErrorMessage, captureAppOrigin, clearMovahSessionState, currentSharedNext, friendlyErrorMessage, hardNavigate, isInstalledApp, loginUrlWithNext, signOutDestination, signOutMovah } from "@/lib/auth";
+import { authErrorMessage, captureAppOrigin, clearMovahSessionState, currentSharedNext, enteredAppThisSession, friendlyErrorMessage, hardNavigate, isInstalledApp, loginUrlWithNext, markEnteredApp, signOutDestination, signOutMovah } from "@/lib/auth";
+import { detachPushSubscription, revokeOtherPushSubscriptions } from "@/lib/push";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
 import { Accordion } from "@/components/Accordion";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
@@ -64,6 +65,8 @@ import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo 
 import {
   PAYMENT_BUYER_COLUMNS,
   cancelMyManualPixRequest,
+  defaultVariantId,
+  purchasableProductPrice,
   createProgramWhatsappRequest,
   createShopWhatsappOrder,
   effectivePaymentStatus,
@@ -602,6 +605,18 @@ export default function SocialApp() {
     async function init() {
       try {
         captureAppOrigin();
+        // Janela aberta pelo toque num aviso push: entrou de
+        // propósito, direto no aplicativo (nunca página de baixar).
+        try {
+          const entryParams = new URLSearchParams(window.location.search);
+          if (entryParams.get("origem") === "push") {
+            markEnteredApp();
+            entryParams.delete("origem");
+            const entryQuery = entryParams.toString();
+            window.history.replaceState(window.history.state, "",
+              `${window.location.pathname}${entryQuery ? `?${entryQuery}` : ""}${window.location.hash}`);
+          }
+        } catch { /* segue sem a marca */ }
         // Regra de entrada do dono:
         // - Navegador, raiz limpa: sempre a página de baixar, mesmo
         //   logado (Entrar/Cadastrar ficam em cima dela).
@@ -610,10 +625,20 @@ export default function SocialApp() {
         //   atualizar): nunca a página de baixar — logado entra no
         //   feed, sem sessão vai pro login.
         const fromInstalledApp = isInstalledApp();
+        // Hash de tela numa navegação nova no navegador não pula a
+        // página de baixar: só continua no app quem atualizou
+        // dentro dele (reload/voltar), entrou de propósito nesta
+        // aba (Entrar/push) ou está no aplicativo instalado.
+        let navType = "";
+        try {
+          navType = (window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "";
+        } catch { /* sem o tipo, vale a marca de entrada */ }
+        const hashInApp = viewFromHash(window.location.hash) !== null &&
+          (navType === "reload" || navType === "back_forward" || enteredAppThisSession());
         const inApp =
           fromInstalledApp ||
           currentSharedNext() !== "/" ||
-          viewFromHash(window.location.hash) !== null;
+          hashInApp;
         if (!inApp) {
           if (!cancelled) setShowLanding(true);
           return;
@@ -646,6 +671,11 @@ export default function SocialApp() {
           // Mantém o carregamento do M até o login montar (sem
           // piscar a tela de erro de entrada no caminho).
           redirecting = true;
+          // Avisa a camada de carregamento que já pode sair: sem
+          // isso, atualizar deslogado prendia o login até o teto
+          // de 6 segundos da camada.
+          document.documentElement.setAttribute("data-movah-ready", "1");
+          window.dispatchEvent(new Event("movah:app-ready"));
           router.replace(loginUrlWithNext(currentSharedNext()));
           return;
         }
@@ -674,6 +704,12 @@ export default function SocialApp() {
             }).select("*").single();
             if (!insertError && data) {
               profile = (await hydrateProfiles([data as Profile]))[0];
+            } else if (insertError && /duplicate|unique/i.test(insertError.message)
+              && /profiles_pkey|\(id\)=/i.test(`${insertError.message} ${insertError.details ?? ""}`)) {
+              // O perfil já existe (trigger/outra aba criou no meio):
+              // relê e usa, em vez de tentar 100 nomes de usuário.
+              profile = await getProfile(user.id);
+              if (!profile) throw insertError;
             } else if (insertError && !/duplicate|unique/i.test(insertError.message)) {
               // Coluna nova ainda sem migration: tenta sem a foto externa.
               const retry = await supabase.from("profiles").insert({
@@ -700,6 +736,7 @@ export default function SocialApp() {
         const postId = params.get("post");
         const requestedConversationId = params.get("conversa");
         const requestedStoryId = params.get("story");
+        const requestedChallengeId = params.get("desafio");
         // Destino de link/notificação vale uma vez: captura, abre e
         // limpa da URL, deixando só o hash da tela. Assim, atualizar
         // a página depois mantém a pessoa onde ela está (pelo hash),
@@ -714,7 +751,9 @@ export default function SocialApp() {
                 ? "programs"
                 : requestedProductId && uuid.test(requestedProductId)
                   ? "shop"
-                  : viewFromHash(window.location.hash) ?? "feed";
+                  : requestedChallengeId && uuid.test(requestedChallengeId)
+                    ? "challenges"
+                    : viewFromHash(window.location.hash) ?? "feed";
         clearDestinationParams(VIEW_HASH[destinationView], {
           movahView: destinationView,
           profileId: requestedProfileId && uuid.test(requestedProfileId) ? requestedProfileId : profile.id,
@@ -745,6 +784,11 @@ export default function SocialApp() {
           setSelectedProfileId(profile.id);
           setCtaProductId(requestedProductId);
           setView("shop");
+        } else if (requestedChallengeId && uuid.test(requestedChallengeId)) {
+          // Push de desafio/oferta abre o desafio direto.
+          setSelectedProfileId(profile.id);
+          setCtaChallengeId(requestedChallengeId);
+          setView("challenges");
         } else {
           const restoredView = viewFromHash(window.location.hash);
           const restoredProfileId = sessionStorage.getItem(`movah-profile-id:${profile.id}`);
@@ -907,12 +951,14 @@ export default function SocialApp() {
     );
   }
 
-  async function changeView(next: View, push = true) {
+  async function changeView(next: View, push = true, options?: { skipPostLoad?: boolean }) {
     if (push && historyReadyRef.current && next !== view) pushHistory(next);
     setView(next);
-    
+
     if (next === "profile" && me) setSelectedProfileId(me.id);
-    if (me && ["feed", "explore", "reels"].includes(next)) {
+    // Publicação focada (notificação de curtida/comentário): a lista
+    // já é só ela — recarregar o feed por cima apagava o destino.
+    if (me && ["feed", "explore", "reels"].includes(next) && !options?.skipPostLoad) {
       // A lista é compartilhada entre feed/explorar/vídeos: ao trocar de
       // tela ela limpa na hora, senão o Explorar mostra os posts do feed
       // (os próprios primeiro) até a carga nova voltar — ou pra sempre,
@@ -1088,6 +1134,41 @@ export default function SocialApp() {
     return () => window.removeEventListener("popstate", onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me]);
+
+  // Toque em aviso push com o app aberto e destino só de hash
+  // (ex.: /#/mensagens): a navegação do service worker só troca o
+  // hash, sem remontar — quem troca a tela é este ouvinte.
+  useEffect(() => {
+    const onHashChange = () => {
+      const target = viewFromHash(window.location.hash);
+      if (!target) return;
+      markEnteredApp();
+      if (showLanding) {
+        // Estava na página de baixar (navegador, logado): recarrega
+        // já marcado como entrada de propósito e cai no aplicativo.
+        window.location.reload();
+        return;
+      }
+      if (!me || target === view) return;
+      const entry = navEntriesRef.current[navIndexRef.current];
+      if (entry) {
+        const entries = navEntriesRef.current.map((item, index) =>
+          index === navIndexRef.current ? { ...item, view: target, label: VIEW_LABEL[target] } : item);
+        updateNav(entries, navIndexRef.current);
+      }
+      window.history.replaceState(
+        { movahView: target, profileId: selectedProfileId || me.id, movahEntryId: entry?.id },
+        "",
+        urlWithoutDestinationParams(VIEW_HASH[target]),
+      );
+      setMenuOpen(false);
+      setStoryAuthorId(null);
+      void changeView(target, false);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me, view, showLanding, selectedProfileId]);
 
   function openPostCta(post: Post) {
     setMenuOpen(false);
@@ -1650,7 +1731,7 @@ export default function SocialApp() {
               setFocusPostId(post.id);
               setSharedPostOpen(true);
               setFocusComments(openComments);
-              await changeView("feed");
+              await changeView("feed", true, { skipPostLoad: true });
             }}
             onOpenConversation={async (conversationId) => {
               openConversationById(conversationId);
@@ -2334,7 +2415,10 @@ function ExploreView({
                 </div>
                 <span className="badge green">Oficial Movah · Loja</span>
                 <strong>{item.product.name}</strong>
-                <span className="price">{formatMoney(item.product.price_cents, item.product.currency)}</span>
+                <span className="price">
+                  {purchasableProductPrice(item.product).from ? "A partir de " : ""}
+                  {formatMoney(purchasableProductPrice(item.product).cents, item.product.currency)}
+                </span>
                 <button type="button" className="btn small" onClick={() => onOpenProduct(item.product.id)}>
                   <Icon name="eye" size={17} />Ver produto
                 </button>
@@ -4833,19 +4917,36 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   }
 
   async function enrollFree() {
+    if (me.is_suspended) {
+      onError("Sua conta está suspensa: não dá para se matricular agora. Fale com a Movah se achar que foi engano.");
+      return;
+    }
     setBusy(true);
     try {
-      const { error } = await getSupabase().from("program_enrollments").insert({
-        user_id: me.id,
-        program_id: program.id,
-        source: "free",
-        status: "active",
-      });
+      // Upsert: quem já teve matrícula inativa (expirada/revogada)
+      // reativa a mesma matrícula em vez de bater na unicidade.
+      const { error } = await getSupabase().from("program_enrollments").upsert(
+        {
+          user_id: me.id,
+          program_id: program.id,
+          source: "free",
+          status: "active",
+          payment_id: null,
+          expires_at: null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,program_id" },
+      );
       if (error) throw error;
       setEnrolled(true);
       onNotice("Matrícula gratuita confirmada. Bom treino!");
     } catch (err) {
-      onError(errorMessage(err));
+      const message = errorMessage(err);
+      onError(
+        /row-level security|policy|permission|duplicate|unique|permissão|já existe/i.test(message)
+          ? "Não foi possível reativar sua matrícula neste programa agora (pode haver uma matrícula anterior encerrada). Fale com a Movah no WhatsApp oficial para liberar seu acesso."
+          : message,
+      );
     } finally {
       setBusy(false);
     }
@@ -4975,7 +5076,9 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             <button className="btn" disabled>Exemplo — não está à venda</button>
           )}
           {!hasAccess && !program.is_example && program.price_cents === 0 && (
-            <button className="btn" onClick={enrollFree} disabled={busy}>{busy ? "Matriculando..." : "Matricular-se gratuitamente"}</button>
+            <button className="btn" onClick={enrollFree} disabled={busy || me.is_suspended}>
+              {busy ? "Matriculando..." : me.is_suspended ? "Conta suspensa — matrícula indisponível" : "Matricular-se gratuitamente"}
+            </button>
           )}
           {!hasAccess && !program.is_example && program.price_cents > 0 && (
             isWhatsappSalesActive(settings)
@@ -4994,6 +5097,11 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
                   snapshotNumber={pendingPayment?.sales_whatsapp_number_snapshot}
                   snapshotRecipient={pendingPayment?.pix_recipient_name_snapshot}
                   awaitingReview={Boolean(pendingPayment?.buyer_paid_reported_at)}
+                  discountCents={pendingPayment && isPaymentPending(pendingPayment)
+                    ? pendingPayment.discount_cents ?? 0
+                    : 0}
+                  couponPending={Boolean(couponCode.trim())
+                    && !(pendingPayment && isPaymentPending(pendingPayment))}
                 />
                 {!(pendingPayment && isPaymentPending(pendingPayment)) && (
                   <label className="coupon-field">
@@ -5174,7 +5282,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
             const target = productRows.find((product) => product.id === initialProductId && product.status === "active" && !product.is_example);
             if (target) {
               setSelected(target);
-              setVariantId(target.variants?.find((variant) => variant.is_active)?.id ?? "");
+              setVariantId(defaultVariantId(target));
               setQuantity(1);
               setImageIndex(0);
             } else {
@@ -5209,15 +5317,12 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
   }
 
   function displayPrice(product: Product): number {
-    const prices = (product.variants ?? [])
-      .filter((variant) => variant.is_active && variant.price_cents !== null)
-      .map((variant) => variant.price_cents as number);
-    return prices.length ? Math.min(product.price_cents, ...prices) : product.price_cents;
+    return purchasableProductPrice(product).cents;
   }
 
   function openProduct(product: Product) {
     setSelected(product);
-    setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? "");
+    setVariantId(defaultVariantId(product));
     setQuantity(1);
     setImageIndex(0);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -5322,9 +5427,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBu
     const image = [...(product.images ?? [])].sort((a, b) => a.position - b.position)[0];
     const available = totalAvailable(product);
     const price = displayPrice(product);
-    const hasVariantPrices = (product.variants ?? []).some(
-      (variant) => variant.is_active && variant.price_cents !== null && variant.price_cents !== product.price_cents,
-    );
+    const hasVariantPrices = purchasableProductPrice(product).from;
     const discount = product.compare_at_price_cents && product.compare_at_price_cents > price
       ? Math.round((1 - price / product.compare_at_price_cents) * 100)
       : 0;
@@ -5808,6 +5911,10 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
     state: "",
   });
 
+  // Endereço digitado pela pessoa nunca é revertido ao recarregar o
+  // carrinho (quantidade, erro de checkout): o último endereço salvo
+  // só preenche na primeira carga, antes de qualquer digitação.
+  const addressTouchedRef = useRef(false);
   const load = useCallback(async () => {
     try {
       const [cartItems, salesSettings, lastAddress] = await Promise.all([
@@ -5817,7 +5924,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
       ]);
       setItems(cartItems);
       setSettings(salesSettings);
-      if (lastAddress) {
+      if (lastAddress && !addressTouchedRef.current) {
         setAddress(lastAddress);
         setReusedAddress(true);
       }
@@ -6072,14 +6179,22 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
                 <AddressFields
                   address={address}
                   idPrefix="cart-address"
-                  onChange={(next) => { setAddress(next); setReusedAddress(false); }}
+                  onChange={(next) => {
+                    addressTouchedRef.current = true;
+                    setAddress(next);
+                    setReusedAddress(false);
+                  }}
                 />
                 <label className="coupon-field">
                   Tem cupom de desconto?
                   <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                     placeholder="Digite o código do cupom" autoCapitalize="characters" />
                 </label>
-                <PixTrustBlock settings={settings} amountCents={subtotal + shippingValue} />
+                <PixTrustBlock
+                  settings={settings}
+                  amountCents={subtotal + shippingValue}
+                  couponPending={Boolean(couponCode.trim())}
+                />
                 <ConsumerRightsBlock settings={settings} />
                 <button
                   className="btn whatsapp-btn"
@@ -6144,7 +6259,10 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onOpe
   async function loadMorePurchases() {
     setLoadingMorePurchases(true);
     try {
-      const purchases = await loadMyPurchases(me.id, payments.length);
+      const purchases = await loadMyPurchases(me.id, {
+        payments: payments.length,
+        orders: orders.length,
+      });
       setPayments((current) => {
         const seen = new Set(current.map((payment) => payment.id));
         return [...current, ...purchases.payments.filter((payment) => !seen.has(payment.id))];
@@ -6485,6 +6603,7 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onOpe
                   snapshotNumber={payment.sales_whatsapp_number_snapshot}
                   snapshotRecipient={payment.pix_recipient_name_snapshot}
                   awaitingReview={Boolean(payment.buyer_paid_reported_at)}
+                  discountCents={Math.max(payment.discount_cents ?? 0, order?.discount_cents ?? 0)}
                 />
                 <div className="row" style={{ flexWrap: "wrap" }}>
                   {salesActive || isValidSalesWhatsapp(payment.sales_whatsapp_number_snapshot) ? (
@@ -6646,14 +6765,21 @@ function MessageTicks({ conversation, message, meId }: { conversation?: Conversa
   );
 }
 
-function ChatVideo({ src }: { src: string }) {
+function ChatVideo({ src, path }: { src: string; path?: string | null }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [currentSrc, setCurrentSrc] = useState(src);
+  const [seenSrc, setSeenSrc] = useState(src);
+  const [renewedFor, setRenewedFor] = useState<string | null>(null);
+  if (src !== seenSrc) {
+    setSeenSrc(src);
+    setCurrentSrc(src);
+  }
   return (
     <span className="bubble-media">
       <video
         ref={videoRef}
-        src={src}
+        src={currentSrc}
         controls
         playsInline
         preload="metadata"
@@ -6661,6 +6787,14 @@ function ChatVideo({ src }: { src: string }) {
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
+        onError={() => {
+          // URL assinada venceu: renova uma vez e tenta de novo.
+          if (!path || renewedFor === src) return;
+          setRenewedFor(src);
+          void signedUrl("message-media", path, true).then((fresh) => {
+            if (fresh) setCurrentSrc(fresh);
+          });
+        }}
       />
       {!playing && (
         <button
@@ -6676,6 +6810,31 @@ function ChatVideo({ src }: { src: string }) {
   );
 }
 
+/** Arquivo da conversa: renova a URL assinada ao abrir, sem cair em link vencido. */
+function ChatFile({ src, path }: { src: string; path?: string | null }) {
+  return (
+    <a
+      className="bubble-file"
+      href={src}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => {
+        if (!path) return;
+        event.preventDefault();
+        const opened = window.open("about:blank", "_blank");
+        void signedUrl("message-media", path, true).then((fresh) => {
+          const target = fresh || src;
+          if (opened) opened.location.href = target;
+          else window.open(target, "_blank", "noopener");
+        });
+      }}
+    >
+      <Icon name="paperclip" size={21} />
+      <span><strong>Arquivo</strong><small>Toque para abrir</small></span>
+    </a>
+  );
+}
+
 interface ChatDraft {
   body: string;
   file: File | null;
@@ -6688,6 +6847,7 @@ interface PendingSend {
   file: File | null;
   mediaPath: string | null;
   replyToId?: string | null;
+  replyTo?: MessageRow | null;
 }
 
 function MessagesView({
@@ -6981,11 +7141,17 @@ function MessagesView({
       return;
     }
     // Cache da conversa aberta antes: aparece na hora, depois atualiza.
+    // Sem cache, limpa as bolhas da conversa anterior e mostra o
+    // carregando — nunca a conversa errada na tela.
     const cached = chatCacheRef.current.get(conversationId);
     if (cached) {
       setMessages(cached.messages);
       setMessagesCursor(cached.cursor);
       setMessagesHasMore(cached.hasMore);
+    } else {
+      setMessages([]);
+      setMessagesCursor(null);
+      setMessagesHasMore(false);
     }
     const page = await loadMessagesPage(conversationId);
     if (selectedIdRef.current !== conversationId) return;
@@ -7011,12 +7177,33 @@ function MessagesView({
       });
       return merged;
     });
-    if (!cached || !cached.messages.length) {
-      setMessagesCursor(page.nextCursor);
-      setMessagesHasMore(page.hasMore);
+    // Cursor/hasMore da conversa certa: se o cache tinha histórico
+    // mais antigo que a página, vale o cursor do cache; senão, o
+    // da página que acabou de chegar.
+    const olderCount = (cached?.messages ?? []).filter(
+      (message) => !page.items.some((item) => item.id === message.id)
+        && !message.pending && !message.failed
+        && page.items[0] && message.created_at < page.items[0].created_at,
+    ).length;
+    setMessagesCursor(cached && olderCount ? cached.cursor : page.nextCursor);
+    setMessagesHasMore(cached && olderCount ? cached.hasMore : page.hasMore);
+    if (markReadFlag) {
+      // Reconferir depois da carga: só marca lida se a conversa
+      // continua aberta, na frente e no fim dela. Mensagem que
+      // chegou durante a carga (depois da foto da página) não é
+      // marcada sem a pessoa ver.
+      const pageLastAt = page.items[page.items.length - 1]?.created_at ?? "";
+      const arrivedDuringLoad = messagesStateRef.current.some((message) =>
+        message.conversation_id === conversationId
+        && message.sender_id !== me.id
+        && !message.pending && !message.failed
+        && pageLastAt && message.created_at > pageLastAt
+        && !page.items.some((item) => item.id === message.id));
+      if (selectedIdRef.current === conversationId && isChatSeen() && !arrivedDuringLoad) {
+        await markRead(conversationId);
+      }
     }
-    if (markReadFlag) await markRead(conversationId);
-  }, [markRead]);
+  }, [markRead, isChatSeen, me.id]);
 
   const loadOlderMessages = useCallback(async () => {
     const conversationId = selectedIdRef.current;
@@ -7274,11 +7461,10 @@ function MessagesView({
     // antes de trocar: voltar pra ela não perde nada.
     const previousId = selectedIdRef.current;
     if (previousId && previousId !== id && messagesStateRef.current.length) {
-      const cached = chatCacheRef.current.get(previousId);
       chatCacheRef.current.set(previousId, {
         messages: messagesStateRef.current,
-        cursor: cached?.cursor ?? messagesCursor,
-        hasMore: cached?.hasMore ?? messagesHasMore,
+        cursor: messagesCursor,
+        hasMore: messagesHasMore,
       });
     }
     selectedIdRef.current = id;
@@ -7302,7 +7488,7 @@ function MessagesView({
     try {
       // Abrir de propósito, com o app na frente: marca lida. Em
       // segundo plano, não.
-      await loadSelectedMessages(id, document.visibilityState === "visible" && document.hasFocus());
+      await loadSelectedMessages(id, true);
       await loadConversationsList();
     } catch (err) {
       setLocalError(errorMessage(err));
@@ -7400,7 +7586,10 @@ function MessagesView({
         setSelectedId(state.conversationId);
         setMobileChatOpen(true);
         mobileChatOpenRef.current = true;
-        if (isChatSeen()) void markRead(state.conversationId);
+        setLoadingChat(true);
+        void loadSelectedMessages(state.conversationId, true)
+          .catch(() => undefined)
+          .finally(() => setLoadingChat(false));
       } else if (mobileChatOpenRef.current) {
         setMobileChatOpen(false);
         mobileChatOpenRef.current = false;
@@ -7409,7 +7598,7 @@ function MessagesView({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [loadConversationsList, markRead, isChatSeen]);
+  }, [loadConversationsList, loadSelectedMessages]);
 
   async function deliverMessage(clientId: string, payload: PendingSend): Promise<void> {
     const supabase = getSupabase();
@@ -7474,7 +7663,7 @@ function MessagesView({
     if (!row) throw new Error("Não foi possível enviar agora. Tente de novo.");
     const mediaUrl = row.media_path ? await signedUrl("message-media", row.media_path) : null;
     pendingSendsRef.current.delete(clientId);
-    const delivered = { ...row, sender: me, media_url: mediaUrl };
+    const delivered = { ...row, sender: me, media_url: mediaUrl, reply_to: payload.replyTo ?? null };
     if (selectedIdRef.current === payload.conversationId) {
       setMessages((current) => {
         const withoutPending = current.filter((message) => message.client_id !== clientId && message.id !== row!.id);
@@ -7544,6 +7733,7 @@ function MessagesView({
   }, []);
 
   const lastSubmitRef = useRef<{ signature: string; at: number }>({ signature: "", at: 0 });
+  const draftEditedAtRef = useRef(0);
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     if (!selectedId || (!body.trim() && !file)) return;
@@ -7553,7 +7743,12 @@ function MessagesView({
     // Toque duplo/Enter repetido não manda duas vezes a mesma coisa.
     const signature = `${conversationId}|${text}|${selectedFile ? `${selectedFile.name}:${selectedFile.size}:${selectedFile.lastModified}` : ""}`;
     const now = Date.now();
-    if (lastSubmitRef.current.signature === signature && now - lastSubmitRef.current.at < 900) return;
+    // Só é toque duplo se nada foi digitado/anexado de novo depois
+    // do envio anterior: repetir "ok" de propósito, re-digitando,
+    // envia de verdade em vez de sumir em silêncio.
+    if (lastSubmitRef.current.signature === signature
+      && now - lastSubmitRef.current.at < 900
+      && draftEditedAtRef.current <= lastSubmitRef.current.at) return;
     lastSubmitRef.current = { signature, at: now };
     const clientId = crypto.randomUUID();
     const replyTo = draft.replyTo ?? null;
@@ -7563,6 +7758,7 @@ function MessagesView({
       file: selectedFile,
       mediaPath: null,
       replyToId: replyTo?.id ?? null,
+      replyTo,
     });
     // Aparece na hora (otimista) e o rascunho desta conversa limpa.
     forceScrollRef.current = true;
@@ -7600,6 +7796,27 @@ function MessagesView({
     setLocalError("");
     textareaRef.current?.focus();
     await attemptSend(clientId);
+  }
+
+  /** Descarta a mensagem que falhou: sai da tela, do cache e do reenvio. */
+  function discardFailedMessage(message: MessageRow) {
+    const clientId = message.client_id;
+    if (!clientId) return;
+    const payload = pendingSendsRef.current.get(clientId);
+    pendingSendsRef.current.delete(clientId);
+    if (payload?.mediaPath) {
+      void getSupabase().storage.from("message-media").remove([payload.mediaPath]).catch(() => undefined);
+    }
+    if (message.media_url?.startsWith("blob:")) URL.revokeObjectURL(message.media_url);
+    setMessages((current) => current.filter((row) => row.client_id !== clientId));
+    const cached = chatCacheRef.current.get(message.conversation_id);
+    if (cached) {
+      chatCacheRef.current.set(message.conversation_id, {
+        ...cached,
+        messages: cached.messages.filter((row) => row.client_id !== clientId),
+      });
+    }
+    onNotice("Mensagem descartada.");
   }
 
   function startReply(message: MessageRow) {
@@ -8306,13 +8523,10 @@ function MessagesView({
                     )
                   )}
                   {message.media_url && message.media_type === "video" && (
-                    <ChatVideo src={message.media_url} />
+                    <ChatVideo src={message.media_url} path={message.media_path} />
                   )}
                   {message.media_url && message.media_type === "file" && (
-                    <a className="bubble-file" href={message.media_url} target="_blank" rel="noreferrer">
-                      <Icon name="paperclip" size={21} />
-                      <span><strong>Arquivo</strong><small>Toque para abrir</small></span>
-                    </a>
+                    <ChatFile src={message.media_url} path={message.media_path} />
                   )}
                   {message.media_path && !message.media_url && <p className="bubble-unavailable">Mídia indisponível no momento.</p>}
                   {message.body && <div className="bubble-text">{message.body}</div>}
@@ -8320,9 +8534,14 @@ function MessagesView({
                   )}
                   {message.pending && <div className="bubble-status">Enviando...</div>}
                   {message.failed && message.client_id && (
-                    <button type="button" className="bubble-status bubble-retry" onClick={() => void attemptSend(message.client_id!)}>
-                      Não enviada — tocar para tentar de novo
-                    </button>
+                    <span className="bubble-failed-actions">
+                      <button type="button" className="bubble-status bubble-retry" onClick={() => void attemptSend(message.client_id!)}>
+                        Não enviada — tocar para tentar de novo
+                      </button>
+                      <button type="button" className="bubble-status bubble-discard" onClick={() => discardFailedMessage(message)}>
+                        Descartar
+                      </button>
+                    </span>
                   )}
                   <div className="bubble-meta">
                     <time>{new Date(message.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>
@@ -8389,7 +8608,7 @@ function MessagesView({
           <MediaPicker
             label="Anexar"
             files={attachmentFiles}
-            onChange={(next) => setFile(next[0] ?? null)}
+            onChange={(next) => { draftEditedAtRef.current = Date.now(); setFile(next[0] ?? null); }}
             allowPhoto
             allowVideo
             allowPdf
@@ -8404,7 +8623,7 @@ function MessagesView({
               id="movah-message-body"
               ref={textareaRef}
               value={body}
-              onChange={(event) => setBody(event.target.value)}
+              onChange={(event) => { draftEditedAtRef.current = Date.now(); setBody(event.target.value); }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && window.matchMedia("(pointer: fine)").matches) {
                   event.preventDefault();
@@ -8726,6 +8945,7 @@ function NotificationsView({
   // Lista viva: notificação nova/editada/apagada atualiza a tela sem
   // sair e voltar; reconectar ou voltar pra frente ressincroniza.
   // Recargas em rajada são coalescidas numa só.
+  const deletedNotificationIdsRef = useRef(new Set<string>());
   useEffect(() => {
     const supabase = getSupabase();
     let timer: number | null = null;
@@ -8739,10 +8959,20 @@ function NotificationsView({
             const page = await loadNotifications(me.id);
             setNotifications((rows) => {
               const fresh = new Map(page.items.map((row) => [row.id, row]));
+              const oldestFresh = page.items[page.items.length - 1]?.created_at;
+              const expiredBefore = Date.now() - 30 * 60 * 1000;
               return [
                 ...page.items,
-                ...rows.filter((row) => !fresh.has(row.id)),
-              ].sort((a, b) => b.created_at.localeCompare(a.created_at));
+                // Só mantém da lista antiga o que é mais velho que a
+                // página nova (paginação). Apagada/vencida dentro do
+                // alcance da página não ressuscita na recarga.
+                ...rows.filter((row) =>
+                  !fresh.has(row.id)
+                  && !deletedNotificationIdsRef.current.has(row.id)
+                  && !(row.read_at && new Date(row.read_at).getTime() < expiredBefore)
+                  && Boolean(oldestFresh) && row.created_at < oldestFresh!),
+              ].filter((row) => !deletedNotificationIdsRef.current.has(row.id))
+                .sort((a, b) => b.created_at.localeCompare(a.created_at));
             });
           } catch {
             // Mantém a lista atual; próxima volta pra tela tenta de novo.
@@ -8755,7 +8985,10 @@ function NotificationsView({
       .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, (payload) => {
         if (payload.eventType === "DELETE") {
           const old = payload.old as { id?: string };
-          if (old.id) setNotifications((rows) => rows.filter((row) => row.id !== old.id));
+          if (old.id) {
+            deletedNotificationIdsRef.current.add(old.id);
+            setNotifications((rows) => rows.filter((row) => row.id !== old.id));
+          }
         }
         scheduleReload();
       })
@@ -9102,6 +9335,33 @@ function SettingsView({
       onError("Nome de usuário inválido. Use 3 a 30 caracteres: letras minúsculas, números, ponto ou underline.");
       return;
     }
+    if (me.is_private && !form.is_private) {
+      // Abrir o perfil muda quem vê a evolução marcada como pública:
+      // avisa antes, com a quantidade real quando dá para contar.
+      let publicEvolutionCount: number | null = null;
+      try {
+        const { count } = await getSupabase()
+          .from("evolution_entries")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", me.id)
+          .eq("visibility", "public");
+        publicEvolutionCount = count ?? null;
+      } catch {
+        publicEvolutionCount = null;
+      }
+      const evolutionWarning = publicEvolutionCount && publicEvolutionCount > 0
+        ? `Você tem ${publicEvolutionCount} registro(s) de evolução marcado(s) como "todo mundo": ` +
+          "com o perfil aberto, eles passam a ser vistos por toda a Movah, não só pelos seus seguidores aceitos.\n\n"
+        : "Registros de evolução marcados como \"todo mundo\" passam a ser vistos por toda a Movah, " +
+          "não só pelos seus seguidores aceitos.\n\n";
+      if (!window.confirm(
+        "Abrir seu perfil (deixar de ser privado)?\n\n" +
+        evolutionWarning +
+        "Suas publicações também ficam visíveis para toda a Movah. " +
+        "Evolução privada continua só sua, e a de seguidores continua só para seguidores aceitos.\n\n" +
+        "Quem já viu pode ter guardado uma cópia. Abrir o perfil mesmo assim?",
+      )) return;
+    }
     setBusy(true);
     const supabase = getSupabase();
     let avatarPath = me.avatar_path;
@@ -9197,15 +9457,19 @@ function SettingsView({
       if (error) throw error;
       // Derruba as outras sessões: só este aparelho continua conectado.
       await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
+      // E derruba os avisos (push) dos outros aparelhos: aparelho
+      // que perdeu a sessão não continua recebendo notificação.
+      const pushRevoked = await revokeOtherPushSubscriptions(me.id);
       setPassword("");
       setPasswordConfirm("");
       setCurrentPassword("");
       setGooglePasswordUnderstood(false);
       setHasPassword(true);
       onNotice(
-        hasPassword
+        (hasPassword
           ? "Senha alterada. As outras sessões foram encerradas."
-          : "Senha criada. Agora você também pode entrar com e-mail e senha, além do Google. As outras sessões foram encerradas.",
+          : "Senha criada. Agora você também pode entrar com e-mail e senha, além do Google. As outras sessões foram encerradas.")
+        + (pushRevoked ? "" : " Não foi possível desligar os avisos dos outros aparelhos agora; desative em Configurações neles."),
       );
     } catch (err) {
       onError(authErrorMessage(err));
@@ -9332,9 +9596,16 @@ function SettingsView({
       if (!response.ok) {
         throw new Error(result.error || "Não foi possível excluir sua conta. Nada foi excluído.");
       }
+      // Desvincula os avisos deste aparelho antes de sair, e volta
+      // conforme a regra de entrada: aplicativo instalado vai pro
+      // login; navegador vai pra página de baixar (com o aviso).
+      const destination = signOutDestination();
+      await detachPushSubscription();
       clearMovahSessionState();
       await supabase.auth.signOut().catch(() => undefined);
-      window.location.replace("/login?conta-excluida=1");
+      window.location.replace(
+        destination === "/login" ? "/login?conta-excluida=1" : "/?conta-excluida=1",
+      );
     } catch (err) {
       onError(errorMessage(err));
       setBusy(false);
@@ -9384,6 +9655,13 @@ function SettingsView({
             marcados como “todo mundo” ficam só para seguidores aceitos.
             Evolução privada continua só sua, sempre.
           </p>
+          {me.is_private && !form.is_private && (
+            <p className="notice" role="alert" style={{ margin: 0 }}>
+              Atenção: ao salvar com o perfil aberto, seus registros de
+              evolução marcados como “todo mundo” passam a ser vistos por
+              toda a Movah. Vamos pedir sua confirmação antes de salvar.
+            </p>
+          )}
           <h2>Notificações</h2>
           {!settingsLoaded && !settingsLoadFailed && <p className="muted small">Carregando suas configurações...</p>}
           {settingsLoadFailed && (

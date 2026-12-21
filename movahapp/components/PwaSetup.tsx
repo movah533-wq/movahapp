@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
 import { Icon } from "@/components/icons";
 import { isInstalledApp } from "@/lib/auth";
-import { claimPushSubscription } from "@/lib/push";
+import { claimPushSubscription, serviceWorkerReady } from "@/lib/push";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -115,22 +115,26 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
   useEffect(() => {
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
       let refreshing = false;
-      const hadController = Boolean(navigator.serviceWorker.controller);
-      // Não recarrega no meio de uma digitação: se a pessoa está
-      // escrevendo (campo focado ou tecla recente), espera ela parar
-      // ou sair do campo — versão nova não vale perder texto.
-      let lastTypingAt = 0;
-      const onTyping = () => { lastTypingAt = Date.now(); };
-      document.addEventListener("input", onTyping, true);
-      const isTyping = () => {
+      let hadController = Boolean(navigator.serviceWorker.controller);
+      // Não recarrega com campo focado com conteúdo: texto escrito
+      // (legenda, mensagem, comentário) não pode sumir por causa de
+      // versão nova. Espera a pessoa sair do campo ou apagar o texto.
+      const hasFocusedContent = () => {
         const active = document.activeElement as HTMLElement | null;
-        const editable = Boolean(active && (
-          active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable
-        ));
-        return editable && Date.now() - lastTypingAt < 8000;
+        if (!active) return false;
+        if (active.tagName === "TEXTAREA") {
+          return Boolean((active as HTMLTextAreaElement).value.trim());
+        }
+        if (active.tagName === "INPUT") {
+          const input = active as HTMLInputElement;
+          const textLike = ["text", "search", "email", "password", "tel", "url", "number", "date", ""]
+            .includes(input.type.toLowerCase());
+          return textLike && Boolean(input.value.trim());
+        }
+        return Boolean(active.isContentEditable && active.textContent?.trim());
       };
       const reloadWhenCalm = () => {
-        if (isTyping() && document.visibilityState === "visible") {
+        if (hasFocusedContent() && document.visibilityState === "visible") {
           window.setTimeout(reloadWhenCalm, 4000);
           return;
         }
@@ -139,8 +143,14 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
       const onControllerChange = () => {
         // Versão nova assumiu: recarrega uma vez pra pegar tudo novo
         // (mostra só o carregamento do M, nunca a abertura). Na
-        // primeira instalação não recarrega à toa.
-        if (refreshing || !hadController) return;
+        // primeira instalação não recarrega à toa — mas essa marca
+        // não pode travar pra sempre: a próxima atualização na mesma
+        // sessão recarrega normalmente.
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        if (refreshing) return;
         try {
           // Marca com horário: evita recarregar em loop, mas não trava
           // as próximas atualizações na mesma sessão longa do app
@@ -194,7 +204,6 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
         })
         .catch(() => undefined);
       return () => {
-        document.removeEventListener("input", onTyping, true);
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
       };
@@ -391,7 +400,7 @@ function usePushState(meId: string) {
         return;
       }
       try {
-        const registration = await navigator.serviceWorker.ready;
+        const registration = await serviceWorkerReady();
         const subscription = await registration.pushManager.getSubscription();
         if (subscription && Notification.permission === "granted") {
           // Re-sincroniza e reivindica o endpoint pra conta atual.
@@ -425,7 +434,7 @@ function usePushState(meId: string) {
         setState(permission === "denied" ? "denied" : "off");
         return false;
       }
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await serviceWorkerReady();
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
@@ -446,7 +455,7 @@ function usePushState(meId: string) {
   async function disable(): Promise<boolean> {
     setBusy(true);
     try {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await serviceWorkerReady();
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) {
         await getSupabase().from("push_subscriptions").delete().eq("endpoint", subscription.endpoint);
@@ -468,7 +477,7 @@ function usePushState(meId: string) {
   async function sendTest(): Promise<{ ok: boolean; message: string }> {
     setBusy(true);
     try {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await serviceWorkerReady();
       const subscription = await registration.pushManager.getSubscription();
       if (!subscription || Notification.permission !== "granted") {
         setState(Notification.permission === "denied" ? "denied" : "off");

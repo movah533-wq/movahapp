@@ -7,6 +7,7 @@ import SetupNotice from "@/components/SetupNotice";
 import { PasswordField } from "@/components/ui";
 import { PASSWORD_RULE, authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { revokeOtherPushSubscriptions } from "@/lib/push";
 
 export default function RedefinirSenhaPage() {
   const router = useRouter();
@@ -89,6 +90,10 @@ export default function RedefinirSenhaPage() {
     }
     // Derruba as outras sessões: só este aparelho continua conectado.
     await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
+    // E os avisos (push) dos outros aparelhos junto.
+    if (sessionData.session.user?.id) {
+      await revokeOtherPushSubscriptions(sessionData.session.user.id);
+    }
     setLoading(false);
     setDone(true);
     window.setTimeout(() => router.push(destinationAfterAuth(next)), 900);

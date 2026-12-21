@@ -39,6 +39,15 @@ export function youTubeThumbnailUrl(videoId: string): string {
 }
 
 /**
+ * Miniatura na proporção original (Shorts vem 9:16, preenchendo a
+ * tela do Movah Play sem faixa lateral nem corte feio). Nem todo
+ * vídeo tem essa versão: quem usa troca pra hqdefault no erro.
+ */
+export function youTubeVerticalThumbnailUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/oardefault.jpg`;
+}
+
+/**
  * Endereço da incorporação oficial, o mais limpo permitido:
  * sem controles, sem vídeos relacionados de outros canais ao fim,
  * em loop, tocando dentro da página. A marca do YouTube que ele

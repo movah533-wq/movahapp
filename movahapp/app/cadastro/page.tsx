@@ -7,7 +7,7 @@ import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { DownloadAppButton } from "@/components/InstallApp";
 import { Loading, PasswordField } from "@/components/ui";
-import { PASSWORD_RULE, authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath } from "@/lib/auth";
+import { PASSWORD_RULE, authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath, sessionUserWithTimeout } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { PRIVACY_VERSION, TERMS_VERSION, isAdultBirthDate } from "@/lib/legal";
 
@@ -38,10 +38,12 @@ export default function CadastroPage() {
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     let cancelled = false;
-    getSupabase().auth.getSession()
-      .then(({ data }) => {
+    // Com teto: se a leitura da sessão travar, o formulário
+    // aparece em vez de prender no carregamento.
+    sessionUserWithTimeout()
+      .then((user) => {
         if (cancelled) return;
-        if (data.session?.user) router.replace(destinationAfterAuth(next));
+        if (user) router.replace(destinationAfterAuth(next));
         else setCheckingSession(false);
       })
       .catch(() => { if (!cancelled) setCheckingSession(false); });

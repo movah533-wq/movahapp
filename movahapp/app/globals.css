@@ -4280,6 +4280,11 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
   display: block; background: none; border: 0; padding: 0; cursor: pointer;
   color: #fecdd3; font-weight: 900; text-align: left;
 }
+.bubble-failed-actions { display: flex; flex-wrap: wrap; gap: .9rem; align-items: center; }
+.bubble-discard {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  color: inherit; font-weight: 700; text-decoration: underline;
+}
 
 /* Carrossel: espaço reservado (não pula), vizinhas pré-carregadas,
    troca instantânea com gesto, setas e pontinhos. */

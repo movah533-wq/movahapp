@@ -248,9 +248,9 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
 }
 .reel-youtube-frame {
   position: absolute; inset: 0; margin: auto;
+  /* Maior 9:16 que cabe na tela, sem faixa nem distorção. */
   width: min(100cqw, 56.25cqh);
-  aspect-ratio: 9 / 16;
-  max-height: 100%;
+  height: min(100cqh, 177.78cqw);
   border: 0; display: block; background: #000;
 }
 .reel-youtube-thumb { object-fit: cover; }

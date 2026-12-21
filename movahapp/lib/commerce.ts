@@ -23,10 +23,11 @@ export const PAYMENT_BUYER_COLUMNS =
   "pix_expires_at,status,amount_cents,currency,request_code,purchase_channel," +
   "confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason," +
   "buyer_paid_reported_at,buyer_paid_reported_by,sales_whatsapp_number_snapshot," +
-  "pix_recipient_name_snapshot,refunded_at,refunded_by,refund_reason," +
+  "pix_recipient_name_snapshot,refunded_at,refunded_by,refund_reason,coupon_id,discount_cents," +
   "created_at,updated_at";
 import type {
   Order,
+  Product,
   Payment,
   PlatformSettings,
   Profile,
@@ -338,9 +339,20 @@ export interface MyPurchases {
 /** Solicitações/pedidos do próprio usuário, já expirando os vencidos. */
 const PURCHASES_PAGE = 50;
 
-export async function loadMyPurchases(meId: string, offset = 0): Promise<MyPurchases> {
+/**
+ * Pagamentos e pedidos paginam com offsets SEPARADOS: as quantidades
+ * diferem (programa/desafio não gera pedido), e um offset único
+ * pulava pedidos ao carregar mais. Ordenação com desempate por id
+ * para não pular/repetir registro criado no mesmo instante.
+ */
+export async function loadMyPurchases(
+  meId: string,
+  offsets: { payments?: number; orders?: number } = {},
+): Promise<MyPurchases> {
   const supabase = getSupabase();
   await supabase.rpc("expire_manual_pix_requests");
+  const paymentsOffset = offsets.payments ?? 0;
+  const ordersOffset = offsets.orders ?? 0;
 
   const [paymentResult, orderResult] = await Promise.all([
     supabase
@@ -348,13 +360,15 @@ export async function loadMyPurchases(meId: string, offset = 0): Promise<MyPurch
       .select(PAYMENT_BUYER_COLUMNS)
       .eq("user_id", meId)
       .order("created_at", { ascending: false })
-      .range(offset, offset + PURCHASES_PAGE),
+      .order("id", { ascending: false })
+      .range(paymentsOffset, paymentsOffset + PURCHASES_PAGE),
     supabase
       .from("orders")
       .select(ORDER_BUYER_COLUMNS)
       .eq("user_id", meId)
       .order("created_at", { ascending: false })
-      .range(offset, offset + PURCHASES_PAGE),
+      .order("id", { ascending: false })
+      .range(ordersOffset, ordersOffset + PURCHASES_PAGE),
   ]);
   throwIfError(paymentResult.error);
   throwIfError(orderResult.error);
@@ -526,4 +540,34 @@ export function shippingAddressLines(address: Record<string, unknown> | Shipping
     `${get("address_line")}, ${get("address_number")}${get("complement") ? ` — ${get("complement")}` : ""}`,
     `${get("neighborhood")} · ${get("city")}/${get("state")} · CEP ${get("postal_code")}`,
   ].filter(Boolean);
+}
+
+/**
+ * Preço exibido na vitrine = preço pagável: com variações ativas,
+ * vale a variação DISPONÍVEL mais barata (variação sem preço próprio
+ * usa o preço base); variação esgotada ou preço base inalcançável
+ * (quando há variação obrigatória) não entra na vitrine. Sem nenhuma
+ * disponível, mostra a variação ativa mais barata (produto esgotado).
+ */
+export function purchasableProductPrice(product: Product): { cents: number; from: boolean } {
+  const activeVariants = (product.variants ?? []).filter((variant) => variant.is_active);
+  if (!activeVariants.length) return { cents: product.price_cents, from: false };
+  const priceOf = (variant: (typeof activeVariants)[number]) =>
+    variant.price_cents ?? product.price_cents;
+  const available = activeVariants.filter(
+    (variant) => (variant.available_quantity ?? variant.stock_quantity) > 0,
+  );
+  const pool = available.length ? available : activeVariants;
+  const prices = pool.map(priceOf);
+  const cents = Math.min(...prices);
+  return { cents, from: prices.some((price) => price > cents) };
+}
+
+/** Variação padrão ao abrir o produto: uma comprável, se houver. */
+export function defaultVariantId(product: Product): string {
+  const activeVariants = (product.variants ?? []).filter((variant) => variant.is_active);
+  const available = activeVariants.find(
+    (variant) => (variant.available_quantity ?? variant.stock_quantity) > 0,
+  );
+  return (available ?? activeVariants[0])?.id ?? "";
 }

@@ -261,16 +261,25 @@ export function ChallengesView({
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(initialChallengeId ?? null);
+  const initialHandledRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
-      setChallenges(await loadChallenges());
+      const rows = await loadChallenges();
+      setChallenges(rows);
+      if (initialChallengeId && !initialHandledRef.current) {
+        initialHandledRef.current = true;
+        if (!rows.some((row) => row.id === initialChallengeId)) {
+          setSelectedId(null);
+          onNotice("O desafio divulgado não está mais disponível.");
+        }
+      }
     } catch (err) {
       onError(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [onError]);
+  }, [initialChallengeId, onError, onNotice]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
@@ -378,7 +387,16 @@ function ChallengeDetail({
   onOpenConversation: (conversationId: string) => void;
   onChanged: () => void;
 }) {
-  const isParticipant = challenge.my_status === "active" || me.role === "admin";
+  const isParticipant = challenge.my_status === "active";
+  const isAdminPreview = !isParticipant && me.role === "admin";
+  const canViewContent = isParticipant || isAdminPreview;
+  const todayIso = new Date().toLocaleDateString("en-CA");
+  const startsInFuture = Boolean(challenge.starts_on && challenge.starts_on > todayIso);
+  const startsOnLabel = challenge.starts_on
+    ? new Date(`${challenge.starts_on}T12:00:00`).toLocaleDateString("pt-BR", {
+        day: "2-digit", month: "long", year: "numeric",
+      })
+    : null;
   const [days, setDays] = useState<ChallengeDay[]>([]);
   const [ranking, setRanking] = useState<ChallengeRankingRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -390,7 +408,7 @@ function ChallengeDetail({
 
   const load = useCallback(async () => {
     try {
-      if (isParticipant) {
+      if (canViewContent) {
         const [content, rankingRows] = await Promise.all([
           loadChallengeContent(challenge.id, me.id),
           loadChallengeRanking(challenge.id).catch(() => [] as ChallengeRankingRow[]),
@@ -405,16 +423,16 @@ function ChallengeDetail({
     } finally {
       setLoading(false);
     }
-  }, [challenge.id, isParticipant, me.id, onError]);
+  }, [challenge.id, canViewContent, me.id, onError]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    if (interestSentRef.current || isParticipant || challenge.is_example) return;
+    if (interestSentRef.current || canViewContent || challenge.is_example) return;
     interestSentRef.current = true;
     void recordSalesInterest("challenge", challenge.id, null, "view").catch(() => undefined);
-  }, [challenge.id, challenge.is_example, isParticipant]);
+  }, [challenge.id, challenge.is_example, canViewContent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -568,7 +586,7 @@ function ChallengeDetail({
   const dayRecipes = (day: ChallengeDay) =>
     (day.items ?? []).filter((item) => item.item_type === "recipe").map(recipeForList);
   const shoppingScopes: ShoppingScope[] = [];
-  if (isParticipant) {
+  if (canViewContent && !startsInFuture) {
     const sortedDays = [...days].sort((a, b) => a.day_number - b.day_number);
     for (const day of sortedDays) {
       const recipes = dayRecipes(day);
@@ -631,6 +649,8 @@ function ChallengeDetail({
             {spotsLabel && <span className="badge">{spotsLabel}</span>}
             {challenge.is_example && <span className="badge">Exemplo</span>}
             {isParticipant && !challenge.is_example && <span className="badge green">Você está dentro</span>}
+            {isAdminPreview && <span className="badge">Prévia do admin — você não está participando</span>}
+            {startsInFuture && startsOnLabel && <span className="badge">Pré-venda · começa em {startsOnLabel}</span>}
           </div>
           <h1 style={{ margin: 0 }}>{challenge.title}</h1>
           {challenge.subtitle && <p className="muted">{challenge.subtitle}</p>}
@@ -656,20 +676,56 @@ function ChallengeDetail({
           <p className="muted small" style={{ margin: 0 }}>
             Sem promessa de resultado; não substitui um profissional de saúde.
           </p>
+          {startsInFuture && startsOnLabel && (
+            <div className="notice" role="note">
+              <strong>Pré-venda:</strong> este desafio começa em <strong>{startsOnLabel}</strong>.
+              {isParticipant
+                ? " Sua vaga já está garantida — as videoaulas, receitas e tarefas abrem nessa data, e é a partir dela que dá para marcar os itens como feitos."
+                : " Você já pode garantir sua vaga agora; as videoaulas, receitas e tarefas abrem na data de início."}
+            </div>
+          )}
+          {isAdminPreview && (
+            <div className="notice" role="note">
+              Você está vendo o conteúdo como <strong>admin</strong>, sem participar do desafio:
+              por isso não há botão de marcar como feito aqui.
+              {challenge.price_cents === 0 && !challenge.is_example
+                ? " Se quiser participar de verdade, toque em Participar grátis abaixo."
+                : " Para entrar como participante, adicione sua conta em Admin → Desafios → Dias e conteúdo → participantes."}
+            </div>
+          )}
 
           {challenge.is_example && me.role !== "admin" ? (
             <button className="btn" disabled>Exemplo — não está à venda</button>
+          ) : isAdminPreview ? (
+            <div className="list">
+              {challenge.price_cents === 0 && !challenge.is_example && (
+                <button className="btn" onClick={() => void joinFree()} disabled={busy || soldOut || me.is_suspended}>
+                  {busy ? "Entrando..." : soldOut ? "Vagas acabaram" : "Participar grátis (entrar de verdade)"}
+                </button>
+              )}
+              <ShoppingListLauncher
+                userId={me.id}
+                sourceType="challenge"
+                sourceId={challenge.id}
+                sourceTitle={challenge.title}
+                scopes={shoppingScopes}
+                onNotice={onNotice}
+                onError={onError}
+              />
+            </div>
           ) : isParticipant ? (
             <div className="list">
-              <div className="challenge-progress" aria-label={`Seu progresso: ${progress}%`}>
-                <div className="challenge-progress-bar">
-                  <span style={{ width: `${progress}%` }} />
+              {!startsInFuture && (
+                <div className="challenge-progress" aria-label={`Seu progresso: ${progress}%`}>
+                  <div className="challenge-progress-bar">
+                    <span style={{ width: `${progress}%` }} />
+                  </div>
+                  <strong>{progress}%</strong>
+                  <span className="muted small">
+                    {doneCount} de {allItems.length} itens feitos
+                  </span>
                 </div>
-                <strong>{progress}%</strong>
-                <span className="muted small">
-                  {doneCount} de {allItems.length} itens feitos
-                </span>
-              </div>
+              )}
               <button className="btn" onClick={() => void openGroup()} disabled={busy}>
                 <Icon name="users" size={19} />Conversar com a turma
               </button>
@@ -708,6 +764,11 @@ function ChallengeDetail({
                     snapshotNumber={pendingPayment?.sales_whatsapp_number_snapshot}
                     snapshotRecipient={pendingPayment?.pix_recipient_name_snapshot}
                     awaitingReview={Boolean(pendingPayment?.buyer_paid_reported_at)}
+                    discountCents={pendingPayment && isPaymentPending(pendingPayment)
+                      ? pendingPayment.discount_cents ?? 0
+                      : 0}
+                    couponPending={Boolean(couponCode.trim())
+                      && !(pendingPayment && isPaymentPending(pendingPayment))}
                   />
                   {!(pendingPayment && isPaymentPending(pendingPayment)) && (
                     <label className="coupon-field">
@@ -768,8 +829,10 @@ function ChallengeDetail({
       </section>
 
       {loading ? <Loading inline /> : days.length === 0 ? (
-        <Empty title="Conteúdo em preparação">
-          <p>A Movah ainda está montando os dias deste desafio.</p>
+        <Empty title={startsInFuture ? "Conteúdo abre no início do desafio" : "Conteúdo em preparação"}>
+          <p>{startsInFuture && startsOnLabel
+            ? `Os dias com videoaulas, receitas e tarefas abrem em ${startsOnLabel}. Até lá, sua vaga fica garantida.`
+            : "A Movah ainda está montando os dias deste desafio."}</p>
         </Empty>
       ) : (
         days.map((day) => (
@@ -778,19 +841,25 @@ function ChallengeDetail({
               Dia {day.day_number} — {day.title}
             </h2>
             {day.description && <p className="muted">{day.description}</p>}
-            {!isParticipant ? (
+            {!canViewContent ? (
               <p className="muted small">
-                <Icon name="lock" size={16} /> Videoaulas, receitas e tarefas deste dia
-                abrem para quem está no desafio.
+                <Icon name="lock" size={16} /> {startsInFuture && startsOnLabel
+                  ? `Videoaulas, receitas e tarefas deste dia abrem em ${startsOnLabel}, para quem estiver no desafio.`
+                  : "Videoaulas, receitas e tarefas deste dia abrem para quem está no desafio."}
               </p>
             ) : (day.items ?? []).length === 0 ? (
-              <p className="muted small">Nada neste dia ainda.</p>
+              <p className="muted small">
+                {startsInFuture && startsOnLabel
+                  ? `Este dia abre em ${startsOnLabel}, no início do desafio.`
+                  : "Nada neste dia ainda."}
+              </p>
             ) : (
               <div className="list">
                 {(day.items ?? []).map((item) => (
                   <ChallengeItemCard
                     key={item.id}
                     item={item}
+                    canCheckin={isParticipant && !startsInFuture}
                     onToggle={() => void toggleCheckin(item)}
                   />
                 ))}
@@ -800,7 +869,7 @@ function ChallengeDetail({
         ))
       )}
 
-      {isParticipant && ranking.length > 0 && (
+      {canViewContent && ranking.length > 0 && (
         <section className="card panel">
           <h2 style={{ marginTop: 0 }}>Quem está participando</h2>
           <p className="muted small">
@@ -836,7 +905,15 @@ function ChallengeDetail({
   );
 }
 
-function ChallengeItemCard({ item, onToggle }: { item: ChallengeItem; onToggle: () => void }) {
+function ChallengeItemCard({
+  item,
+  canCheckin = true,
+  onToggle,
+}: {
+  item: ChallengeItem;
+  canCheckin?: boolean;
+  onToggle: () => void;
+}) {
   const [playing, setPlaying] = useState(false);
   return (
     <article className={`challenge-item ${item.done ? "done" : ""}`}>
@@ -848,15 +925,17 @@ function ChallengeItemCard({ item, onToggle }: { item: ChallengeItem; onToggle: 
           <span className="muted small">{ITEM_LABEL[item.item_type]}</span>
           <h3 style={{ margin: "2px 0" }}>{item.title}</h3>
         </div>
-        <button
-          type="button"
-          className={`challenge-check ${item.done ? "checked" : ""}`}
-          onClick={onToggle}
-          aria-pressed={Boolean(item.done)}
-          aria-label={item.done ? `Desmarcar ${item.title}` : `Marcar ${item.title} como feito`}
-        >
-          <Icon name="check" size={20} />
-        </button>
+        {canCheckin && (
+          <button
+            type="button"
+            className={`challenge-check ${item.done ? "checked" : ""}`}
+            onClick={onToggle}
+            aria-pressed={Boolean(item.done)}
+            aria-label={item.done ? `Desmarcar ${item.title}` : `Marcar ${item.title} como feito`}
+          >
+            <Icon name="check" size={20} />
+          </button>
+        )}
       </div>
       {item.item_type === "video" && item.video_url && (
         playing ? (
@@ -918,9 +997,11 @@ function ChallengeItemCard({ item, onToggle }: { item: ChallengeItem; onToggle: 
           <p className="caption">{item.preparation}</p>
         </div>
       )}
-      <button type="button" className="btn secondary small" onClick={onToggle}>
-        {item.done ? "Feito ✓ (tocar pra desmarcar)" : "Marcar como feito"}
-      </button>
+      {canCheckin && (
+        <button type="button" className="btn secondary small" onClick={onToggle}>
+          {item.done ? "Feito ✓ (tocar pra desmarcar)" : "Marcar como feito"}
+        </button>
+      )}
     </article>
   );
 }

@@ -144,33 +144,94 @@ export async function loadRecipeIngredients(options: {
   return rows;
 }
 
-/** Salva os ingredientes de uma receita (Admin): apaga e grava de novo. */
+/**
+ * Valida os ingredientes ANTES de gravar qualquer coisa: quantidade
+ * preenchida precisa ser maior que zero. Retorna o erro em linguagem
+ * simples ou null se está tudo certo.
+ */
+export function validateRecipeIngredients(
+  ingredients: Array<Pick<RecipeIngredient, "name" | "quantity" | "unit" | "section">>,
+): string | null {
+  const sections = new Set(MARKET_SECTIONS.map((row) => row.id));
+  for (const row of ingredients) {
+    const name = row.name.trim();
+    if (!name) continue;
+    if (name.length > 120) {
+      return `O ingrediente "${name.slice(0, 40)}…" está com nome muito longo (máximo 120 letras).`;
+    }
+    if (
+      row.quantity !== null
+      && row.quantity !== undefined
+      && (!Number.isFinite(row.quantity) || row.quantity <= 0)
+    ) {
+      return `A quantidade de "${name}" precisa ser maior que zero (ex.: 2, 0,5, 500). ` +
+        "Se não quiser quantidade, deixe o campo vazio. Nada foi apagado.";
+    }
+    if ((row.unit ?? "").trim().length > 30) {
+      return `A unidade de "${name}" está muito longa (máximo 30 letras, ex.: g, un, xícara).`;
+    }
+    if (!sections.has(row.section)) {
+      return `Escolha a seção do mercado do ingrediente "${name}".`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Salva os ingredientes de uma receita (Admin) sem risco de perder os
+ * atuais: valida tudo primeiro, grava os novos e só então apaga os
+ * antigos. Se gravar falhar, os antigos continuam lá; se apagar os
+ * antigos falhar, os novos são removidos de volta (restaura).
+ */
 export async function saveRecipeIngredients(
   parent: { challengeItemId?: string; lessonId?: string },
   ingredients: Array<Pick<RecipeIngredient, "name" | "quantity" | "unit" | "section">>,
 ): Promise<void> {
+  const validationError = validateRecipeIngredients(ingredients);
+  if (validationError) throw new Error(validationError);
   const supabase = getSupabase();
   const clean = ingredients
     .map((row) => ({ ...row, name: row.name.trim() }))
     .filter((row) => row.name);
-  const deleteQuery = parent.challengeItemId
-    ? supabase.from("recipe_ingredients").delete().eq("challenge_item_id", parent.challengeItemId)
-    : supabase.from("recipe_ingredients").delete().eq("lesson_id", parent.lessonId ?? "");
-  const { error: deleteError } = await deleteQuery;
-  if (deleteError) throw deleteError;
-  if (!clean.length) return;
-  const { error } = await supabase.from("recipe_ingredients").insert(
-    clean.map((row, position) => ({
-      challenge_item_id: parent.challengeItemId ?? null,
-      lesson_id: parent.lessonId ?? null,
-      name: row.name,
-      quantity: row.quantity,
-      unit: row.unit.trim(),
-      section: row.section,
-      position,
-    })),
-  );
-  if (error) throw error;
+  const parentColumn = parent.challengeItemId ? "challenge_item_id" : "lesson_id";
+  const parentId = parent.challengeItemId ?? parent.lessonId ?? "";
+  const { data: existingRows, error: existingError } = await supabase
+    .from("recipe_ingredients")
+    .select("id")
+    .eq(parentColumn, parentId);
+  if (existingError) throw existingError;
+  const existingIds = ((existingRows ?? []) as Array<{ id: string }>).map((row) => row.id);
+
+  let insertedIds: string[] = [];
+  if (clean.length) {
+    const { data: inserted, error } = await supabase.from("recipe_ingredients").insert(
+      clean.map((row, position) => ({
+        challenge_item_id: parent.challengeItemId ?? null,
+        lesson_id: parent.lessonId ?? null,
+        name: row.name,
+        quantity: row.quantity,
+        unit: row.unit.trim(),
+        section: row.section,
+        position,
+      })),
+    ).select("id");
+    if (error) throw error;
+    insertedIds = ((inserted ?? []) as Array<{ id: string }>).map((row) => row.id);
+  }
+
+  if (existingIds.length) {
+    const { error: deleteError } = await supabase
+      .from("recipe_ingredients")
+      .delete()
+      .in("id", existingIds);
+    if (deleteError) {
+      // Restaura: tira os novos para não duplicar a receita.
+      if (insertedIds.length) {
+        await supabase.from("recipe_ingredients").delete().in("id", insertedIds);
+      }
+      throw deleteError;
+    }
+  }
 }
 
 /** Minhas listas salvas deste desafio/programa, mais recente primeiro. */
@@ -210,7 +271,11 @@ export async function createShoppingList(options: {
   recipes: RecipeForList[];
 }): Promise<ShoppingList> {
   const supabase = getSupabase();
-  const aggregated = aggregateIngredients(options.recipes);
+  const aggregated = aggregateIngredients(options.recipes)
+    .filter((item) => item.quantity === null || item.quantity > 0);
+  if (!aggregated.length) {
+    throw new Error("Essas receitas ainda não têm ingredientes para montar a lista.");
+  }
   const { data, error } = await supabase
     .from("shopping_lists")
     .insert({
@@ -224,18 +289,23 @@ export async function createShoppingList(options: {
     .single();
   if (error) throw error;
   const list = data as ShoppingList;
-  if (aggregated.length) {
-    const { error: itemsError } = await supabase.from("shopping_list_items").insert(
-      aggregated.map((item, position) => ({
-        list_id: list.id,
-        name: item.name,
-        quantity: item.quantity,
-        unit: item.unit,
-        section: item.section,
-        position,
-      })),
+  const { error: itemsError } = await supabase.from("shopping_list_items").insert(
+    aggregated.map((item, position) => ({
+      list_id: list.id,
+      name: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+      section: item.section,
+      position,
+    })),
+  );
+  if (itemsError) {
+    // Não deixa lista vazia salva: desfaz a lista e a pessoa tenta de
+    // novo sem acumular listas vazias repetidas.
+    await supabase.from("shopping_lists").delete().eq("id", list.id);
+    throw new Error(
+      "Não foi possível montar os itens da lista agora. Nenhuma lista vazia ficou salva — tente gerar de novo.",
     );
-    if (itemsError) throw itemsError;
   }
   return { ...list, items: await loadShoppingListItems(list.id) };
 }

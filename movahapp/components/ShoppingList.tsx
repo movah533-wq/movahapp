@@ -18,6 +18,7 @@ import {
   removeShoppingItem,
   shoppingListText,
   updateShoppingItem,
+  validateRecipeIngredients,
   type RecipeForList,
 } from "@/lib/shoppingList";
 import type {
@@ -49,6 +50,7 @@ export function IngredientEditor({
   function update(index: number, patch: Partial<IngredientDraft>) {
     onChange(value.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
+  const validationError = validateRecipeIngredients(value);
   return (
     <div className="ingredient-editor">
       <strong>Ingredientes pra lista de mercado</strong>
@@ -73,6 +75,7 @@ export function IngredientEditor({
               type="number"
               min={0}
               step="0.5"
+              aria-invalid={row.quantity !== null && row.quantity <= 0}
               value={row.quantity ?? ""}
               placeholder="—"
               onChange={(e) => update(index, {
@@ -113,6 +116,9 @@ export function IngredientEditor({
       <datalist id="movah-ingredient-units">
         {INGREDIENT_UNITS.map((unit) => <option key={unit} value={unit} />)}
       </datalist>
+      {validationError && (
+        <p className="notice" role="alert" style={{ margin: 0 }}>{validationError}</p>
+      )}
       <button
         type="button"
         className="btn secondary small"
@@ -165,16 +171,24 @@ export function ShoppingListLauncher({
     [scopes],
   );
 
-  const loadSaved = useCallback(async () => {
+  const loadSaved = useCallback(async (silent = false) => {
     setLoadingSaved(true);
     try {
       setSaved(await loadMyShoppingLists(userId, sourceType, sourceId));
     } catch (err) {
-      onError(errorMessage(err));
+      if (!silent) onError(errorMessage(err));
     } finally {
       setLoadingSaved(false);
     }
   }, [onError, sourceId, sourceType, userId]);
+
+  // Pré-carrega as salvas ao montar: mesmo se as receitas sumirem ou
+  // não der para gerar lista nova, as listas já salvas continuam
+  // acessíveis pelo botão.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadSaved(true);
+  }, [loadSaved]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -244,6 +258,13 @@ export function ShoppingListLauncher({
                 que trocou por outra coisa. Fica salva aqui.
               </p>
               <strong>Gerar uma lista nova</strong>
+              {usableScopes.length === 0 && (
+                <p className="muted small" style={{ margin: 0 }}>
+                  No momento não há receitas com ingredientes para gerar uma
+                  lista nova aqui — mas suas listas salvas abaixo continuam
+                  disponíveis.
+                </p>
+              )}
               <div className="shopping-scope-grid">
                 {usableScopes.map((scope) => (
                   <button
@@ -264,7 +285,9 @@ export function ShoppingListLauncher({
               <strong>Minhas listas salvas</strong>
               {loadingSaved ? <Loading inline /> : saved.length === 0 ? (
                 <p className="muted small" style={{ margin: 0 }}>
-                  Nenhuma lista ainda. Gere a primeira acima.
+                  {usableScopes.length
+                    ? "Nenhuma lista ainda. Gere a primeira acima."
+                    : "Nenhuma lista salva ainda."}
                 </p>
               ) : (
                 <div className="list">

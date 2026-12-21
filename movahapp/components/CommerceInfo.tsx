@@ -35,6 +35,8 @@ export function PixTrustBlock({
   snapshotNumber,
   snapshotRecipient,
   awaitingReview = false,
+  discountCents = 0,
+  couponPending = false,
 }: {
   settings: PlatformSettings | null;
   amountCents?: number;
@@ -45,6 +47,10 @@ export function PixTrustBlock({
   snapshotRecipient?: string | null;
   /** Comprador já avisou que pagou: sem prazo de expiração. */
   awaitingReview?: boolean;
+  /** Desconto de cupom já aplicado no valor exibido (solicitação criada). */
+  discountCents?: number;
+  /** Cupom digitado, ainda não aplicado: o valor exibido é o de antes do cupom. */
+  couponPending?: boolean;
 }) {
   const number = isValidSalesWhatsapp(snapshotNumber)
     ? snapshotNumber
@@ -89,7 +95,26 @@ export function PixTrustBlock({
         </li>
         {amountCents !== undefined && (
           <li>
-            Valor desta compra: <strong>{formatMoney(amountCents, currency)}</strong>.
+            {discountCents > 0 ? (
+              <>
+                Valor a pagar, já com o cupom:{" "}
+                <strong>{formatMoney(amountCents, currency)}</strong>{" "}
+                (desconto de {formatMoney(discountCents, currency)} aplicado).
+                Pague exatamente esse valor.
+              </>
+            ) : couponPending ? (
+              <>
+                Valor antes do cupom:{" "}
+                <strong>{formatMoney(amountCents, currency)}</strong>.
+                Se o cupom valer, o desconto entra na solicitação e o Pix é
+                pelo valor já com desconto — confira o total final na
+                conversa antes de pagar.
+              </>
+            ) : (
+              <>
+                Valor desta compra: <strong>{formatMoney(amountCents, currency)}</strong>.
+              </>
+            )}
           </li>
         )}
       </ul>

@@ -910,6 +910,8 @@ export interface SideBanner {
   cover_path: string | null;
   cover_bucket: string;
   price_cents: number;
+  /** Preço é "a partir de" (variações disponíveis com preços diferentes). */
+  price_from?: boolean;
   currency: string;
   cta_label: string;
   cover_url?: string | null;

@@ -10,7 +10,7 @@ import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
-import { friendlyErrorMessage, hardNavigate, signOutDestination, signOutMovah } from "@/lib/auth";
+import { friendlyErrorMessage, hardNavigate, markEnteredApp, signOutDestination, signOutMovah } from "@/lib/auth";
 import { lockScroll } from "@/lib/scrollLock";
 import { loadPlatformSettings } from "@/lib/commerce";
 import { legalIdentityFromSettings, missingLegalIdentityFields } from "@/lib/legal";
@@ -492,7 +492,7 @@ export default function AdminPage() {
           <h1>Acesso administrativo protegido</h1>
           <p className="muted">{denied || "Não foi possível confirmar sua permissão administrativa."}</p>
           <div className="row admin-denied-actions">
-            <Link className="btn" href="/#/inicio">Voltar para a Movah</Link>
+            <Link className="btn" href="/#/inicio" onClick={markEnteredApp}>Voltar para a Movah</Link>
             <button className="btn secondary" onClick={() => void signOut()}>Sair</button>
           </div>
         </section>
@@ -655,7 +655,7 @@ export default function AdminPage() {
             </div>
           </div>
           <div className="admin-sidebar-footer-actions">
-            <Link className="admin-tool-btn" href="/#/inicio" aria-label="Voltar pra Movah" title="Voltar pra Movah">
+            <Link className="admin-tool-btn" href="/#/inicio" onClick={markEnteredApp} aria-label="Voltar pra Movah" title="Voltar pra Movah">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 11 8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z" /></svg>
             </Link>
             <button type="button" className="admin-tool-btn" aria-label="Sair da conta" title="Sair da conta" onClick={() => void signOut()}>
@@ -858,7 +858,7 @@ export default function AdminPage() {
               </nav>
             </div>
             <div className="admin-drawer-footer">
-              <Link className="btn" href="/#/inicio">← Voltar pra Movah</Link>
+              <Link className="btn" href="/#/inicio" onClick={markEnteredApp}>← Voltar pra Movah</Link>
               <button type="button" className="btn secondary drawer-signout" onClick={() => void signOut()}>Sair</button>
             </div>
           </aside>

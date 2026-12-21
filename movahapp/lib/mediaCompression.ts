@@ -310,9 +310,32 @@ export async function captureVideoFrame(file: File, seconds: number): Promise<Fi
       video.onloadedmetadata = () => { window.clearTimeout(timer); resolve(); };
       video.onerror = () => { window.clearTimeout(timer); reject(new Error("metadata")); };
     });
+    if (!Number.isFinite(video.duration) || video.duration <= 0) {
+      // WebM gravado: duração infinita nos metadados. Pular pro fim
+      // revela a duração real pra mirar o momento escolhido.
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 3000);
+        const reveal = () => {
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            window.clearTimeout(timer);
+            resolve();
+          }
+        };
+        video.ondurationchange = reveal;
+        video.ontimeupdate = reveal;
+        try {
+          video.currentTime = Number.MAX_SAFE_INTEGER;
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      });
+      video.ondurationchange = null;
+      video.ontimeupdate = null;
+    }
     const target = Math.min(
       Math.max(0, seconds),
-      Number.isFinite(video.duration) && video.duration > 0.2 ? video.duration - 0.1 : 0,
+      Number.isFinite(video.duration) && video.duration > 0.2 ? video.duration - 0.1 : Math.max(0, seconds),
     );
     if (Math.abs(video.currentTime - target) > 0.05) {
       await new Promise<void>((resolve, reject) => {

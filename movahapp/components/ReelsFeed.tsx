@@ -9,7 +9,7 @@ import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type Post, type Profile } from "@/lib/types";
 import { Avatar, ConfirmDialog, Empty, Loading } from "@/components/ui";
-import { youTubeEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
+import { youTubeEmbedUrl, youTubeThumbnailUrl, youTubeVerticalThumbnailUrl } from "@/lib/youtube";
 import { ActionMenu, Icon } from "@/components/icons";
 
 interface Props {
@@ -84,23 +84,41 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     }
   }, [me.id]);
 
+  // Curtida/salvo/contadores valem nas duas abas: quem muda avisa
+  // aqui e a cópia da aba Amigos acompanha na hora.
+  const handleEngagementChanged = useCallback((postId: string, patch: Partial<Post>) => {
+    setFriendsPosts((rows) => rows?.map((post) => (post.id === postId ? { ...post, ...patch } : post)) ?? rows);
+    onEngagementChanged?.(postId, patch);
+  }, [onEngagementChanged]);
+
   function switchTab(next: "all" | "friends") {
     setTab(next);
     setActiveIndex(0);
-    setManualPaused(false);
+    setManualPaused(reducedMotion);
     requestAnimationFrame(() => containerRef.current?.scrollTo({ top: 0 }));
-    if (next === "friends" && friendsPosts === null) void loadFriends(null);
+    // Amigos recarrega toda vez que entra: vídeo novo de quem a
+    // pessoa segue (ou de quem ela passou a seguir) aparece.
+    if (next === "friends") void loadFriends(null);
   }
   const [muted, setMuted] = useState(true);
-  const [manualPaused, setManualPaused] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [manualPaused, setManualPaused] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const reducedMotionRef = useRef(reducedMotion);
+  useEffect(() => { reducedMotionRef.current = reducedMotion; }, [reducedMotion]);
   const containerRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLElement | null>>([]);
   const videoRefs = useRef<Array<HTMLVideoElement | null>>([]);
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReducedMotion(query.matches);
+    const update = () => {
+      setReducedMotion(query.matches);
+      // Menos movimento: nasce pausado a cada vídeo, mas o toque
+      // manual em reproduzir toca de verdade.
+      if (query.matches) setManualPaused(true);
+    };
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
@@ -133,7 +151,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
         if (!visible) return;
         const index = Number((visible.target as HTMLElement).dataset.index ?? 0);
         setActiveIndex((current) => {
-          if (current !== index) setManualPaused(false);
+          if (current !== index) setManualPaused(reducedMotionRef.current);
           return index;
         });
       },
@@ -147,7 +165,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     videoRefs.current.forEach((video, index) => {
       if (!video) return;
       video.muted = muted;
-      if (index === activeIndex && !manualPaused && !reducedMotion && !document.hidden) {
+      if (index === activeIndex && !manualPaused && !document.hidden) {
         void video.play().catch(() => {
           // Navegadores podem bloquear autoplay com som; o botão de play continua disponível.
         });
@@ -155,7 +173,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
         video.pause();
       }
     });
-  }, [activeIndex, manualPaused, muted, reducedMotion]);
+  }, [activeIndex, manualPaused, muted]);
 
   useEffect(() => {
     syncPlayback();
@@ -281,7 +299,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             active={index === activeIndex}
             near={Math.abs(index - activeIndex) <= 1}
             muted={muted}
-            manualPaused={manualPaused || reducedMotion}
+            manualPaused={manualPaused}
             itemRef={(node) => { itemRefs.current[index] = node; }}
             videoRef={(node) => { videoRefs.current[index] = node; }}
             onTogglePlayback={() => togglePlayback(index)}
@@ -294,7 +312,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             onOpenCta={onOpenCta}
             followStatusOverride={followStatusById?.[post.author_id]}
             onFollowChanged={onFollowChanged}
-            onEngagementChanged={onEngagementChanged}
+            onEngagementChanged={handleEngagementChanged}
             onDeleted={(postId) => {
               setFriendsPosts((rows) => rows?.filter((row) => row.id !== postId) ?? rows);
               onDeleted?.(postId);
@@ -397,6 +415,18 @@ function ReelItem({
   if (followStatusOverride !== seenFollowOverride) {
     setSeenFollowOverride(followStatusOverride);
     if (followStatusOverride !== undefined) setFollowStatus(followStatusOverride);
+  }
+  // Curtida/salvo/contadores mudados em outra aba ou tela refletem
+  // aqui (ajuste no render, igual ao seguir/caption).
+  const engagementKey = `${Boolean(post.liked_by_me)}|${post.likes_count ?? 0}|${Boolean(post.saved_by_me)}|${post.shares_count ?? 0}|${post.comments_count ?? 0}`;
+  const [seenEngagement, setSeenEngagement] = useState(engagementKey);
+  if (engagementKey !== seenEngagement) {
+    setSeenEngagement(engagementKey);
+    setLiked(Boolean(post.liked_by_me));
+    setLikes(post.likes_count ?? 0);
+    setSaved(Boolean(post.saved_by_me));
+    setShares(post.shares_count ?? 0);
+    setCommentsCount(post.comments_count ?? 0);
   }
   const [seenCaption, setSeenCaption] = useState(post.caption);
   if (post.caption !== seenCaption) {
@@ -886,7 +916,10 @@ function YouTubeReel({
   const [ready, setReady] = useState(false);
   // Endereço fixo na montagem: mudar autoplay/mute depois é por comando,
   // sem recarregar o vídeo.
-  const [src] = useState(() => youTubeEmbedUrl(videoId, { autoplay: true, muted: true }));
+  // Só nasce tocando se já é o vídeo ativo e não está pausado:
+  // iframe vizinho (pré-carregado) nunca autoplay antes da vez dele.
+  // Ao virar ativo, o comando playVideo abaixo toca.
+  const [src] = useState(() => youTubeEmbedUrl(videoId, { autoplay: active && !paused, muted: true }));
 
   const sendCommand = useCallback((func: string) => {
     frameRef.current?.contentWindow?.postMessage(
@@ -932,7 +965,7 @@ function YouTubeReel({
   return (
     <div className="reel-youtube">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="reel-youtube-backdrop" src={youTubeThumbnailUrl(videoId)} alt="" aria-hidden="true" />
+      <img className="reel-youtube-backdrop" src={youTubeVerticalThumbnailUrl(videoId)} alt="" aria-hidden="true" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
       {near ? (
         <iframe
           ref={frameRef}
@@ -951,7 +984,7 @@ function YouTubeReel({
         />
       ) : (
         /* eslint-disable-next-line @next/next/no-img-element */
-        <img className="reel-youtube-frame reel-youtube-thumb" src={youTubeThumbnailUrl(videoId)} alt="" />
+        <img className="reel-youtube-frame reel-youtube-thumb" src={youTubeVerticalThumbnailUrl(videoId)} alt="" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
       )}
       <button
         type="button"

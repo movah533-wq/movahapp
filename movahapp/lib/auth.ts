@@ -27,7 +27,7 @@ export function safeNextPath(raw: string | null | undefined): string {
   }
   if (decoded === "/admin") return "/admin";
   if (decoded === "/") return "/";
-  const match = decoded.match(/^\/?\?(post|profile|programa|produto|conversa|story)=([0-9a-f-]{36})$/i);
+  const match = decoded.match(/^\/?\?(post|profile|programa|produto|conversa|story|desafio)=([0-9a-f-]{36})$/i);
   if (match && UUID.test(match[2])) return `/?${match[1].toLowerCase()}=${match[2]}`;
   return "/";
 }
@@ -36,7 +36,7 @@ export function safeNextPath(raw: string | null | undefined): string {
 export function currentSharedNext(): string {
   if (typeof window === "undefined") return "/";
   const params = new URLSearchParams(window.location.search);
-  for (const key of ["post", "profile", "programa", "produto", "conversa", "story"]) {
+  for (const key of ["post", "profile", "programa", "produto", "conversa", "story", "desafio"]) {
     const value = params.get(key);
     if (value && UUID.test(value)) return `/?${key}=${value}`;
   }
@@ -51,10 +51,51 @@ export function currentSharedNext(): string {
  */
 export const APP_HOME = "/#/inicio";
 
+const ENTERED_APP_KEY = "movah-entered-app";
+
+/**
+ * Marca que a pessoa entrou no aplicativo de propósito nesta aba
+ * (Entrar/Cadastrar da página de baixar, clique em aviso push).
+ * É o que separa "abriu o endereço com hash numa navegação nova"
+ * (cai na página de baixar, regra do dono) de "entrou pelo Entrar"
+ * (vai pro feed) e de "atualizou dentro do app" (continua no app).
+ */
+export function markEnteredApp() {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(ENTERED_APP_KEY, "1");
+  } catch {
+    // Sem armazenamento de sessão: vale o tipo de navegação.
+  }
+}
+
+export function enteredAppThisSession(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(ENTERED_APP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** Depois de entrar/cadastrar/confirmar: destino guardado ou o feed. */
 export function destinationAfterAuth(next: string): string {
+  markEnteredApp();
   const safe = safeNextPath(next);
   return safe === "/" ? APP_HOME : safe;
+}
+
+/**
+ * getSession com teto, pras telas de entrar/cadastrar: se a leitura
+ * da sessão travar, devolve null e o formulário aparece (saída),
+ * em vez de prender a pessoa no carregamento pra sempre.
+ */
+export async function sessionUserWithTimeout(timeoutMs = 6000): Promise<{ id: string } | null> {
+  const result = await Promise.race([
+    getSupabase().auth.getSession(),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
+  ]);
+  return result?.data.session?.user ?? null;
 }
 
 /**

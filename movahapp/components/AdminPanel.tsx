@@ -8,7 +8,7 @@ import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } fr
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
 import { IngredientEditor, type IngredientDraft } from "@/components/ShoppingList";
-import { loadRecipeIngredients, saveRecipeIngredients } from "@/lib/shoppingList";
+import { loadRecipeIngredients, saveRecipeIngredients, validateRecipeIngredients } from "@/lib/shoppingList";
 import AdminMoreActions from "@/components/AdminMoreActions";
 import { AdminAdsAndLeads } from "@/components/AdminSales";
 import { Accordion } from "@/components/Accordion";
@@ -60,6 +60,39 @@ import type {
 function parseMoneyInputToCents(value: string): number {
   const digits = value.replace(/\D/g, "");
   return digits ? Number(digits) : 0;
+}
+
+/**
+ * Valor em reais digitado livre: aceita "19,90", "19.90", "19,9",
+ * "1.234,56" e "0". Retorna centavos ou null se não der para ler
+ * com segurança (nunca transforma 19.90 em 1990).
+ */
+function parseReaisToCents(raw: string): number | null {
+  const text = raw.trim().replace(/^R\$\s*/i, "").replace(/\s/g, "");
+  if (!text || !/^[0-9.,]+$/.test(text)) return null;
+  let normalized: string;
+  if (text.includes(",") && text.includes(".")) {
+    // 1.234,56: ponto é milhar, vírgula é decimal.
+    if (!/^\d{1,3}(\.\d{3})*,\d{1,2}$/.test(text)) return null;
+    normalized = text.replaceAll(".", "").replace(",", ".");
+  } else if (text.includes(",")) {
+    if (!/^\d+,\d{1,2}$/.test(text)) return null;
+    normalized = text.replace(",", ".");
+  } else if (text.includes(".")) {
+    // 19.90 / 19.9: ponto decimal. Vários pontos = milhar sem centavos.
+    if (/^\d+\.\d{1,2}$/.test(text)) {
+      normalized = text;
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(text)) {
+      normalized = text.replaceAll(".", "");
+    } else {
+      return null;
+    }
+  } else {
+    normalized = text;
+  }
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.round(value * 100);
 }
 function formatMoneyInput(value: string): string {
   const cents = parseMoneyInputToCents(value);
@@ -1152,8 +1185,15 @@ function AdminOfficialPosts({
     cta_label: "",
   });
 
-  const publishedPrograms = programs.filter((program) => program.status === "published");
-  const activeProducts = products.filter((product) => product.status === "active");
+  const publishedPrograms = programs.filter(
+    (program) => program.status === "published" && !program.is_example,
+  );
+  const activeProducts = products.filter(
+    (product) => product.status === "active" && !product.is_example,
+  );
+  const ctaTargetValid = !form.cta_target
+    || publishedPrograms.some((program) => `program:${program.id}` === form.cta_target)
+    || activeProducts.some((product) => `product:${product.id}` === form.cta_target);
   const visible = posts.filter((post) =>
     (statusFilter === "all" || officialStatus(post) === statusFilter)
     && `${post.caption} ${post.location ?? ""} ${post.cta_program?.title ?? ""} ${post.cta_product?.name ?? ""}`
@@ -1298,6 +1338,10 @@ function AdminOfficialPosts({
     if (form.promotion_starts_at && form.promotion_ends_at
       && new Date(form.promotion_ends_at) <= new Date(form.promotion_starts_at)) {
       onError("O fim da divulgação precisa ser depois do início.");
+      return;
+    }
+    if (!ctaTargetValid) {
+      onError("O botão de ação leva para um item que não está publicado/à venda (ou é exemplo). Escolha outro destino ou deixe sem CTA.");
       return;
     }
 
@@ -1490,6 +1534,11 @@ function AdminOfficialPosts({
             <label>Botão de ação (CTA)
               <select value={form.cta_target} onChange={(e) => setForm({ ...form, cta_target: e.target.value })}>
                 <option value="">Sem CTA</option>
+                {form.cta_target && !ctaTargetValid && (
+                  <option value={form.cta_target}>
+                    Destino atual (não está publicado/à venda — escolha outro)
+                  </option>
+                )}
                 <optgroup label="Programas publicados">
                   {publishedPrograms.map((program) => (
                     <option key={program.id} value={`program:${program.id}`}>{program.title}</option>
@@ -1895,29 +1944,68 @@ function AdminOrders({
   const [selected, setSelected] = useState<Order | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<"pending" | "approved" | "closed" | "all">("pending");
-  const [settingsForm, setSettingsForm] = useState({
-    number: settings?.sales_whatsapp_number ?? "",
-    displayName: settings?.sales_whatsapp_display_name ?? "Movah",
-    instructions: settings?.pix_instructions ?? "",
-    enabled: settings?.sales_whatsapp_enabled ?? false,
-    pixRecipientName: settings?.pix_recipient_name ?? "",
-    shippingMode: settings?.shipping_mode ?? "to_arrange",
-    shippingFixed: settings?.shipping_fixed_cents
-      ? String(settings.shipping_fixed_cents / 100).replace(".", ",")
+  const settingsFormFrom = (source: PlatformSettings | null) => ({
+    number: source?.sales_whatsapp_number ?? "",
+    displayName: source?.sales_whatsapp_display_name ?? "Movah",
+    instructions: source?.pix_instructions ?? "",
+    enabled: source?.sales_whatsapp_enabled ?? false,
+    pixRecipientName: source?.pix_recipient_name ?? "",
+    shippingMode: source?.shipping_mode ?? "to_arrange" as PlatformSettings["shipping_mode"],
+    shippingFixed: source?.shipping_fixed_cents
+      ? (source.shipping_fixed_cents / 100).toLocaleString("pt-BR", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
       : "",
-    preparationEstimate: settings?.preparation_estimate_text ?? "",
-    deliveryEstimate: settings?.delivery_estimate_text ?? "",
-    maxPendingRequests: String(settings?.max_pending_requests ?? 3),
+    preparationEstimate: source?.preparation_estimate_text ?? "",
+    deliveryEstimate: source?.delivery_estimate_text ?? "",
+    maxPendingRequests: String(source?.max_pending_requests ?? 3),
   });
-  const [legalForm, setLegalForm] = useState({
-    sellerLegalName: settings?.seller_legal_name ?? "",
-    sellerDocument: settings?.seller_document ?? "",
-    sellerContactEmail: settings?.seller_contact_email ?? "",
-    sellerContactPhone: settings?.seller_contact_phone ?? "",
-    sellerAddress: settings?.seller_address ?? "",
-    dpoName: settings?.dpo_name ?? "",
-    dpoContactEmail: settings?.dpo_contact_email ?? "",
+  const legalFormFrom = (source: PlatformSettings | null) => ({
+    sellerLegalName: source?.seller_legal_name ?? "",
+    sellerDocument: source?.seller_document ?? "",
+    sellerContactEmail: source?.seller_contact_email ?? "",
+    sellerContactPhone: source?.seller_contact_phone ?? "",
+    sellerAddress: source?.seller_address ?? "",
+    dpoName: source?.dpo_name ?? "",
+    dpoContactEmail: source?.dpo_contact_email ?? "",
   });
+  const [settingsForm, setSettingsForm] = useState(() => settingsFormFrom(settings));
+  const [legalForm, setLegalForm] = useState(() => legalFormFrom(settings));
+
+  // Ao abrir uma seção de configurações, recarrega os valores do
+  // banco: formulário aberto há tempos (ou outra aba/admin) não
+  // sobrescreve o que está salvo com estado velho.
+  useEffect(() => {
+    if (submenu !== "pix" && submenu !== "frete" && submenu !== "lei") return;
+    let cancelled = false;
+    void loadPlatformSettings().then((fresh) => {
+      if (cancelled || !fresh) return;
+      if (submenu === "lei") {
+        setLegalForm(legalFormFrom(fresh));
+        return;
+      }
+      const freshForm = settingsFormFrom(fresh);
+      setSettingsForm((current) => submenu === "pix"
+        ? {
+            ...current,
+            number: freshForm.number,
+            displayName: freshForm.displayName,
+            instructions: freshForm.instructions,
+            enabled: freshForm.enabled,
+            pixRecipientName: freshForm.pixRecipientName,
+            maxPendingRequests: freshForm.maxPendingRequests,
+          }
+        : {
+            ...current,
+            shippingMode: freshForm.shippingMode,
+            shippingFixed: freshForm.shippingFixed,
+            preparationEstimate: freshForm.preparationEstimate,
+            deliveryEstimate: freshForm.deliveryEstimate,
+          });
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [submenu]);
   const [fulfillment, setFulfillment] = useState({
     status: "not_started" as FulfillmentStatus,
     tracking_code: "",
@@ -1992,38 +2080,66 @@ function AdminOrders({
 
   async function saveSettings(event: FormEvent) {
     event.preventDefault();
-    const digits = settingsForm.number.replace(/\D/g, "");
-    if (digits && !isValidSalesWhatsapp(digits)) {
-      onError("Confira o WhatsApp de vendas: precisa ser brasileiro com DDI 55 + DDD + número (12 ou 13 dígitos, ex.: 55 11 99999-9999).");
-      return;
-    }
-    if (settingsForm.enabled && !digits) {
-      onError("Cadastre o número de WhatsApp (55 + DDD + número) antes de ativar as vendas.");
-      return;
-    }
-    if (settingsForm.enabled && !settingsForm.pixRecipientName.trim()) {
-      onError("Cadastre o nome do recebedor do Pix antes de ativar as vendas: o comprador confere esse nome no banco antes de pagar.");
-      return;
+    const section = submenu === "frete" ? "frete" : "pix";
+    if (section === "pix") {
+      const digits = settingsForm.number.replace(/\D/g, "");
+      if (digits && !isValidSalesWhatsapp(digits)) {
+        onError("Confira o WhatsApp de vendas: precisa ser brasileiro com DDI 55 + DDD + número (12 ou 13 dígitos, ex.: 55 11 99999-9999).");
+        return;
+      }
+      if (settingsForm.enabled && !digits) {
+        onError("Cadastre o número de WhatsApp (55 + DDD + número) antes de ativar as vendas.");
+        return;
+      }
+      if (settingsForm.enabled && !settingsForm.pixRecipientName.trim()) {
+        onError("Cadastre o nome do recebedor do Pix antes de ativar as vendas: o comprador confere esse nome no banco antes de pagar.");
+        return;
+      }
     }
     setBusy(true);
     try {
+      // A RPC grava o conjunto inteiro: busca o estado atual e só
+      // troca os campos DESTA seção. A outra seção vai com o valor
+      // fresco do banco, nunca com o formulário velho da tela.
+      const fresh = await loadPlatformSettings();
+      const freshForm = settingsFormFrom(fresh);
+      const merged = section === "pix"
+        ? {
+            ...freshForm,
+            number: settingsForm.number,
+            displayName: settingsForm.displayName,
+            instructions: settingsForm.instructions,
+            enabled: settingsForm.enabled,
+            pixRecipientName: settingsForm.pixRecipientName,
+            maxPendingRequests: settingsForm.maxPendingRequests,
+          }
+        : {
+            ...freshForm,
+            shippingMode: settingsForm.shippingMode,
+            shippingFixed: settingsForm.shippingFixed,
+            preparationEstimate: settingsForm.preparationEstimate,
+            deliveryEstimate: settingsForm.deliveryEstimate,
+          };
       const { error } = await getSupabase().rpc("update_platform_commerce_settings", {
-        next_whatsapp_number: settingsForm.number,
-        next_display_name: settingsForm.displayName,
-        next_pix_instructions: settingsForm.instructions,
-        next_enabled: settingsForm.enabled,
-        next_pix_recipient_name: settingsForm.pixRecipientName,
-        next_shipping_mode: settingsForm.shippingMode,
-        next_shipping_fixed_cents: parseMoneyInputToCents(settingsForm.shippingFixed),
-        next_preparation_estimate_text: settingsForm.preparationEstimate,
-        next_delivery_estimate_text: settingsForm.deliveryEstimate,
-        next_max_pending_requests: Number(settingsForm.maxPendingRequests) || 3,
+        next_whatsapp_number: merged.number,
+        next_display_name: merged.displayName,
+        next_pix_instructions: merged.instructions,
+        next_enabled: merged.enabled,
+        next_pix_recipient_name: merged.pixRecipientName,
+        next_shipping_mode: merged.shippingMode,
+        next_shipping_fixed_cents: parseMoneyInputToCents(merged.shippingFixed),
+        next_preparation_estimate_text: merged.preparationEstimate,
+        next_delivery_estimate_text: merged.deliveryEstimate,
+        next_max_pending_requests: Number(merged.maxPendingRequests) || 3,
       });
       if (error) throw error;
+      setSettingsForm(merged);
       onNotice(
-        settingsForm.enabled
-          ? "Vendas pelo WhatsApp ativadas. Comprar pelo WhatsApp já aparece para programas e loja."
-          : "Configuração salva. Vendas pelo WhatsApp desativadas.",
+        section === "frete"
+          ? "Frete e prazos salvos. O comprador já vê a regra nova na loja."
+          : merged.enabled
+            ? "Vendas pelo WhatsApp ativadas. Comprar pelo WhatsApp já aparece para programas e loja."
+            : "Configuração salva. Vendas pelo WhatsApp desativadas.",
       );
       await reload();
     } catch (err) {
@@ -2073,14 +2189,21 @@ function AdminOrders({
       order.shipping_agreed_at ? String(order.shipping_cents / 100).replace(".", ",") : "",
     );
     if (raw === null) return false;
-    const value = Number(raw.replace(/[^0-9,.-]/g, "").replace(".", "").replace(",", "."));
-    if (!Number.isFinite(value) || value < 0) {
-      onError("Informe o frete combinado em reais (ex.: 19,90 ou 0).");
+    const shippingCents = parseReaisToCents(raw);
+    if (shippingCents === null) {
+      onError("Informe o frete combinado em reais (ex.: 19,90, 19.90 ou 0 para frete grátis). Nada foi registrado.");
       return false;
     }
+    const totalCents = (order.subtotal_cents ?? 0) - (order.discount_cents ?? 0) + shippingCents;
+    if (!window.confirm(
+      `Registrar frete combinado de ${formatMoney(shippingCents, order.currency)} ` +
+      `para o pedido ${order.request_code ?? ""}?\n\n` +
+      `Total final que o comprador paga: ${formatMoney(totalCents, order.currency)}. ` +
+      "Confira o valor antes de confirmar — o comprador é avisado e o total congela.",
+    )) return false;
     setBusy(true);
     try {
-      await setOrderShipping(order, Math.round(value * 100));
+      await setOrderShipping(order, shippingCents);
       onNotice(`Frete combinado registrado para ${order.request_code ?? "o pedido"} e comprador avisado.`);
       await reload();
       return true;
@@ -2892,7 +3015,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
     title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft",
   });
   const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
-  const relatedOptions = useRelatedOptions(
+  const { options: relatedOptions, loaded: relatedLoaded } = useRelatedOptions(
     editing ? { type: "program", id: editing.id } : null,
   );
   const [contentProgram, setContentProgram] = useState<TrainingProgram | null>(null);
@@ -2952,10 +3075,15 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
       return;
     }
     if (!form.title.trim()) { setStep(0); onError("Dê um título ao programa para continuar."); return; }
-    const audienceError = validateAudience(audience);
+    const audienceError = validateAudience(audience, relatedLoaded ? relatedOptions : null);
     if (audienceError) { setStep(1); onError(audienceError); return; }
     setBusy(true);
     const supabase = getSupabase();
+    // Publicar só depois que a capa subir: sem capa anterior, o
+    // programa nasce/continua rascunho até o upload concluir.
+    const publishAfterCover = Boolean(cover) && form.status === "published" && !editing?.cover_path;
+    let createdProgram: TrainingProgram | null = null;
+    let coverStored = false;
     try {
       const payload = {
         title: form.title.trim(),
@@ -2966,9 +3094,9 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         duration_days: form.duration_days ? Number(form.duration_days) : null,
         price_cents: Math.round(Number(form.price.replace(",", ".")) * 100),
         currency: "BRL",
-        status: form.status,
+        status: publishAfterCover ? "draft" : form.status,
         ...audiencePayload(audience),
-        published_at: form.status === "published" ? new Date().toISOString() : null,
+        published_at: form.status === "published" && !publishAfterCover ? new Date().toISOString() : null,
       };
       let programId = editing?.id;
       if (editing) {
@@ -2983,29 +3111,38 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         }).select("*").single();
         if (error) throw error;
         programId = data.id;
+        createdProgram = data as TrainingProgram;
       }
       const results: OptimizeResult[] = [];
       if (cover && programId) {
         const result = await optimizeMediaForUpload(cover);
         results.push(result);
         const path = `${programId}/cover/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("program-media").upload(path, result.file, { contentType: result.file.type });
+        const { error: uploadError } = await supabase.storage.from("program-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
         if (uploadError) throw uploadError;
         const { error } = await supabase.from("training_programs").update({ cover_path: path }).eq("id", programId);
+        if (error) throw error;
+        coverStored = true;
+        if (createdProgram) createdProgram = { ...createdProgram, cover_path: path };
+      }
+      if (publishAfterCover && programId) {
+        const { error } = await supabase.from("training_programs")
+          .update({ status: "published", published_at: new Date().toISOString() })
+          .eq("id", programId);
         if (error) throw error;
       }
       if (programId) {
         await logAdminAction(me.id, editing ? "update_program" : "create_program", "program", programId, {
           title: payload.title,
-          status: payload.status,
+          status: form.status,
           price_cents: payload.price_cents,
           cover_updated: Boolean(cover),
         });
       }
       onNotice(withOptimizationNotice(
-        payload.status === "published"
+        form.status === "published"
           ? "Programa publicado: já aparece para as pessoas."
-          : payload.status === "archived"
+          : form.status === "archived"
             ? "Programa arquivado: saiu do ar, e quem comprou mantém o acesso."
             : editing
               ? "Programa salvo como rascunho: só você vê."
@@ -3015,7 +3152,17 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
       startEdit(undefined);
       await reload();
     } catch (err) {
-      onError(errorMessage(err));
+      if (publishAfterCover && (createdProgram || editing)) {
+        if (createdProgram) { setEditing(createdProgram); setShowForm(true); }
+        if (coverStored) setCover(null);
+        onError(
+          `O programa ficou como rascunho (não foi publicado) porque ${coverStored ? "a publicação não concluiu" : "a capa não subiu"}: ` +
+          `${errorMessage(err)} Confira e salve de novo.`,
+        );
+        await reload();
+      } else {
+        onError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -3496,6 +3643,10 @@ function AdminProgramContent({
   async function saveLesson(event: FormEvent) {
     event.preventDefault();
     if (!lesson.module_id) { onError("Crie um módulo antes de adicionar aulas."); return; }
+    if (lesson.lesson_type === "recipe") {
+      const ingredientError = validateRecipeIngredients(ingredientRows);
+      if (ingredientError) { onError(ingredientError); return; }
+    }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -3509,26 +3660,10 @@ function AdminProgramContent({
         is_preview: lesson.is_preview,
       };
 
-      let lessonId = editingLesson?.id;
-      if (editingLesson) {
-        const position = editingLesson.module_id === lesson.module_id
-          ? editingLesson.position
-          : Math.max(-1, ...(selectedModule?.lessons ?? []).map((item) => item.position)) + 1;
-        const { error } = await supabase.from("program_lessons")
-          .update({ ...lessonPayload, position })
-          .eq("id", editingLesson.id);
-        if (error) throw error;
-      } else {
-        const position = Math.max(-1, ...(selectedModule?.lessons ?? []).map((item) => item.position)) + 1;
-        const { data: created, error } = await supabase.from("program_lessons").insert({
-          ...lessonPayload,
-          position,
-        }).select("*").single();
-        if (error) throw error;
-        lessonId = created.id;
-      }
-      if (!lessonId) throw new Error("Aula não identificada.");
-
+      // Mídia sobe ANTES de criar/atualizar a aula: se o upload
+      // falhar, nenhuma aula nova sem vídeo aparece para quem comprou
+      // e a aula editada continua como estava.
+      const lessonId = editingLesson?.id ?? crypto.randomUUID();
       let videoPath = existingContent?.video_path ?? null;
       let attachmentPath = existingContent?.attachment_path ?? null;
       const results: OptimizeResult[] = [];
@@ -3543,16 +3678,34 @@ function AdminProgramContent({
         results.push(result);
         videoPath = `${program.id}/lessons/${lessonId}/${safeFileName(result.file.name)}`;
         const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(videoPath, result.file, { contentType: result.file.type });
+          .from("program-media").upload(videoPath, result.file, { contentType: result.file.type, upsert: true });
         if (uploadError) throw uploadError;
       }
       if (attachment) {
         const result = await optimizeMediaForUpload(attachment);
         results.push(result);
-        attachmentPath = `${program.id}/lessons/${lessonId}/${safeFileName(result.file.name)}`;
+        attachmentPath = `${program.id}/lessons/${lessonId}/anexo-${safeFileName(result.file.name)}`;
         const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(attachmentPath, result.file, { contentType: result.file.type });
+          .from("program-media").upload(attachmentPath, result.file, { contentType: result.file.type, upsert: true });
         if (uploadError) throw uploadError;
+      }
+
+      if (editingLesson) {
+        const position = editingLesson.module_id === lesson.module_id
+          ? editingLesson.position
+          : Math.max(-1, ...(selectedModule?.lessons ?? []).map((item) => item.position)) + 1;
+        const { error } = await supabase.from("program_lessons")
+          .update({ ...lessonPayload, position })
+          .eq("id", editingLesson.id);
+        if (error) throw error;
+      } else {
+        const position = Math.max(-1, ...(selectedModule?.lessons ?? []).map((item) => item.position)) + 1;
+        const { error } = await supabase.from("program_lessons").insert({
+          id: lessonId,
+          ...lessonPayload,
+          position,
+        });
+        if (error) throw error;
       }
 
       const { error: contentError } = await supabase.from("program_lesson_contents").upsert({
@@ -3865,7 +4018,7 @@ function AdminProducts({
     category_id: "", name: "", description: "", price: "0", compare_at: "", stock: "0", sku: "", status: "draft",
   });
   const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
-  const relatedOptions = useRelatedOptions(
+  const { options: relatedOptions, loaded: relatedLoaded } = useRelatedOptions(
     editing ? { type: "product", id: editing.id } : null,
   );
   const [variantProduct, setVariantProduct] = useState<Product | null>(null);
@@ -4010,10 +4163,16 @@ function AdminProducts({
       return;
     }
     if (!form.name.trim()) { setStep(0); onError("Dê um nome ao produto para continuar."); return; }
-    const audienceError = validateAudience(audience);
+    const audienceError = validateAudience(audience, relatedLoaded ? relatedOptions : null);
     if (audienceError) { setStep(1); onError(audienceError); return; }
     setBusy(true);
     const supabase = getSupabase();
+    // Colocar à venda só depois que a foto subir: sem foto anterior,
+    // o produto nasce/continua rascunho até o upload concluir.
+    const activateAfterImage = Boolean(image) && form.status === "active"
+      && !(editing?.images?.length);
+    let createdProduct: Product | null = null;
+    let imageStored = false;
     try {
       const payload = {
         category_id: form.category_id || null,
@@ -4024,7 +4183,7 @@ function AdminProducts({
         currency: "BRL",
         stock_quantity: Number(form.stock) || 0,
         sku: form.sku.trim() || null,
-        status: form.status,
+        status: activateAfterImage ? "draft" : form.status,
         ...audiencePayload(audience),
       };
       let productId = editing?.id;
@@ -4039,36 +4198,46 @@ function AdminProducts({
         }).select("*").single();
         if (error) throw error;
         productId = data.id;
+        createdProduct = data as Product;
       }
       const results: OptimizeResult[] = [];
       if (image && productId) {
         const result = await optimizeMediaForUpload(image);
         results.push(result);
         const path = `${productId}/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("product-media").upload(path, result.file, { contentType: result.file.type });
+        const { error: uploadError } = await supabase.storage.from("product-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
         if (uploadError) throw uploadError;
         const nextPosition = Math.max(-1, ...(editing?.images ?? []).map((item) => item.position)) + 1;
-        const { error } = await supabase.from("product_images").insert({
+        const { data: imageRow, error } = await supabase.from("product_images").insert({
           product_id: productId,
           storage_path: path,
           alt_text: form.name,
           position: nextPosition,
-        });
+        }).select("*").single();
+        if (error) throw error;
+        imageStored = true;
+        if (createdProduct) {
+          createdProduct = { ...createdProduct, images: [imageRow] };
+        }
+      }
+      if (activateAfterImage && productId) {
+        const { error } = await supabase.from("products")
+          .update({ status: "active" }).eq("id", productId);
         if (error) throw error;
       }
       if (productId) {
         await logAdminAction(me.id, editing ? "update_product" : "create_product", "product", productId, {
           name: payload.name,
-          status: payload.status,
+          status: form.status,
           price_cents: payload.price_cents,
           stock_quantity: payload.stock_quantity,
           image_added: Boolean(image),
         });
       }
       onNotice(withOptimizationNotice(
-        payload.status === "active"
+        form.status === "active"
           ? "Produto publicado na loja: já está à venda."
-          : payload.status === "archived"
+          : form.status === "archived"
             ? "Produto arquivado: saiu da loja."
             : "Produto salvo como rascunho: só você vê, ainda não está à venda.",
         results,
@@ -4076,7 +4245,17 @@ function AdminProducts({
       startEdit(undefined);
       await reload();
     } catch (err) {
-      onError(errorMessage(err));
+      if (activateAfterImage && (createdProduct || editing)) {
+        if (createdProduct) { setEditing(createdProduct); setShowForm(true); }
+        if (imageStored) setImage(null);
+        onError(
+          `O produto ficou como rascunho (não entrou à venda) porque ${imageStored ? "a publicação não concluiu" : "a foto não subiu"}: ` +
+          `${errorMessage(err)} Confira e salve de novo.`,
+        );
+        await reload();
+      } else {
+        onError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -4107,6 +4286,8 @@ function AdminProducts({
   async function duplicateProduct(product: Product) {
     if (!window.confirm(`Duplicar "${product.name}"? A cópia nasce como rascunho (só você vê), com fotos e variações. O código do produto não é copiado.`)) return;
     setBusy(true);
+    let copyCreated = false;
+    const copyFailures: string[] = [];
     try {
       const supabase = getSupabase();
       const { data, error } = await supabase.from("products").insert({
@@ -4129,21 +4310,32 @@ function AdminProducts({
         created_by: me.id,
       }).select("*").single();
       if (error) throw error;
+      copyCreated = true;
       const copiedImages: NonNullable<Product["images"]> = [];
       const sortedImages = [...(product.images ?? [])].sort((a, b) => a.position - b.position);
       for (const [index, item] of sortedImages.entries()) {
-        if (item.storage_path.startsWith("examples/")) continue;
+        if (item.storage_path.startsWith("examples/")) {
+          copyFailures.push(`a foto ${index + 1} (é de exemplo, envie uma foto de verdade)`);
+          continue;
+        }
         const fileName = item.storage_path.split("/").pop() || `foto-${index + 1}.jpg`;
         const copiedPath = `${data.id}/${index + 1}-${fileName}`;
         const { error: copyError } = await supabase.storage.from("product-media").copy(item.storage_path, copiedPath);
-        if (copyError) continue;
+        if (copyError) {
+          copyFailures.push(`a foto ${index + 1}`);
+          continue;
+        }
         const { data: imageRow, error: imageError } = await supabase.from("product_images").insert({
           product_id: data.id,
           storage_path: copiedPath,
           alt_text: item.alt_text,
           position: item.position,
         }).select("*").single();
-        if (!imageError && imageRow) copiedImages.push({ ...imageRow, url: item.url });
+        if (imageError || !imageRow) {
+          copyFailures.push(`a foto ${index + 1}`);
+        } else {
+          copiedImages.push({ ...imageRow, url: item.url });
+        }
       }
       const copiedVariants: ProductVariant[] = [];
       for (const item of product.variants ?? []) {
@@ -4155,7 +4347,11 @@ function AdminProducts({
           stock_quantity: item.stock_quantity,
           is_active: item.is_active,
         }).select("*").single();
-        if (!variantError && variantRow) copiedVariants.push(variantRow as ProductVariant);
+        if (variantError || !variantRow) {
+          copyFailures.push(`a variação "${item.name}"`);
+        } else {
+          copiedVariants.push(variantRow as ProductVariant);
+        }
       }
       await logAdminAction(me.id, "create_product", "product", data.id, {
         name: data.name,
@@ -4163,12 +4359,23 @@ function AdminProducts({
         duplicated_from: product.id,
         images_copied: copiedImages.length,
         variants_copied: copiedVariants.length,
+        copy_failures: copyFailures.length,
       });
-      onNotice("Produto duplicado como rascunho: só você vê. Ajuste o que quiser antes de colocar à venda.");
       await reload();
       startEdit({ ...(data as Product), category: product.category, images: copiedImages, variants: copiedVariants });
+      if (copyFailures.length) {
+        onError(
+          `Produto duplicado como rascunho, mas não foi possível copiar ${copyFailures.join(", ")}. ` +
+          "Confira a cópia aberta abaixo e complete o que faltou antes de colocar à venda.",
+        );
+      } else {
+        onNotice("Produto duplicado como rascunho: só você vê. Ajuste o que quiser antes de colocar à venda.");
+      }
     } catch (err) {
-      onError(errorMessage(err));
+      onError(copyCreated
+        ? `A cópia ficou como rascunho incompleto (só você vê) porque a duplicação parou no meio: ${errorMessage(err)} Confira a cópia ou exclua e duplique de novo.`
+        : errorMessage(err));
+      if (copyCreated) await reload();
     } finally {
       setBusy(false);
     }

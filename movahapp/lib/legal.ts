@@ -96,9 +96,13 @@ export async function loadMyConsent(userId: string): Promise<ConsentStatus> {
     // Só a janela de publicação (tabela/função ainda não aplicada)
     // libera sem travar. Erro de rede/permissão NÃO libera o portão:
     // vira "tentar de novo", pra aceite não ser pulado por falha.
-    const missingSchema = /user_legal_consents|does not exist|pgrst20[25]|42p01/i.test(
-      `${error.code ?? ""} ${error.message}`,
-    );
+    // Só código de tabela/função inexistente libera. "permission
+    // denied" (42501) cita o nome da tabela na mensagem, mas é
+    // falta de permissão — nunca libera o portão.
+    const code = String(error.code ?? "").toLowerCase();
+    const missingSchema =
+      ["42p01", "pgrst202", "pgrst205"].includes(code) ||
+      /does not exist/i.test(error.message);
     console.warn("Aceite legal indisponível no banco:", error.message);
     return { state: missingSchema ? "unavailable" : "error" };
   }

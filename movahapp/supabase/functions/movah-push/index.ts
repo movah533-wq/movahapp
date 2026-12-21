@@ -238,6 +238,9 @@ function destinationUrl(notification: NotificationPayload): string {
       return "/#/compras";
     case "story":
       return entityId ? `/?story=${entityId}` : "/#/inicio";
+    case "challenge":
+      // Desafio/oferta abre o desafio, nunca o perfil de quem mandou.
+      return entityId ? `/?desafio=${entityId}` : "/#/desafios";
     default:
       if (type === "message" && entityId) return `/?conversa=${entityId}`;
       if (notification.actor_id) return `/?profile=${notification.actor_id}`;
@@ -384,7 +387,7 @@ Deno.serve(async (request: Request) => {
   const payload = JSON.stringify({
     title,
     body,
-    url: isTest ? "/" : destinationUrl(notification),
+    url: isTest ? "/#/inicio" : destinationUrl(notification),
     // Tag única no teste: cada clique sobe um card novo e toca de novo,
     // sem agrupar com mensagem nem com o teste anterior.
     tag: isTest ? `movah-push-test-${Date.now()}` : tagFor(notification),

@@ -70,15 +70,26 @@ interface DestinationOption {
   title: string;
 }
 
+/**
+ * Destinos de anúncio/cupom/atrelado: só item publicado (desafio e
+ * programa) ou à venda (produto), nunca exemplo — destino em
+ * rascunho/arquivado/exemplo levaria a pessoa para página que não abre.
+ */
 async function loadDestinations(): Promise<DestinationOption[]> {
   const supabase = getSupabase();
   const [challenges, programs, products] = await Promise.all([
     loadChallenges().catch(() => []),
-    supabase.from("training_programs").select("id,title,status").order("created_at", { ascending: false }),
-    supabase.from("products").select("id,name,status,is_example").eq("is_example", false).order("created_at", { ascending: false }),
+    supabase.from("training_programs").select("id,title")
+      .eq("status", "published").eq("is_example", false)
+      .order("created_at", { ascending: false }),
+    supabase.from("products").select("id,name")
+      .eq("status", "active").eq("is_example", false)
+      .order("created_at", { ascending: false }),
   ]);
   return [
-    ...challenges.map((row) => ({ type: "challenge" as const, id: row.id, title: `Desafio: ${row.title}` })),
+    ...challenges
+      .filter((row) => row.status === "published" && !row.is_example)
+      .map((row) => ({ type: "challenge" as const, id: row.id, title: `Desafio: ${row.title}` })),
     ...(((programs.data ?? []) as Array<{ id: string; title: string }>).map((row) => ({
       type: "program" as const, id: row.id, title: `Programa: ${row.title}`,
     }))),
@@ -86,6 +97,16 @@ async function loadDestinations(): Promise<DestinationOption[]> {
       type: "product" as const, id: row.id, title: `Produto: ${row.name}`,
     }))),
   ];
+}
+
+/** ISO (UTC) -> valor de input datetime-local na hora local, sem deslocar. */
+function toDateTimeLocalValue(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function AdminAdsAndLeads({
@@ -122,6 +143,7 @@ function AdminCreatives({
 }) {
   const [creatives, setCreatives] = useState<AdCreative[]>([]);
   const [destinations, setDestinations] = useState<DestinationOption[]>([]);
+  const [destinationsLoaded, setDestinationsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AdCreative | null>(null);
@@ -160,6 +182,7 @@ function AdminCreatives({
         )?.title ?? null,
       })));
       setDestinations(destinationRows);
+      setDestinationsLoaded(true);
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -190,8 +213,8 @@ function AdminCreatives({
       destination: `${creative.destination_type}:${creative.destination_id}`,
       cta_label: creative.cta_label,
       placements: creative.placements,
-      starts_at: creative.starts_at ? creative.starts_at.slice(0, 16) : "",
-      ends_at: creative.ends_at ? creative.ends_at.slice(0, 16) : "",
+      starts_at: toDateTimeLocalValue(creative.starts_at),
+      ends_at: toDateTimeLocalValue(creative.ends_at),
       max_impressions_per_day: String(creative.max_impressions_per_day),
       is_active: creative.is_active,
     } : {
@@ -223,7 +246,9 @@ function AdminCreatives({
   }
 
   const titleOk = form.title.trim().length >= 3;
-  const destinationOk = form.destination.includes(":");
+  const destinationOk = destinations.some(
+    (option) => `${option.type}:${option.id}` === form.destination,
+  );
   const destinationTitle = destinations.find(
     (option) => `${option.type}:${option.id}` === form.destination,
   )?.title ?? null;
@@ -239,7 +264,7 @@ function AdminCreatives({
       return;
     }
     if (step === 1 && !destinationOk) {
-      onError("Escolha para onde o anúncio leva: um desafio, programa ou produto.");
+      onError("Escolha para onde o anúncio leva: um desafio, programa ou produto publicado/à venda.");
       return;
     }
     if (step === 2 && !form.placements.length) {
@@ -258,9 +283,9 @@ function AdminCreatives({
       onError("Dê um título ao anúncio para continuar (pelo menos 3 letras).");
       return;
     }
-    if (!destinationType || !destinationId) {
+    if (!destinationType || !destinationId || !destinationOk) {
       setStep(1);
-      onError("Escolha para onde o anúncio leva (desafio, programa ou produto).");
+      onError("Escolha para onde o anúncio leva: um desafio, programa ou produto publicado/à venda (rascunho, arquivado e exemplo não aparecem aqui).");
       return;
     }
     if (!form.placements.length) {
@@ -268,7 +293,7 @@ function AdminCreatives({
       onError("Escolha pelo menos um lugar onde o anúncio aparece.");
       return;
     }
-    const audienceError = validateAudience(audience);
+    const audienceError = validateAudience(audience, destinationsLoaded ? destinations : null);
     if (audienceError) {
       setStep(2);
       onError(audienceError);
@@ -281,6 +306,11 @@ function AdminCreatives({
     }
     setBusy(true);
     const supabase = getSupabase();
+    // Ligar só depois que a mídia subir: sem mídia anterior, o
+    // anúncio nasce/continua desligado até o upload concluir.
+    const activateAfterMedia = Boolean(mediaFile) && form.is_active && !editing?.media_path;
+    let createdRow: AdCreative | null = null;
+    let mediaStored = false;
     try {
       const payload = {
         title: form.title.trim(),
@@ -293,7 +323,7 @@ function AdminCreatives({
         ends_at: form.ends_at ? new Date(form.ends_at).toISOString() : null,
         max_impressions_per_day: Math.min(20, Math.max(1, Number(form.max_impressions_per_day) || 3)),
         ...audiencePayload(audience),
-        is_active: form.is_active,
+        is_active: activateAfterMedia ? false : form.is_active,
         updated_at: new Date().toISOString(),
       };
       let creativeId = editing?.id;
@@ -302,9 +332,10 @@ function AdminCreatives({
         if (error) throw error;
       } else {
         const { data, error } = await supabase.from("ad_creatives")
-          .insert({ ...payload, created_by: me.id }).select("id").single();
+          .insert({ ...payload, created_by: me.id }).select("*").single();
         if (error) throw error;
         creativeId = data.id;
+        createdRow = data as AdCreative;
       }
       const results: OptimizeResult[] = [];
       if (mediaFile && creativeId) {
@@ -312,7 +343,7 @@ function AdminCreatives({
         results.push(result);
         const path = `ads/${creativeId}/${safeFileName(result.file.name)}`;
         const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(path, result.file, { contentType: result.file.type });
+          .from("program-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
         if (uploadError) throw uploadError;
         const update: Record<string, string> = {
           media_path: path,
@@ -323,11 +354,26 @@ function AdminCreatives({
           results.push(coverResult);
           const coverPath = `ads/${creativeId}/capa-${safeFileName(coverResult.file.name)}`;
           const { error: coverError } = await supabase.storage
-            .from("program-media").upload(coverPath, coverResult.file, { contentType: coverResult.file.type });
+            .from("program-media").upload(coverPath, coverResult.file, { contentType: coverResult.file.type, upsert: true });
           if (coverError) throw coverError;
           update.cover_path = coverPath;
         }
         const { error } = await supabase.from("ad_creatives").update(update).eq("id", creativeId);
+        if (error) throw error;
+        mediaStored = true;
+        if (createdRow) {
+          createdRow = {
+            ...createdRow,
+            media_path: update.media_path,
+            media_type: update.media_type as AdCreative["media_type"],
+            cover_path: update.cover_path ?? createdRow.cover_path,
+          };
+        }
+      }
+      if (activateAfterMedia && creativeId) {
+        const { error } = await supabase.from("ad_creatives")
+          .update({ is_active: true, updated_at: new Date().toISOString() })
+          .eq("id", creativeId);
         if (error) throw error;
       }
       if (creativeId) {
@@ -336,7 +382,7 @@ function AdminCreatives({
       }
       const places = payload.placements.map((placement) => PLACEMENT_LABEL[placement].toLowerCase()).join(", ");
       onNotice(withOptimizationNotice(
-        payload.is_active
+        form.is_active
           ? `Anúncio "${payload.title}" salvo e ligado: já aparece ${places}.`
           : `Anúncio "${payload.title}" salvo desligado. Ligue quando quiser que ele apareça.`,
         results,
@@ -344,13 +390,33 @@ function AdminCreatives({
       startEdit(undefined);
       await load();
     } catch (err) {
-      onError(errorMessage(err));
+      if (activateAfterMedia && (createdRow || editing)) {
+        if (createdRow) setEditing(createdRow);
+        if (mediaStored) { setMediaFile(null); setVideoCover(null); }
+        onError(
+          `O anúncio ficou desligado (ninguém vê) porque ${mediaStored ? "ligar não concluiu" : "a foto/vídeo não subiu"}: ` +
+          `${errorMessage(err)} Confira e salve de novo.`,
+        );
+        await load();
+      } else {
+        onError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
   }
 
   async function toggleActive(creative: AdCreative) {
+    if (
+      !creative.is_active
+      && destinationsLoaded
+      && !destinations.some(
+        (option) => option.type === creative.destination_type && option.id === creative.destination_id,
+      )
+    ) {
+      onError("Este anúncio leva para um item que não está publicado/à venda. Edite o anúncio e escolha outro destino antes de ligar.");
+      return;
+    }
     const { error } = await getSupabase().from("ad_creatives")
       .update({ is_active: !creative.is_active, updated_at: new Date().toISOString() })
       .eq("id", creative.id);
@@ -363,17 +429,43 @@ function AdminCreatives({
 
   async function duplicate(creative: AdCreative) {
     if (!window.confirm(
-      `Duplicar o anúncio "${creative.title}"?\n\nA cópia nasce desligada, com a mesma foto/vídeo e os mesmos lugares. Você revisa e liga quando quiser.`,
+      `Duplicar o anúncio "${creative.title}"?
+
+A cópia nasce desligada, com a mesma foto/vídeo e os mesmos lugares. Você revisa e liga quando quiser.`,
     )) return;
+    if (
+      destinationsLoaded
+      && !destinations.some(
+        (option) => option.type === creative.destination_type && option.id === creative.destination_id,
+      )
+    ) {
+      onError("O destino deste anúncio não está publicado/à venda. Edite o anúncio e escolha outro destino antes de duplicar.");
+      return;
+    }
     setBusy(true);
+    const supabase = getSupabase();
+    let copyId: string | null = null;
+    const copyFailures: string[] = [];
+    async function copyMedia(sourcePath: string | null, folder: string, label: string) {
+      if (!sourcePath || !copyId) return null;
+      const fileName = sourcePath.split("/").pop() || "arquivo";
+      const destination = `${folder}/${fileName}`;
+      const { error: copyError } = await supabase.storage
+        .from("program-media").copy(sourcePath, destination);
+      if (copyError) {
+        copyFailures.push(label);
+        return null;
+      }
+      return destination;
+    }
     try {
       const title = `${creative.title} (cópia)`;
-      const { data, error } = await getSupabase().from("ad_creatives").insert({
+      const { data, error } = await supabase.from("ad_creatives").insert({
         title,
         body: creative.body,
-        media_path: creative.media_path,
+        media_path: null,
         media_type: creative.media_type,
-        cover_path: creative.cover_path,
+        cover_path: null,
         destination_type: creative.destination_type,
         destination_id: creative.destination_id,
         cta_label: creative.cta_label,
@@ -390,13 +482,35 @@ function AdminCreatives({
         created_by: me.id,
       }).select("id").single();
       if (error) throw error;
+      copyId = data.id;
+      const [mediaPath, coverPath] = await Promise.all([
+        copyMedia(creative.media_path, `ads/${data.id}`, "a foto/vídeo"),
+        copyMedia(creative.cover_path, `ads/${data.id}/capa`, "a capa do vídeo"),
+      ]);
+      if (mediaPath || coverPath) {
+        const { error: mediaError } = await supabase.from("ad_creatives")
+          .update({ media_path: mediaPath, cover_path: coverPath })
+          .eq("id", data.id);
+        if (mediaError) copyFailures.push("a foto/vídeo");
+      }
       await logAdminAction(me.id, "create_ad_creative", "ad_creative", data.id, {
         title, placements: creative.placements, duplicated_from: creative.id,
+        media_copy_failures: copyFailures.length,
       });
-      onNotice(`Cópia criada desligada: "${title}". Edite o que quiser e ligue quando estiver pronta.`);
       await load();
+      if (copyFailures.length) {
+        onError(
+          `Cópia criada desligada: "${title}", mas não foi possível copiar ${copyFailures.join(", ")}. ` +
+          "Edite a cópia e envie a mídia de novo antes de ligar.",
+        );
+      } else {
+        onNotice(`Cópia criada desligada: "${title}". Edite o que quiser e ligue quando estiver pronta.`);
+      }
     } catch (err) {
-      onError(errorMessage(err));
+      onError(copyId
+        ? `A cópia ficou desligada e incompleta porque a duplicação parou no meio: ${errorMessage(err)} Confira a cópia ou exclua e duplique de novo.`
+        : errorMessage(err));
+      await load();
     } finally {
       setBusy(false);
     }
@@ -480,13 +594,18 @@ function AdminCreatives({
                 <select required value={form.destination}
                   onChange={(e) => setForm({ ...form, destination: e.target.value })}>
                   <option value="">Escolha o desafio, programa ou produto</option>
+                  {form.destination && !destinationOk && (
+                    <option value={form.destination}>
+                      Destino atual (não está publicado/à venda — escolha outro)
+                    </option>
+                  )}
                   {destinations.map((option) => (
                     <option key={`${option.type}:${option.id}`} value={`${option.type}:${option.id}`}>
                       {option.title}
                     </option>
                   ))}
                 </select>
-                <span className="muted small">A página que abre quando a pessoa toca no anúncio.</span>
+                <span className="muted small">A página que abre quando a pessoa toca no anúncio. Só aparecem itens publicados/à venda, sem exemplos.</span>
               </label>
               <label>Texto do botão
                 <input value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} />
@@ -1036,6 +1155,13 @@ function AdminCoupons({
 
   async function create(event: FormEvent) {
     event.preventDefault();
+    if (
+      form.destination !== "any"
+      && !destinations.some((option) => `${option.type}:${option.id}` === form.destination)
+    ) {
+      onError("O item escolhido para o cupom não está mais publicado/à venda. Escolha outro item ou deixe valer para qualquer compra.");
+      return;
+    }
     setBusy(true);
     try {
       const [targetType, targetId] = form.destination === "any"
@@ -1118,7 +1244,7 @@ function AdminCoupons({
                 </option>
               ))}
             </select>
-            <span className="muted small">Escolha um item só, ou deixe valer para tudo.</span>
+            <span className="muted small">Escolha um item só, ou deixe valer para tudo. Só aparecem itens publicados/à venda, sem exemplos.</span>
           </label>
           <label>Código (vazio = gerar automático)
             <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}

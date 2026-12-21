@@ -119,17 +119,41 @@ export default function Comments({
         `created_at.lt."${before.created_at}",and(created_at.eq."${before.created_at}",id.lt.${before.id})`,
       );
     }
-    const { data, error, count: total } = await query;
+    // Comentário de pessoa bloqueada não aparece, nem em publicação
+    // de terceiro: filtra no cliente com a lista de bloqueios
+    // (quem eu bloqueei e quem me bloqueou, se a regra deixar ler).
+    const [result, blocksResult] = await Promise.all([
+      query,
+      getSupabase().from("blocks").select("blocker_id,blocked_id")
+        .or(`blocker_id.eq.${me.id},blocked_id.eq.${me.id}`),
+    ]);
+    const { data, error, count: total } = result;
     if (error) throw error;
-    const rows = (data ?? []) as CommentRow[];
+    const blockedIds = new Set<string>();
+    for (const row of (blocksResult.data ?? []) as Array<{ blocker_id: string; blocked_id: string }>) {
+      blockedIds.add(row.blocker_id === me.id ? row.blocked_id : row.blocker_id);
+    }
+    blockedIds.delete(me.id);
+    const rows = ((data ?? []) as CommentRow[])
+      .filter((row) => !blockedIds.has(row.author_id));
     const pageRows = rows.slice(0, PAGE_SIZE).reverse();
     const authors = await getProfiles(pageRows.map((row) => row.author_id));
+    // Contador sem os comentários escondidos pelo bloqueio.
+    let visibleTotal = total ?? pageRows.length;
+    if (blockedIds.size && total !== null && total !== undefined) {
+      const { count: blockedCount } = await getSupabase()
+        .from("comments")
+        .select("id", { count: "exact", head: true })
+        .eq("post_id", post.id)
+        .in("author_id", [...blockedIds]);
+      visibleTotal = Math.max(0, total - (blockedCount ?? 0));
+    }
     return {
       items: pageRows.map((row) => ({ ...row, author: authors.get(row.author_id) })),
       hasOlder: rows.length > PAGE_SIZE,
-      total: total ?? pageRows.length,
+      total: visibleTotal,
     };
-  }, [post.id]);
+  }, [me.id, post.id]);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { Modal, SignedImage, VideoThumb } from "@/components/ui";
 import { loadAds, loadSideBanners, recordAdEvent, recordSalesInterest } from "@/lib/sales";
@@ -257,14 +257,12 @@ const BANNER_KIND_LABEL: Record<SalesSourceType, string> = {
  * Carrossel de banners da coluna da direita (computador).
  * Só item real publicado/ativo, do público da pessoa, que ela
  * ainda não tem — girando sozinho, com pontinhos e setas.
- * Sem banner para ela, quem chama volta às sugestões reais.
+ * Sem banner para ela, não aparece nada no lugar: só o comercial.
  */
 export function SideBannerCarousel({
   onOpenDestination,
-  fallback,
 }: {
   onOpenDestination: OpenDestination;
-  fallback: ReactNode;
 }) {
   const [banners, setBanners] = useState<SideBanner[] | null>(null);
   const [index, setIndex] = useState(0);
@@ -288,7 +286,7 @@ export function SideBannerCarousel({
     return () => window.clearInterval(timer);
   }, [paused, total]);
 
-  if (!banners || banners.length === 0) return <>{fallback}</>;
+  if (!banners || banners.length === 0) return null;
   const banner = banners[Math.min(index, banners.length - 1)];
 
   function open() {
@@ -336,7 +334,7 @@ export function SideBannerCarousel({
           <span className="side-banner-price">
             {banner.price_cents === 0
               ? "Grátis"
-              : formatMoney(banner.price_cents, banner.currency)}
+              : `${banner.price_from ? "A partir de " : ""}${formatMoney(banner.price_cents, banner.currency)}`}
           </span>
           <span className="btn small side-banner-cta">
             {banner.cta_label}

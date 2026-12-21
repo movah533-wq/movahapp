@@ -11,7 +11,7 @@ import {
 } from "@/components/AudienceFields";
 import { Icon } from "@/components/icons";
 import { IngredientEditor, type IngredientDraft } from "@/components/ShoppingList";
-import { saveRecipeIngredients } from "@/lib/shoppingList";
+import { saveRecipeIngredients, validateRecipeIngredients } from "@/lib/shoppingList";
 import { Empty, Loading, Modal } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
 import { friendlyErrorMessage } from "@/lib/auth";
@@ -77,7 +77,7 @@ export default function AdminChallenges({
     starts_on: "", ends_on: "", price: "0", max_participants: "", status: "draft",
   });
   const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
-  const relatedOptions = useRelatedOptions(
+  const { options: relatedOptions, loaded: relatedLoaded } = useRelatedOptions(
     editing ? { type: "challenge", id: editing.id } : null,
   );
   const formRef = useRef<HTMLElement | null>(null);
@@ -157,7 +157,7 @@ export default function AdminChallenges({
       onError("Dê um nome ao desafio para continuar (pelo menos 3 letras).");
       return;
     }
-    const audienceError = validateAudience(audience);
+    const audienceError = validateAudience(audience, relatedLoaded ? relatedOptions : null);
     if (audienceError) {
       setStep(2);
       onError(audienceError);
@@ -165,6 +165,11 @@ export default function AdminChallenges({
     }
     setBusy(true);
     const supabase = getSupabase();
+    // Publicar só depois que a capa subir: sem capa anterior, o
+    // desafio nasce/continua rascunho até o upload concluir.
+    const publishAfterCover = Boolean(cover) && status === "published" && !editing?.cover_path;
+    let createdRow: Challenge | null = null;
+    let coverStored = false;
     try {
       const payload = {
         title: form.title.trim(),
@@ -176,9 +181,11 @@ export default function AdminChallenges({
         price_cents: priceCents,
         currency: "BRL",
         max_participants: form.max_participants ? Number(form.max_participants) : null,
-        status,
+        status: publishAfterCover ? "draft" as const : status,
         ...audiencePayload(audience),
-        published_at: status === "published" ? new Date().toISOString() : editing?.published_at ?? null,
+        published_at: status === "published" && !publishAfterCover
+          ? new Date().toISOString()
+          : editing?.published_at ?? null,
         updated_at: new Date().toISOString(),
       };
       let challengeId = editing?.id;
@@ -192,6 +199,7 @@ export default function AdminChallenges({
           .select("*").single();
         if (error) throw error;
         challengeId = data.id;
+        createdRow = data as Challenge;
       }
       const results: OptimizeResult[] = [];
       if (cover && challengeId) {
@@ -199,15 +207,23 @@ export default function AdminChallenges({
         results.push(result);
         const path = `challenges/${challengeId}/cover/${safeFileName(result.file.name)}`;
         const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(path, result.file, { contentType: result.file.type });
+          .from("program-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
         if (uploadError) throw uploadError;
         const { error } = await supabase.from("challenges")
           .update({ cover_path: path }).eq("id", challengeId);
         if (error) throw error;
+        coverStored = true;
+        if (createdRow) createdRow = { ...createdRow, cover_path: path };
+      }
+      if (publishAfterCover && challengeId) {
+        const { error } = await supabase.from("challenges")
+          .update({ status: "published", published_at: new Date().toISOString() })
+          .eq("id", challengeId);
+        if (error) throw error;
       }
       if (challengeId) {
         await logAdminAction(me.id, editing ? "update_challenge" : "create_challenge", "challenge", challengeId, {
-          title: payload.title, status: payload.status, price_cents: payload.price_cents,
+          title: payload.title, status, price_cents: payload.price_cents,
         });
       }
       onNotice(withOptimizationNotice(
@@ -221,7 +237,19 @@ export default function AdminChallenges({
       startEdit(undefined);
       await load();
     } catch (err) {
-      onError(errorMessage(err));
+      if (publishAfterCover && (createdRow || editing)) {
+        // Nada foi publicado sem capa: fica rascunho e o formulário
+        // continua aqui para tentar de novo sem duplicar o cadastro.
+        if (createdRow) setEditing(createdRow);
+        if (coverStored) setCover(null);
+        onError(
+          `O desafio ficou como rascunho (não foi publicado) porque ${coverStored ? "a publicação não concluiu" : "a capa não subiu"}: ` +
+          `${errorMessage(err)} Confira e salve de novo.`,
+        );
+        await load();
+      } else {
+        onError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -247,10 +275,35 @@ export default function AdminChallenges({
 
   async function duplicate(challenge: Challenge) {
     if (!window.confirm(
-      `Duplicar "${challenge.title}"?\n\nA cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes. Você revisa e publica quando quiser.`,
+      `Duplicar "${challenge.title}"?
+
+A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes. Você revisa e publica quando quiser.`,
     )) return;
     setBusy(true);
     const supabase = getSupabase();
+    let copyId: string | null = null;
+    const copyFailures: string[] = [];
+    // Copia o arquivo para a pasta da cópia: participante da cópia
+    // só tem acesso à mídia do desafio dele, não à do original.
+    // Mídia de exemplo (arquivo público do app) continua apontando
+    // para o mesmo caminho público.
+    async function copyMedia(
+      sourcePath: string | null,
+      destinationFolder: string,
+      label: string,
+    ): Promise<string | null> {
+      if (!sourcePath) return null;
+      if (sourcePath.startsWith("examples/")) return sourcePath;
+      const fileName = sourcePath.split("/").pop() || "arquivo";
+      const destination = `${destinationFolder}/${fileName}`;
+      const { error: copyError } = await supabase.storage
+        .from("program-media").copy(sourcePath, destination);
+      if (copyError) {
+        copyFailures.push(label);
+        return null;
+      }
+      return destination;
+    }
     try {
       const days = await loadChallengeContent(challenge.id, me.id);
       const title = `${challenge.title} (cópia)`.slice(0, 140);
@@ -259,7 +312,7 @@ export default function AdminChallenges({
         title,
         subtitle: challenge.subtitle,
         description: challenge.description,
-        cover_path: challenge.cover_path,
+        cover_path: null,
         duration_days: challenge.duration_days,
         starts_on: challenge.starts_on,
         ends_on: challenge.ends_on,
@@ -276,6 +329,17 @@ export default function AdminChallenges({
         created_by: me.id,
       }).select("id").single();
       if (error) throw error;
+      copyId = data.id;
+      const copiedCover = await copyMedia(
+        challenge.cover_path,
+        `challenges/${data.id}/cover`,
+        "a capa",
+      );
+      if (copiedCover) {
+        const { error: coverError } = await supabase.from("challenges")
+          .update({ cover_path: copiedCover }).eq("id", data.id);
+        if (coverError) copyFailures.push("a capa");
+      }
       for (const day of days) {
         const { data: newDay, error: dayError } = await supabase.from("challenge_days").insert({
           challenge_id: data.id,
@@ -285,46 +349,58 @@ export default function AdminChallenges({
         }).select("id").single();
         if (dayError) throw dayError;
         const items = [...(day.items ?? [])].sort((a, b) => a.position - b.position);
-        if (items.length) {
-          const { data: newItems, error: itemsError } = await supabase
-            .from("challenge_items")
-            .insert(items.map((item) => ({
-              day_id: newDay.id,
-              item_type: item.item_type,
-              title: item.title,
-              body: item.body,
-              ingredients: item.ingredients,
-              preparation: item.preparation,
-              video_path: item.video_path,
-              video_cover_path: item.video_cover_path,
-              image_path: item.image_path,
-              position: item.position,
-            })))
-            .select("id,position");
-          if (itemsError) throw itemsError;
+        for (const item of items) {
+          const newItemId = crypto.randomUUID();
+          const folder = `challenges/${data.id}/items/${newItemId}`;
+          const [videoPath, videoCoverPath, imagePath] = await Promise.all([
+            copyMedia(item.video_path, `${folder}/video`, `o vídeo de "${item.title}"`),
+            copyMedia(item.video_cover_path, `${folder}/capa-video`, `a capa do vídeo de "${item.title}"`),
+            copyMedia(item.image_path, `${folder}/foto`, `a foto de "${item.title}"`),
+          ]);
+          const { error: itemError } = await supabase.from("challenge_items").insert({
+            id: newItemId,
+            day_id: newDay.id,
+            item_type: item.item_type,
+            title: item.title,
+            body: item.body,
+            ingredients: item.ingredients,
+            preparation: item.preparation,
+            video_path: videoPath,
+            video_cover_path: videoCoverPath,
+            image_path: imagePath,
+            position: item.position,
+          });
+          if (itemError) throw itemError;
           // Ingredientes da lista de mercado vão junto na cópia.
-          const newIdByPosition = new Map(
-            ((newItems ?? []) as Array<{ id: string; position: number }>)
-              .map((row) => [row.position, row.id]),
-          );
-          for (const item of items) {
-            const newItemId = newIdByPosition.get(item.position);
-            if (newItemId && item.recipe_ingredients?.length) {
+          if (item.recipe_ingredients?.length) {
+            try {
               await saveRecipeIngredients(
                 { challengeItemId: newItemId },
                 item.recipe_ingredients,
               );
+            } catch {
+              copyFailures.push(`os ingredientes de "${item.title}"`);
             }
           }
         }
       }
       await logAdminAction(me.id, "create_challenge", "challenge", data.id, {
         title, status: "draft", duplicated_from: challenge.id,
+        media_copy_failures: copyFailures.length,
       });
-      onNotice(`Cópia criada como rascunho: "${title}". Edite o que quiser e publique quando estiver pronta.`);
       await load();
+      if (copyFailures.length) {
+        onError(
+          `Cópia criada como rascunho: "${title}", mas não foi possível copiar ${copyFailures.join(", ")}. ` +
+          "Abra a cópia em Dias e conteúdo e envie essa mídia de novo antes de publicar.",
+        );
+      } else {
+        onNotice(`Cópia criada como rascunho: "${title}". Edite o que quiser e publique quando estiver pronta.`);
+      }
     } catch (err) {
-      onError(errorMessage(err));
+      onError(copyId
+        ? `A cópia ficou como rascunho incompleto (só você vê) porque a duplicação parou no meio: ${errorMessage(err)} Confira a cópia ou exclua e duplique de novo.`
+        : errorMessage(err));
       await load();
     } finally {
       setBusy(false);
@@ -870,7 +946,7 @@ function AdminChallengeContent({
     results.push(result);
     const finalPath = `${path}/${safeFileName(result.file.name)}`;
     const { error } = await getSupabase().storage
-      .from("program-media").upload(finalPath, result.file, { contentType: result.file.type });
+      .from("program-media").upload(finalPath, result.file, { contentType: result.file.type, upsert: true });
     if (error) throw error;
     return finalPath;
   }
@@ -880,6 +956,13 @@ function AdminChallengeContent({
     if (!itemDayId) {
       onError("Escolha o dia deste conteúdo primeiro (botão Adicionar no dia).");
       return;
+    }
+    if (itemForm.item_type === "recipe") {
+      const ingredientError = validateRecipeIngredients(ingredientRows);
+      if (ingredientError) {
+        onError(ingredientError);
+        return;
+      }
     }
     setBusy(true);
     const supabase = getSupabase();
@@ -895,24 +978,23 @@ function AdminChallengeContent({
         position: editingItem ? editingItem.position : (day?.items?.length ?? 0),
         updated_at: new Date().toISOString(),
       };
-      let itemId = editingItem?.id;
-      if (editingItem) {
-        const { error } = await supabase.from("challenge_items").update(payload).eq("id", editingItem.id);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase.from("challenge_items")
-          .insert(payload).select("id").single();
-        if (error) throw error;
-        itemId = data.id;
-      }
+      // Mídia sobe ANTES de criar/atualizar o item: se o upload
+      // falhar, nenhum item novo sem vídeo/foto aparece para a turma
+      // e o item editado continua como estava.
+      const itemId = editingItem?.id ?? crypto.randomUUID();
       const results: OptimizeResult[] = [];
       const mediaUpdate: Record<string, string> = {};
       const base = `challenges/${challenge.id}/items/${itemId}`;
-      if (videoFile && itemId) mediaUpdate.video_path = await uploadTo(base, videoFile, results);
-      if (videoCover && itemId) mediaUpdate.video_cover_path = await uploadTo(base, videoCover, results);
-      if (imageFile && itemId) mediaUpdate.image_path = await uploadTo(base, imageFile, results);
-      if (Object.keys(mediaUpdate).length && itemId) {
-        const { error } = await supabase.from("challenge_items").update(mediaUpdate).eq("id", itemId);
+      if (videoFile) mediaUpdate.video_path = await uploadTo(`${base}/video`, videoFile, results);
+      if (videoCover) mediaUpdate.video_cover_path = await uploadTo(`${base}/capa-video`, videoCover, results);
+      if (imageFile) mediaUpdate.image_path = await uploadTo(`${base}/foto`, imageFile, results);
+      if (editingItem) {
+        const { error } = await supabase.from("challenge_items")
+          .update({ ...payload, ...mediaUpdate }).eq("id", editingItem.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("challenge_items")
+          .insert({ id: itemId, ...payload, ...mediaUpdate });
         if (error) throw error;
       }
       if (itemId) {

@@ -1,6 +1,20 @@
 import { getSupabase } from "@/lib/supabase";
 
 /**
+ * serviceWorker.ready com teto: se o service worker travar (nunca
+ * ativar), quem chamou recebe erro e mostra saída — nada de botão
+ * girando pra sempre em ativar/desativar/testar avisos.
+ */
+export async function serviceWorkerReady(timeoutMs = 6000): Promise<ServiceWorkerRegistration> {
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error("service worker timeout")), timeoutMs);
+    }),
+  ]);
+}
+
+/**
  * Assinatura de avisos (push) deste aparelho.
  *
  * Um aparelho pode trocar de conta: o endpoint é o mesmo, então salvar
@@ -51,10 +65,7 @@ export async function claimPushSubscription(
 export async function detachPushSubscription(): Promise<void> {
   try {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-    const registration = await Promise.race([
-      navigator.serviceWorker.ready,
-      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
-    ]);
+    const registration = await serviceWorkerReady(2500).catch(() => null);
     if (!registration) return;
     const subscription = await registration.pushManager.getSubscription();
     if (!subscription) return;
@@ -66,5 +77,36 @@ export async function detachPushSubscription(): Promise<void> {
     await subscription.unsubscribe().catch(() => undefined);
   } catch {
     // Sair da conta nunca fica preso por causa do push.
+  }
+}
+
+/**
+ * Troca de senha derruba os avisos dos OUTROS aparelhos: apaga as
+ * assinaturas da conta, menos a deste aparelho (que continua
+ * recebendo). A regra do banco só deixa apagar as próprias linhas.
+ * Se não der pra saber qual é a deste aparelho, apaga todas — aviso
+ * em aparelho que perdeu a sessão é pior que reativar aqui.
+ * Devolve false se a limpeza falhou (quem chamou avisa a pessoa).
+ */
+export async function revokeOtherPushSubscriptions(meId: string): Promise<boolean> {
+  try {
+    let currentEndpoint: string | null = null;
+    let knownCurrent = false;
+    if ("serviceWorker" in navigator && "PushManager" in window) {
+      const registration = await serviceWorkerReady(2500).catch(() => null);
+      if (registration) {
+        const subscription = await registration.pushManager.getSubscription().catch(() => null);
+        currentEndpoint = subscription?.endpoint ?? null;
+        knownCurrent = true;
+      }
+    } else {
+      knownCurrent = true;
+    }
+    let query = getSupabase().from("push_subscriptions").delete().eq("user_id", meId);
+    if (knownCurrent && currentEndpoint) query = query.neq("endpoint", currentEndpoint);
+    const { error } = await query;
+    return !error;
+  } catch {
+    return false;
   }
 }

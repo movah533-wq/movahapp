@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { VideoThumb, primeVideoFrame } from "@/components/ui";
 import { captureVideoFrame } from "@/lib/mediaCompression";
+import { isHeic } from "@/lib/mediaValidation";
 
 /**
  * Capa do vídeo, escolhida pela pessoa na hora de adicionar:
@@ -25,6 +26,7 @@ export default function VideoCoverPicker({
 }) {
   const [choosingMoment, setChoosingMoment] = useState(false);
   const [duration, setDuration] = useState(0);
+  const [durationUnknown, setDurationUnknown] = useState(false);
   const [moment, setMoment] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -59,8 +61,16 @@ export default function VideoCoverPicker({
 
   function pickGalleryImage(selected: File | undefined) {
     if (!selected) return;
-    if (!selected.type.startsWith("image/")) {
-      onError("A capa precisa ser uma imagem. Escolha uma foto da galeria.");
+    if (isHeic(selected)) {
+      onError(
+        `“${selected.name}” está em HEIC, formato que não abre para todo mundo na Movah. `
+        + "Na galeria do iPhone, compartilhe/salve a foto como JPG e escolha de novo — "
+        + "ou escolha um momento do vídeo pra capa.",
+      );
+      return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(selected.type.toLowerCase())) {
+      onError("A capa precisa ser uma imagem JPG, PNG, WebP ou GIF. Escolha uma foto da galeria.");
       return;
     }
     onChange(selected);
@@ -118,7 +128,7 @@ export default function VideoCoverPicker({
         ref={galleryRef}
         className="sr-only"
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         disabled={disabled}
         aria-label="Escolher imagem da galeria para a capa"
         onChange={(event) => {
@@ -137,10 +147,52 @@ export default function VideoCoverPicker({
             preload="auto"
             onLoadedMetadata={(event) => {
               const video = event.currentTarget;
-              setDuration(Number.isFinite(video.duration) ? video.duration : 0);
               primeVideoFrame(video);
+              if (Number.isFinite(video.duration) && video.duration > 0) {
+                setDuration(video.duration);
+                setDurationUnknown(false);
+                return;
+              }
+              // Vídeo gravado (WebM) vem com duração infinita nos
+              // metadados: pular pro fim força o navegador a revelar
+              // a duração real, e aí dá pra escolher o momento.
+              const reveal = () => {
+                if (Number.isFinite(video.duration) && video.duration > 0) {
+                  setDuration(video.duration);
+                  setDurationUnknown(false);
+                  video.ondurationchange = null;
+                  video.ontimeupdate = null;
+                  try { video.currentTime = moment; } catch { /* fica onde está */ }
+                }
+              };
+              video.ondurationchange = reveal;
+              video.ontimeupdate = reveal;
+              try {
+                video.currentTime = Number.MAX_SAFE_INTEGER;
+              } catch {
+                setDurationUnknown(true);
+              }
+              window.setTimeout(() => {
+                if (!Number.isFinite(video.duration) || video.duration <= 0) {
+                  setDurationUnknown(true);
+                }
+              }, 3000);
             }}
           />
+          {durationUnknown && duration <= 0 && (
+            <p className="muted small" role="status">
+              Neste vídeo gravado não deu pra escolher o momento da capa.{" "}
+              <button
+                type="button"
+                className="install-online-link"
+                style={{ background: "none", border: 0, padding: 0, cursor: "pointer" }}
+                onClick={() => galleryRef.current?.click()}
+              >
+                Use uma imagem da galeria como capa
+              </button>{" "}
+              — ou feche aqui e fica a primeira imagem do vídeo.
+            </p>
+          )}
           <label className="video-cover-slider">
             <span>Deslize até o momento que você quer na capa</span>
             <input
@@ -158,7 +210,7 @@ export default function VideoCoverPicker({
             <button
               type="button"
               className="btn small"
-              disabled={disabled || capturing}
+              disabled={disabled || capturing || (durationUnknown && duration <= 0)}
               onClick={() => void confirmMoment()}
             >
               <Icon name="check" size={16} />{capturing ? "Pegando a imagem…" : "Usar este momento"}
