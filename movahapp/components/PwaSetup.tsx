@@ -55,7 +55,6 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosHelp, setShowIosHelp] = useState(false);
   const [iosStepsOpen, setIosStepsOpen] = useState(false);
-  const [updateReady, setUpdateReady] = useState<ServiceWorker | null>(null);
   const [dismissed, setDismissed] = useState(() => {
     if (typeof window === "undefined") return true;
     if (isStandalone()) return true;
@@ -70,8 +69,16 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
   useEffect(() => {
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
       let refreshing = false;
+      const hadController = Boolean(navigator.serviceWorker.controller);
       const onControllerChange = () => {
-        if (refreshing) return;
+        // Versão nova assumiu: recarrega uma vez pra pegar tudo novo
+        // (mostra só o carregamento do M, nunca a abertura). Na
+        // primeira instalação não recarrega à toa.
+        if (refreshing || !hadController) return;
+        try {
+          if (window.sessionStorage.getItem("movah-sw-reloaded") === "1") return;
+          window.sessionStorage.setItem("movah-sw-reloaded", "1");
+        } catch { /* segue sem a marca */ }
         refreshing = true;
         window.location.reload();
       };
@@ -87,17 +94,18 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
       };
       navigator.serviceWorker.addEventListener("message", onSwMessage);
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { updateViaCache: "none" })
         .then((registration) => {
           if (registration.waiting && navigator.serviceWorker.controller) {
-            setUpdateReady(registration.waiting);
+            registration.waiting.postMessage({ type: "SKIP_WAITING" });
           }
+          void registration.update().catch(() => undefined);
           registration.addEventListener("updatefound", () => {
             const worker = registration.installing;
             if (!worker) return;
             worker.addEventListener("statechange", () => {
               if (worker.state === "installed" && navigator.serviceWorker.controller) {
-                setUpdateReady(worker);
+                worker.postMessage({ type: "SKIP_WAITING" });
               }
             });
           });
@@ -168,21 +176,6 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
 
   return (
     <>
-      {updateReady && (
-        <div className="pwa-banner" role="status">
-          <span>Tem uma versão nova da Movah.</span>
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => updateReady.postMessage({ type: "SKIP_WAITING" })}
-          >
-            Atualizar agora
-          </button>
-          <button type="button" className="btn secondary small" onClick={() => setUpdateReady(null)}>
-            Depois
-          </button>
-        </div>
-      )}
       {!dismissed && !hideInstallCard && (
         <aside className="install-float-card" aria-label="Baixar o aplicativo da Movah">
           <button

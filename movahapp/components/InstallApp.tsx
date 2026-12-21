@@ -59,7 +59,7 @@ function useInstallState() {
     setIosSafari(detected === "ios" && isIosSafari());
 
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
-      void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
     }
 
     // O convite pode ter chegado antes desta tela montar: o script inicial

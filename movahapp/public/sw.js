@@ -3,10 +3,13 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v8";
+const VERSION = "movah-shell-v9";
 const SHELL = ["/", "/login", "/instalar", "/manifest.webmanifest", "/movah-icon-192-v2.png", "/movah-icon-v2.png"];
 
 self.addEventListener("install", (event) => {
+  // Versão nova assume na hora, sem esperar fechar o app: ninguém
+  // fica preso numa versão velha guardada no aparelho.
+  self.skipWaiting();
   event.waitUntil(
     caches.open(VERSION).then((cache) => cache.addAll(SHELL)).catch(() => undefined),
   );

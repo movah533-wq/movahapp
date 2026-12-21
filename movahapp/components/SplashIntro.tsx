@@ -1,27 +1,52 @@
 /**
- * Abertura da Movah: o M sozinho, grande no centro, afasta pra trás
- * (encolhe e sobe um pouco) e "movah" aparece escrito embaixo dele,
- * separado, formando a composição final no meio da tela — que fica
- * parada um tempo bom pra ler antes de sair, com um som curto de
- * revelação gerado em código (sem arquivo externo). No total são
- * cerca de 3,3 segundos; tocar na tela pula.
+ * Abertura e carregamento de atualização da Movah.
  *
- * A marcação já nasce no HTML e a animação é CSS puro, então ela roda
- * desde o primeiro instante, com o aplicativo carregando atrás — não
- * atrasa nada. O scriptzinho logo depois dela decide na hora se mostra
- * (só na página inicial, uma vez por abertura/sessão), tenta tocar o
- * som (se o aparelho bloquear som automático, toca no primeiro toque),
- * deixa pular tocando na tela e remove a camada no fim.
+ * Abertura (só ao abrir o aplicativo depois de fechado): o M sozinho,
+ * grande no centro, afasta pra trás e "movah" aparece escrito embaixo
+ * dele, parado um tempo bom pra ler, com som curto de revelação.
+ * Cerca de 3,3 segundos; tocar pula.
  *
- * Atualizar a tela (puxar pra atualizar / recarregar) NÃO repete a
- * abertura: nesse caso aparece só a animação de carregamento — o M
- * com o brilho correndo na moldura — por cerca de 2 segundos, mesmo
- * que a atualização seja rápida, antes de mostrar o conteúdo.
+ * Atualizar (puxar pra atualizar / recarregar): NUNCA a abertura.
+ * Só o M bem grande, fixo no centro exato da tela, sem bloco de
+ * fundo, com o brilho correndo na moldura, por cerca de 2 segundos.
+ *
+ * As duas camadas nascem ESCONDIDAS e com o visual crítico embutido
+ * aqui mesmo (estilo inline), sem depender do CSS externo: assim,
+ * mesmo se o aparelho estiver com CSS velho guardado, nada aparece
+ * no topo, pequeno ou fora de ordem. O scriptzinho logo depois
+ * decide na hora e mostra uma camada só.
+ *
+ * Som: um único contexto de áudio compartilhado. Se o aparelho
+ * bloquear som automático na abertura, o som fica pendente e toca
+ * no primeiro toque, assim que o áudio destravar. O mesmo contexto
+ * vivo toca a descida curta ao sair/fechar/bloquear a tela.
  */
+const CRITICAL_CSS = `
+#movah-splash{position:fixed;inset:0;z-index:9999;display:none;place-items:center;background:radial-gradient(circle at 50% 42%,rgba(124,0,255,.38),transparent 55%),radial-gradient(circle at 78% 78%,rgba(255,106,0,.16),transparent 45%),#050308;animation:movah-splash-out .4s ease 2.95s forwards}
+#movah-splash.movah-show{display:grid}
+#movah-splash.movah-done{animation:movah-splash-out .3s ease forwards}
+@keyframes movah-splash-out{to{opacity:0;visibility:hidden}}
+#movah-splash .splash-logo{width:min(78vw,380px);height:auto;display:block;overflow:visible}
+#movah-splash .splash-mark,#movah-splash .splash-word{transform-box:fill-box;transform-origin:center}
+#movah-splash .splash-mark{animation:movah-splash-mark 2.9s cubic-bezier(.22,1,.36,1) both}
+@keyframes movah-splash-mark{0%{transform:translateY(46px) scale(1.55);opacity:0}10%{transform:translateY(46px) scale(1.62);opacity:1}38%{transform:translateY(46px) scale(1.55);opacity:1}62%{transform:translateY(0) scale(.97);opacity:1}70%{transform:translateY(0) scale(1.03);opacity:1}78%,100%{transform:translateY(0) scale(1);opacity:1}}
+#movah-splash .splash-word{animation:movah-splash-word 2.9s cubic-bezier(.22,1,.36,1) both}
+@keyframes movah-splash-word{0%,40%{transform:translateY(30px);opacity:0}64%{transform:translateY(-4px);opacity:1}72%{transform:translateY(2px);opacity:1}80%,100%{transform:translateY(0);opacity:1}}
+#movah-refresh-loading{position:fixed;inset:0;z-index:9999;display:none;place-items:center;background:transparent;pointer-events:none}
+#movah-refresh-loading.movah-show{display:grid}
+#movah-refresh-loading.movah-done{animation:movah-splash-out .3s ease forwards}
+#movah-refresh-loading .movah-refresh-mark{width:min(52vw,240px);height:min(52vw,240px);display:block}
+#movah-refresh-loading .movah-refresh-mark svg{width:100%;height:100%;display:block;overflow:visible;filter:drop-shadow(0 0 26px rgba(236,0,140,.55))}
+#movah-refresh-loading .movah-loader-runner{animation:movah-loader-run 1.15s linear infinite}
+@keyframes movah-loader-run{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}
+@media (prefers-reduced-motion:reduce){#movah-splash{animation:movah-splash-out .3s ease 1.6s forwards}#movah-splash .splash-mark,#movah-splash .splash-word{animation:none}#movah-refresh-loading .movah-loader-runner{animation:none}}
+`;
+
 export default function SplashIntro() {
   return (
     <>
-      <div className="splash-intro" id="movah-splash" aria-hidden="true">
+      <style dangerouslySetInnerHTML={{ __html: CRITICAL_CSS }} />
+      <div className="splash-intro" id="movah-splash" aria-hidden="true" style={{ display: "none" }}>
         <svg className="splash-logo" viewBox="0 0 320 300" preserveAspectRatio="xMidYMid meet">
           <defs>
             <linearGradient id="splash-grad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -36,7 +61,6 @@ export default function SplashIntro() {
               <stop offset="100%" stopColor="#7c00ff" stopOpacity="0" />
             </radialGradient>
           </defs>
-          {/* M da logo oficial: quadrado preto arredondado, borda e letra em degradê */}
           <g className="splash-mark">
             <g transform="translate(105 42) scale(1.1)">
               <circle cx="50" cy="50" r="66" fill="url(#splash-glow)" />
@@ -47,7 +71,6 @@ export default function SplashIntro() {
               />
             </g>
           </g>
-          {/* Nome embaixo do M, separado */}
           <g className="splash-word">
             <text
               x="160"
@@ -66,42 +89,39 @@ export default function SplashIntro() {
           </g>
         </svg>
       </div>
-      {/* Carregamento de atualização: só o M, brilho correndo na
-          moldura. Nasce escondido; o script mostra só quando a
-          página foi recarregada (puxar pra atualizar). */}
-      <div className="refresh-loading" id="movah-refresh-loading" role="status" aria-label="Atualizando" hidden>
-        <span className="movah-loader" aria-hidden="true">
-          <span className="movah-loader-mark">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
-              <defs>
-                <linearGradient id="refresh-loader-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#7c00ff" />
-                  <stop offset="38%" stopColor="#c026d3" />
-                  <stop offset="68%" stopColor="#ec008c" />
-                  <stop offset="100%" stopColor="#ff6a00" />
-                </linearGradient>
-              </defs>
-              <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke="url(#refresh-loader-grad)" strokeWidth="4" opacity="0.35" />
-              <rect
-                className="movah-loader-runner"
-                x="7"
-                y="7"
-                width="86"
-                height="86"
-                rx="24"
-                fill="none"
-                stroke="url(#refresh-loader-grad)"
-                strokeWidth="6"
-                strokeLinecap="round"
-                pathLength="100"
-                strokeDasharray="30 70"
-              />
-              <path
-                d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
-                fill="url(#refresh-loader-grad)"
-              />
-            </svg>
-          </span>
+      {/* Carregamento de atualização: só o M bem grande no centro,
+          brilho correndo na moldura, sem bloco de fundo. */}
+      <div id="movah-refresh-loading" role="status" aria-label="Atualizando" style={{ display: "none" }}>
+        <span className="movah-refresh-mark" aria-hidden="true">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+            <defs>
+              <linearGradient id="refresh-loader-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#7c00ff" />
+                <stop offset="38%" stopColor="#c026d3" />
+                <stop offset="68%" stopColor="#ec008c" />
+                <stop offset="100%" stopColor="#ff6a00" />
+              </linearGradient>
+            </defs>
+            <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke="url(#refresh-loader-grad)" strokeWidth="4" opacity="0.35" />
+            <rect
+              className="movah-loader-runner"
+              x="7"
+              y="7"
+              width="86"
+              height="86"
+              rx="24"
+              fill="none"
+              stroke="url(#refresh-loader-grad)"
+              strokeWidth="6"
+              strokeLinecap="round"
+              pathLength="100"
+              strokeDasharray="30 70"
+            />
+            <path
+              d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
+              fill="url(#refresh-loader-grad)"
+            />
+          </svg>
         </span>
       </div>
       <script
@@ -110,10 +130,109 @@ export default function SplashIntro() {
 (function () {
   var splash = document.getElementById("movah-splash");
   var refresh = document.getElementById("movah-refresh-loading");
-  if (!splash) { if (refresh) refresh.remove(); return; }
-  // Como a página chegou: abrir o app é uma coisa, atualizar
-  // (puxar pra atualizar / recarregar) é outra. Atualizar nunca
-  // repete a abertura — mostra só o carregamento da moldura.
+  if (!splash || !refresh) return;
+  function show(el) { el.style.display = "grid"; el.classList.add("movah-show"); }
+  function hide(el) { el.style.display = "none"; el.classList.remove("movah-show"); }
+
+  var soundsOff = false;
+  try { soundsOff = window.localStorage.getItem("movah-notification-sounds") === "off"; } catch (e) {}
+
+  // Um único contexto de áudio, compartilhado e vivo: é ele que toca
+  // a abertura e, depois, a descida ao fechar. Criar contexto novo a
+  // cada som (e fechar em seguida) era parte do "sem som nenhum".
+  var audioCtx = null;
+  function getCtx() {
+    if (audioCtx) return audioCtx;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    } catch (e) {}
+    return audioCtx;
+  }
+  function masterGain(ctx, value) {
+    var master = ctx.createGain();
+    master.gain.value = value;
+    var compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 8;
+    master.connect(compressor).connect(ctx.destination);
+    return master;
+  }
+  function note(ctx, master, freq, at, duration, peak) {
+    [["sine", peak], ["triangle", peak * 0.55], ["sine", peak * 0.25, 2]].forEach(function (part) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = part[0];
+      osc.frequency.value = freq * (part[2] || 1);
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(part[1], at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
+      osc.connect(gain).connect(master);
+      osc.start(at);
+      osc.stop(at + duration + 0.05);
+    });
+  }
+  var openingPendingAt = 0;
+  var openingPlayed = false;
+  function playOpening() {
+    if (openingPlayed || soundsOff) return;
+    var ctx = getCtx();
+    if (!ctx) return;
+    if (ctx.state !== "running") { openingPendingAt = Date.now(); return; }
+    openingPlayed = true;
+    openingPendingAt = 0;
+    try {
+      var start = ctx.currentTime + 0.02;
+      var master = masterGain(ctx, 0.95);
+      var sweep = ctx.createOscillator();
+      var sweepGain = ctx.createGain();
+      sweep.type = "sine";
+      sweep.frequency.setValueAtTime(392, start);
+      sweep.frequency.exponentialRampToValueAtTime(1567.98, start + 1.15);
+      sweepGain.gain.setValueAtTime(0, start);
+      sweepGain.gain.linearRampToValueAtTime(0.12, start + 0.4);
+      sweepGain.gain.exponentialRampToValueAtTime(0.001, start + 1.3);
+      sweep.connect(sweepGain).connect(master);
+      sweep.start(start);
+      sweep.stop(start + 1.4);
+      [[523.25, 1.05], [659.25, 1.25], [783.99, 1.45], [1046.5, 1.7]].forEach(function (n, i) {
+        note(ctx, master, n[0], start + n[1], i === 3 ? 0.7 : 0.36, 0.55);
+      });
+    } catch (e) {}
+  }
+  var closePlayed = false;
+  function playClosing() {
+    if (closePlayed || soundsOff) return;
+    var ctx = getCtx();
+    if (!ctx) return;
+    closePlayed = true;
+    try {
+      if (ctx.state === "suspended") ctx.resume().catch(function () {});
+      var start = ctx.currentTime + 0.01;
+      var master = masterGain(ctx, 0.9);
+      [[783.99, 0], [659.25, 0.13], [523.25, 0.26], [392, 0.4]].forEach(function (n, i) {
+        note(ctx, master, n[0], start + n[1], i === 3 ? 0.5 : 0.28, 0.5);
+      });
+    } catch (e) {}
+  }
+  // Destrava o áudio no primeiro toque/tecla e, se o som de abertura
+  // ficou pendente porque o aparelho bloqueou som automático, toca
+  // ele assim que liberar.
+  function unlockAudio() {
+    var ctx = getCtx();
+    if (!ctx) return;
+    var done = function () {
+      if (openingPendingAt && Date.now() - openingPendingAt < 60000) playOpening();
+    };
+    if (ctx.state === "running") { done(); return; }
+    ctx.resume().then(done).catch(function () {});
+  }
+  window.addEventListener("pointerdown", unlockAudio, true);
+  window.addEventListener("touchstart", unlockAudio, true);
+  window.addEventListener("keydown", unlockAudio, true);
+
+  // Como a página chegou: abrir o app é uma coisa, atualizar é outra.
   var navType = "";
   try {
     var entries = window.performance.getEntriesByType("navigation");
@@ -123,185 +242,91 @@ export default function SplashIntro() {
     navType = window.performance.navigation.type === 1 ? "reload"
       : window.performance.navigation.type === 2 ? "back_forward" : "navigate";
   }
-  // Marca persistente de "o app estava vivo": enquanto a Movah está
-  // aberta e visível, ela anota o horário a cada poucos segundos. No PWA instalado, puxar pra atualizar pode
-  // reiniciar a tela e perder a marca de sessão, parecendo abertura
-  // nova — mas o horário anotado continua lá. Se o app estava vivo
-  // segundos atrás, isto é atualização, não abertura. A abertura de
-  // verdade só volta depois de o app ficar fechado um tempo.
-  var aliveAt = 0;
-  try { aliveAt = Number(window.localStorage.getItem("movah-alive-at")) || 0; } catch (e) {}
-  var aliveAge = aliveAt ? Date.now() - aliveAt : Infinity;
-  function beat() {
-    if (document.visibilityState === "hidden" && beat.skipHidden) return;
-    try { window.localStorage.setItem("movah-alive-at", String(Date.now())); } catch (e) {}
-  }
-  beat.skipHidden = true;
-  beat();
-  window.setInterval(beat, 4000);
-  // Som curto de "acabou de fechar": descida suave, par do som de
-  // abertura, quando o app sai de cena (fecha, troca de app, bloqueia
-  // a tela). Não toca ao atualizar a tela, porque aí a tela continua
-  // visível. Limite honesto: se a pessoa matar o app de verdade, o
-  // aparelho pode cortar o som — só o teste no celular confirma.
-  var closeSoundsOff = false;
-  try { closeSoundsOff = window.localStorage.getItem("movah-notification-sounds") === "off"; } catch (e) {}
-  var closeCtx = null;
-  function armCloseSound() {
-    if (closeCtx || closeSoundsOff) return;
-    try {
-      var Ctx = window.AudioContext || window.webkitAudioContext;
-      if (Ctx) { closeCtx = new Ctx(); if (closeCtx.state === "suspended") closeCtx.resume().catch(function () {}); }
-    } catch (e) {}
-  }
-  window.addEventListener("pointerdown", armCloseSound);
-  var closePlayed = false;
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") { closePlayed = false; return; }
-    if (closePlayed || closeSoundsOff) return;
-    closePlayed = true;
-    try {
-      armCloseSound();
-      if (!closeCtx) return;
-      if (closeCtx.state === "suspended") closeCtx.resume().catch(function () {});
-      var start = closeCtx.currentTime + 0.01;
-      var master = closeCtx.createGain();
-      master.gain.value = 0.55;
-      master.connect(closeCtx.destination);
-      // Descida suave: espelho da subida da abertura, mais curta.
-      [[783.99, 0], [659.25, 0.13], [523.25, 0.26], [392, 0.4]].forEach(function (note, index) {
-        var at = start + note[1];
-        var duration = index === 3 ? 0.45 : 0.26;
-        [["sine", 0.42], ["triangle", 0.2]].forEach(function (part) {
-          var osc = closeCtx.createOscillator();
-          var gain = closeCtx.createGain();
-          osc.type = part[0];
-          osc.frequency.value = note[0];
-          gain.gain.setValueAtTime(0, at);
-          gain.gain.linearRampToValueAtTime(part[1], at + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
-          osc.connect(gain).connect(master);
-          osc.start(at);
-          osc.stop(at + duration + 0.05);
-        });
-      });
-    } catch (e) {}
-  });
+  // Marca persistente de "o app estava vivo" + horário em que saiu de
+  // cena. Atualizar não passa por "saiu de cena"; fechar, sim.
+  var aliveAt = 0, hiddenAt = 0;
+  try {
+    aliveAt = Number(window.localStorage.getItem("movah-alive-at")) || 0;
+    hiddenAt = Number(window.localStorage.getItem("movah-hidden-at")) || 0;
+  } catch (e) {}
+  var now = Date.now();
+  var aliveAge = aliveAt ? now - aliveAt : Infinity;
+  var hiddenAge = hiddenAt ? now - hiddenAt : Infinity;
   var sessionSeen = false;
   try { sessionSeen = window.sessionStorage.getItem("movah-splash-seen") === "1"; } catch (e) {}
-  var wasJustAlive = aliveAge < 45000;
-  var isRefresh = navType === "reload" ||
-    (window.location.pathname === "/" && wasJustAlive && !sessionSeen && navType !== "back_forward");
+
+  function beat() {
+    if (document.visibilityState === "hidden") return;
+    try { window.localStorage.setItem("movah-alive-at", String(Date.now())); } catch (e) {}
+  }
+  beat();
+  window.setInterval(beat, 4000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") {
+      closePlayed = false;
+      try { window.localStorage.removeItem("movah-hidden-at"); } catch (e) {}
+      beat();
+      unlockAudio();
+      return;
+    }
+    // Saiu de cena (fechou, trocou de app, bloqueou): anota, libera a
+    // próxima abertura e toca a descida curta. Limite honesto: matar
+    // o app arrastando dos recentes pode cortar o som no aparelho.
+    try {
+      window.localStorage.setItem("movah-hidden-at", String(Date.now()));
+      window.sessionStorage.removeItem("movah-splash-seen");
+    } catch (e) {}
+    playClosing();
+  });
+  window.addEventListener("pagehide", function () {
+    try { window.localStorage.setItem("movah-hidden-at", String(Date.now())); } catch (e) {}
+  });
+
+  var closedAWhile = hiddenAge > 3000 && hiddenAge !== Infinity;
+  var wasJustAlive = aliveAge < 20000;
+  var isOpening = window.location.pathname === "/" && navType !== "reload" &&
+    navType !== "back_forward" && !sessionSeen && (closedAWhile || !wasJustAlive);
+  var isRefresh = !isOpening && (navType === "reload" ||
+    (wasJustAlive && !sessionSeen && hiddenAge === Infinity && navType !== "back_forward"));
+
+  try { window.localStorage.removeItem("movah-hidden-at"); } catch (e) {}
   if (isRefresh) {
-    splash.remove();
+    hide(splash);
     try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
-    if (!refresh) return;
-    refresh.removeAttribute("hidden");
+    show(refresh);
     var startedAt = Date.now();
     var pageLoaded = document.readyState === "complete";
     window.addEventListener("load", function () { pageLoaded = true; });
-    // Fica visível por cerca de 2 segundos mesmo se atualizar
-    // rápido; se a página demorar, espera ela terminar (com teto
-    // pra nunca prender a pessoa na animação).
     var check = window.setInterval(function () {
       var elapsed = Date.now() - startedAt;
       if ((elapsed >= 2000 && pageLoaded) || elapsed >= 6000) {
         window.clearInterval(check);
-        refresh.classList.add("refresh-loading-done");
+        refresh.classList.add("movah-done");
         window.setTimeout(function () { refresh.remove(); }, 320);
       }
     }, 100);
     return;
   }
-  if (refresh) refresh.remove();
-  if (window.location.pathname !== "/" || sessionSeen || wasJustAlive || navType === "back_forward") { splash.remove(); return; }
+  refresh.remove();
+  if (!isOpening) { splash.remove(); return; }
   try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
-
-  var soundsOff = false;
-  try { soundsOff = window.localStorage.getItem("movah-notification-sounds") === "off"; } catch (e) {}
-  var played = false;
-  function revealSound() {
-    if (played || soundsOff) return;
-    played = true;
-    try {
-      var Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      var ctx = new Ctx();
-      var start = ctx.currentTime + 0.02;
-      var master = ctx.createGain();
-      master.gain.value = 0.9;
-      var compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -18;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 8;
-      master.connect(compressor).connect(ctx.destination);
-      // Subida suave de descoberta, acompanhando as letras chegando.
-      var sweep = ctx.createOscillator();
-      var sweepGain = ctx.createGain();
-      sweep.type = "sine";
-      sweep.frequency.setValueAtTime(392, start);
-      sweep.frequency.exponentialRampToValueAtTime(1567.98, start + 1.15);
-      sweepGain.gain.setValueAtTime(0, start);
-      sweepGain.gain.linearRampToValueAtTime(0.1, start + 0.4);
-      sweepGain.gain.exponentialRampToValueAtTime(0.001, start + 1.3);
-      sweep.connect(sweepGain).connect(master);
-      sweep.start(start);
-      sweep.stop(start + 1.4);
-      // Brilho em cascata quando a logo se forma no meio.
-      var notes = [[523.25, 1.05], [659.25, 1.25], [783.99, 1.45], [1046.5, 1.7]];
-      notes.forEach(function (note, index) {
-        var at = start + note[1];
-        var duration = index === notes.length - 1 ? 0.65 : 0.34;
-        [["sine", 0.5, note[0]], ["triangle", 0.26, note[0]], ["sine", 0.12, note[0] * 2]].forEach(function (part) {
-          var osc = ctx.createOscillator();
-          var gain = ctx.createGain();
-          osc.type = part[0];
-          osc.frequency.value = part[2];
-          gain.gain.setValueAtTime(0, at);
-          gain.gain.linearRampToValueAtTime(part[1], at + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
-          osc.connect(gain).connect(master);
-          osc.start(at);
-          osc.stop(at + duration + 0.05);
-        });
-      });
-      window.setTimeout(function () { ctx.close().catch(function () {}); }, 3400);
-    } catch (e) {}
+  show(splash);
+  // Tenta o som já na abertura; se o aparelho bloquear, fica pendente
+  // pro primeiro toque (unlockAudio) em vez de se perder.
+  var ctx0 = getCtx();
+  if (ctx0 && ctx0.state !== "running") {
+    openingPendingAt = Date.now();
+    ctx0.resume().then(function () {
+      if (ctx0.state === "running") playOpening();
+    }).catch(function () {});
+  } else {
+    playOpening();
   }
-
-  // Tenta tocar já na abertura (no app instalado costuma liberar).
-  // Se o aparelho bloquear som sem toque, toca no primeiro toque.
-  var probe = null;
-  try {
-    var ProbeCtx = window.AudioContext || window.webkitAudioContext;
-    if (ProbeCtx && !soundsOff) {
-      probe = new ProbeCtx();
-      if (probe.state === "running") {
-        probe.close().catch(function () {});
-        revealSound();
-      } else {
-        probe.resume().then(function () {
-          if (probe.state === "running") {
-            probe.close().catch(function () {});
-            revealSound();
-          }
-        }).catch(function () {});
-      }
-    }
-  } catch (e) {}
-  function firstTouch() {
-    if (probe) { probe.close().catch(function () {}); probe = null; }
-    revealSound();
-  }
-  window.addEventListener("pointerdown", firstTouch, { once: true });
-  window.addEventListener("keydown", firstTouch, { once: true });
-
-  // Toque na tela pula a animação; sem toque, ela sai sozinha no fim.
   var gone = false;
   function dismiss() {
     if (gone) return;
     gone = true;
-    splash.classList.add("splash-intro-done");
+    splash.classList.add("movah-done");
     window.setTimeout(function () { splash.remove(); }, 320);
   }
   splash.addEventListener("pointerdown", dismiss);

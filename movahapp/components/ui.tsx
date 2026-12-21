@@ -245,7 +245,7 @@ export function MovahLoader({ small = false }: { small?: boolean }) {
 
 export function Loading({ text = "Carregando..." }: { text?: string }) {
   return (
-    <section className="card empty movah-loading" role="status" aria-label={text}>
+    <section className="movah-loading" role="status" aria-label={text}>
       <MovahLoader />
       <span className="movah-loading-text">{text}</span>
     </section>
