@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
-import { friendlyErrorMessage } from "@/lib/auth";
 import { Icon } from "@/components/icons";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -11,7 +10,13 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const INSTALL_DISMISSED_KEY = "movah-install-dismissed-at";
-const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() ?? "";
+const PUSH_INVITE_DISMISSED_KEY = "movah-push-invite-dismissed-at";
+// Chave PÚBLICA VAPID da Movah: ela é pública por desenho e pode ficar no
+// código. A chave privada vive só nos secrets da função de envio no
+// Supabase (supabase/functions/movah-push), nunca aqui.
+const VAPID_PUBLIC_KEY =
+  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() ||
+  "BOiUMqz2qZFI-ehOOhWrS5bk9IXgqNWwyMjc_ii_io8uYGf9nAjgQydIJkYtqK_mSpztbDVV3xj_m3EO3ORnrd8";
 
 function isStandalone(): boolean {
   return (
@@ -54,6 +59,16 @@ export default function PwaSetup({ onNotice }: { onNotice: (message: string) => 
         window.location.reload();
       };
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+      // Antes de mostrar o aviso push, o service worker pergunta se a
+      // pessoa já está com aquela conversa aberta na frente (aí o som
+      // interno já tocou e o aviso do sistema duplicaria).
+      const onSwMessage = (event: MessageEvent) => {
+        if (!event.data || event.data.type !== "MOVAH_PUSH_CHECK") return;
+        const w = window as unknown as { __movahViewingConversation?: () => string | null };
+        const viewing = w.__movahViewingConversation?.() ?? null;
+        event.ports[0]?.postMessage({ viewing: viewing !== null && viewing === event.data.conversationId });
+      };
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
       navigator.serviceWorker
         .register("/sw.js")
         .then((registration) => {
@@ -76,7 +91,10 @@ export default function PwaSetup({ onNotice }: { onNotice: (message: string) => 
           document.addEventListener("visibilitychange", checkUpdate);
         })
         .catch(() => undefined);
-      return () => navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      return () => {
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      };
     }
   }, []);
 
@@ -165,10 +183,118 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
+type PushState = "checking" | "unsupported" | "ios-install" | "off" | "on" | "denied";
+
+function pushSupported(): boolean {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+async function saveSubscription(meId: string, subscription: PushSubscription): Promise<void> {
+  const json = subscription.toJSON();
+  const { error } = await getSupabase().from("push_subscriptions").upsert(
+    {
+      user_id: meId,
+      endpoint: subscription.endpoint,
+      p256dh: json.keys?.p256dh ?? "",
+      auth_key: json.keys?.auth ?? "",
+      user_agent: window.navigator.userAgent.slice(0, 500),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "endpoint" },
+  );
+  if (error) throw error;
+}
+
+function usePushState(meId: string) {
+  const [state, setState] = useState<PushState>("checking");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      if (!pushSupported()) {
+        // No iPhone sem instalar, o PushManager nem existe: explica o caminho.
+        if (!cancelled) setState(isIos() && !isStandalone() ? "ios-install" : "unsupported");
+        return;
+      }
+      if (Notification.permission === "denied") {
+        if (!cancelled) setState("denied");
+        return;
+      }
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription && Notification.permission === "granted") {
+          // Re-sincroniza: se o aparelho trocou o endereço de aviso,
+          // o banco fica com o atual em vez de um morto.
+          await saveSubscription(meId, subscription).catch(() => undefined);
+          if (!cancelled) setState("on");
+        } else if (!cancelled) {
+          setState("off");
+        }
+      } catch {
+        if (!cancelled) setState("off");
+      }
+    }
+    void check();
+    return () => { cancelled = true; };
+  }, [meId]);
+
+  async function enable(): Promise<boolean> {
+    setBusy(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setState(permission === "denied" ? "denied" : "off");
+        return false;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
+      });
+      await saveSubscription(meId, subscription);
+      setState("on");
+      return true;
+    } catch {
+      setState("off");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disable(): Promise<boolean> {
+    setBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        await getSupabase().from("push_subscriptions").delete().eq("endpoint", subscription.endpoint);
+        await subscription.unsubscribe();
+      }
+      setState("off");
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { state, busy, enable, disable };
+}
+
+const PUSH_EXPLAINER =
+  "Com os avisos ativados, o celular toca e mostra a notificação mesmo com a Movah " +
+  "fechada ou a tela bloqueada — mensagem, curtida, comentário, seguidor e avisos " +
+  "de venda pra quem é admin. O som e o volume são os do próprio aparelho: a Movah " +
+  "não controla o volume do toque.";
+
 /**
- * Avisos no aparelho (push). Só ativa de verdade com a chave pública
- * VAPID configurada pelo dono e consentimento da pessoa; sem isso,
- * explica honestamente que ainda não está ativo — nada simulado.
+ * Avisos no aparelho (push), em Configurações. Ativar pede a permissão do
+ * sistema e guarda a assinatura deste aparelho no banco (só do dono);
+ * desativar apaga a assinatura de verdade.
  */
 export function PushSetup({
   meId,
@@ -179,125 +305,144 @@ export function PushSetup({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const [state, setState] = useState<"checking" | "unsupported" | "off" | "on" | "denied">("checking");
-  const [busy, setBusy] = useState(false);
+  const { state, busy, enable, disable } = usePushState(meId);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function check() {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-        if (!cancelled) setState("unsupported");
-        return;
-      }
-      if (Notification.permission === "denied") {
-        if (!cancelled) setState("denied");
-        return;
-      }
-      try {
-        const registration = await navigator.serviceWorker.ready;
-        const subscription = await registration.pushManager.getSubscription();
-        if (!cancelled) setState(subscription ? "on" : "off");
-      } catch {
-        if (!cancelled) setState("off");
-      }
-    }
-    void check();
-    return () => { cancelled = true; };
-  }, []);
-
-  if (!VAPID_PUBLIC_KEY) {
+  if (state === "ios-install") {
     return (
       <div className="notice">
-        Avisos no aparelho (push) ainda não estão ativos na Movah. Por enquanto, as notificações
-        aparecem dentro do app, com som por tipo. Quando o dono ativar, esta opção aparece aqui.
+        <strong>Avisos no aparelho:</strong> no iPhone, eles só funcionam com a Movah na
+        tela de início. Toque em <strong>Compartilhar</strong> no Safari, depois em{" "}
+        <strong>“Adicionar à Tela de Início”</strong>, abra a Movah pelo ícone e volte aqui
+        para ativar. {PUSH_EXPLAINER}
       </div>
     );
   }
   if (state === "unsupported") {
     return (
       <div className="notice">
-        Este navegador não suporta avisos no aparelho. No iPhone, instale a Movah na tela inicial
-        para poder ativar.
+        Este navegador não suporta avisos no aparelho. No Android, abra a Movah no Chrome
+        (de preferência instalada na tela inicial); no iPhone, instale na tela de início.
       </div>
     );
   }
   if (state === "denied") {
     return (
       <div className="notice">
-        Os avisos estão bloqueados nas configurações do navegador. Libere as notificações da
-        Movah por lá para ativar aqui.
+        Os avisos estão bloqueados nas configurações do aparelho/navegador. Libere as
+        notificações da Movah por lá e volte aqui para ativar.
       </div>
     );
   }
 
-  async function enable() {
-    setBusy(true);
+  return (
+    <div>
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <span className="grow">
+          Avisos no aparelho:{" "}
+          <strong>{state === "on" ? "ativados neste aparelho" : "desativados"}</strong>
+        </span>
+        {state === "on" ? (
+          <button
+            type="button"
+            className="btn secondary small"
+            disabled={busy}
+            onClick={() => void disable().then((ok) =>
+              ok ? onNotice("Avisos desativados neste aparelho.") : onError("Não foi possível desativar agora. Tente de novo."),
+            )}
+          >
+            Desativar neste aparelho
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn small"
+            disabled={busy || state === "checking"}
+            onClick={() => void enable().then((ok) =>
+              ok
+                ? onNotice("Avisos ativados: o celular toca mesmo com a tela bloqueada.")
+                : onError("Sem a sua permissão, os avisos não são ativados."),
+            )}
+          >
+            Ativar avisos neste aparelho
+          </button>
+        )}
+      </div>
+      <p className="muted small" style={{ marginBottom: 0 }}>{PUSH_EXPLAINER}</p>
+    </div>
+  );
+}
+
+/**
+ * Convite pra ativar os avisos, no momento certo: na tela de Notificações,
+ * quando a pessoa já está vendo o valor deles — nunca na chegada ao app.
+ * Some por 14 dias se dispensado e pra sempre depois de ativar.
+ */
+export function PushInvite({
+  meId,
+  onNotice,
+  onError,
+}: {
+  meId: string;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const { state, busy, enable } = usePushState(meId);
+  const [dismissed, setDismissed] = useState(() => {
     try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        setState(permission === "denied" ? "denied" : "off");
-        onError("Sem a sua permissão, os avisos no aparelho não são ativados.");
-        return;
-      }
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
-      });
-      const json = subscription.toJSON();
-      const { error } = await getSupabase().from("push_subscriptions").upsert(
-        {
-          user_id: meId,
-          endpoint: subscription.endpoint,
-          p256dh: json.keys?.p256dh ?? "",
-          auth_key: json.keys?.auth ?? "",
-          user_agent: window.navigator.userAgent.slice(0, 500),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "endpoint" },
-      );
-      if (error) throw error;
-      setState("on");
-      onNotice("Avisos no aparelho ativados neste aparelho.");
-    } catch (err) {
-      onError(friendlyErrorMessage(err, "Não foi possível ativar os avisos agora. Tente de novo."));
-    } finally {
-      setBusy(false);
+      const dismissedAt = Number(window.localStorage.getItem(PUSH_INVITE_DISMISSED_KEY) ?? 0);
+      return Date.now() - dismissedAt < 14 * 24 * 60 * 60 * 1000;
+    } catch {
+      return false;
     }
+  });
+
+  if (dismissed || state === "checking" || state === "on" || state === "denied" || state === "unsupported") {
+    return null;
   }
 
-  async function disable() {
-    setBusy(true);
+  function dismiss() {
+    setDismissed(true);
     try {
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.getSubscription();
-      if (subscription) {
-        await getSupabase().from("push_subscriptions").delete().eq("endpoint", subscription.endpoint);
-        await subscription.unsubscribe();
-      }
-      setState("off");
-      onNotice("Avisos no aparelho desativados neste aparelho.");
-    } catch (err) {
-      onError(friendlyErrorMessage(err, "Não foi possível desativar agora. Tente de novo."));
-    } finally {
-      setBusy(false);
+      window.localStorage.setItem(PUSH_INVITE_DISMISSED_KEY, String(Date.now()));
+    } catch {
+      // Só esconde nesta sessão.
     }
   }
 
   return (
-    <div className="row" style={{ flexWrap: "wrap" }}>
-      <span className="grow">
-        Avisos no aparelho: <strong>{state === "on" ? "ativados neste aparelho" : "desativados"}</strong>
-      </span>
-      {state === "on" ? (
-        <button type="button" className="btn secondary small" disabled={busy} onClick={() => void disable()}>
-          Desativar neste aparelho
-        </button>
+    <section className="card panel" aria-label="Ativar avisos no aparelho">
+      <strong>Receba avisos mesmo com o celular bloqueado</strong>
+      {state === "ios-install" ? (
+        <p className="muted small">
+          No iPhone, primeiro adicione a Movah à tela de início (Compartilhar →
+          “Adicionar à Tela de Início”), abra pelo ícone e ative os avisos em
+          Configurações. O som e o volume são os do aparelho.
+        </p>
       ) : (
-        <button type="button" className="btn small" disabled={busy || state === "checking"} onClick={() => void enable()}>
-          Ativar avisos neste aparelho
-        </button>
+        <p className="muted small">
+          Mensagem, curtida e venda nova tocam no aparelho mesmo com a Movah fechada.
+          O som e o volume são os do próprio celular.
+        </p>
       )}
-    </div>
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        {state === "off" && (
+          <button
+            type="button"
+            className="btn small"
+            disabled={busy}
+            onClick={() => void enable().then((ok) =>
+              ok
+                ? onNotice("Avisos ativados: o celular toca mesmo com a tela bloqueada.")
+                : onError("Sem a sua permissão, os avisos não são ativados."),
+            )}
+          >
+            Ativar avisos
+          </button>
+        )}
+        <button type="button" className="btn secondary small" onClick={dismiss}>
+          Agora não
+        </button>
+      </div>
+    </section>
   );
 }

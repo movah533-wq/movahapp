@@ -757,6 +757,9 @@ export async function loadNotifications(
     .from("notifications")
     .select("*")
     .eq("recipient_id", meId)
+    // Mensagem não é item da aba de notificações: avisa por push, som e
+    // contador de mensagens. A lista é curtida/comentário/seguidor/Admin.
+    .neq("type", "message")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit + 1);

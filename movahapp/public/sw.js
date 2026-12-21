@@ -3,7 +3,7 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v1";
+const VERSION = "movah-shell-v2";
 const SHELL = ["/", "/login", "/manifest.webmanifest", "/movah-icon-192.png", "/movah-icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -74,8 +74,34 @@ self.addEventListener("fetch", (event) => {
   // Todo o resto: rede, sem guardar.
 });
 
-/* Base de push: quando o servidor de envio do dono estiver ativo com as
-   chaves VAPID, a notificação chega aqui. Só abre caminho interno. */
+/* Push de verdade: a função movah-push no Supabase envia assinado com
+   VAPID e o aviso chega aqui mesmo com o app fechado/tela bloqueada —
+   quem toca o som é o sistema do aparelho. Só abre caminho interno.
+   Se a pessoa já está com aquela conversa aberta na frente, não mostra:
+   o som interno já tocou e o aviso do sistema só duplicaria. */
+function viewingConversation(clients, conversationId) {
+  if (!conversationId) return Promise.resolve(false);
+  return Promise.all(
+    clients.map(
+      (client) =>
+        new Promise((resolve) => {
+          const channel = new MessageChannel();
+          const timer = setTimeout(() => resolve(false), 350);
+          channel.port1.onmessage = (event) => {
+            clearTimeout(timer);
+            resolve(Boolean(event.data && event.data.viewing));
+          };
+          try {
+            client.postMessage({ type: "MOVAH_PUSH_CHECK", conversationId }, [channel.port2]);
+          } catch {
+            clearTimeout(timer);
+            resolve(false);
+          }
+        }),
+    ),
+  ).then((answers) => answers.some(Boolean));
+}
+
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -84,16 +110,27 @@ self.addEventListener("push", (event) => {
     payload = { body: event.data ? event.data.text() : "" };
   }
   const title = typeof payload.title === "string" && payload.title ? payload.title : "Movah";
-  const body = typeof payload.body === "string" ? payload.body : "Você tem uma novidade na Movah.";
+  const body = typeof payload.body === "string" && payload.body ? payload.body : "Você tem uma novidade na Movah.";
   const rawUrl = typeof payload.url === "string" ? payload.url : "/";
   const url = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/";
+  const tag = typeof payload.tag === "string" && payload.tag ? payload.tag : "movah-aviso";
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: "/movah-icon-192.png",
-      badge: "/movah-icon-192.png",
-      data: { url },
-    }),
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => viewingConversation(clients, payload.conversationId))
+      .then((alreadyViewing) => {
+        if (alreadyViewing) return undefined;
+        return self.registration.showNotification(title, {
+          body,
+          icon: "/movah-icon-192.png",
+          badge: "/movah-icon-192.png",
+          // Agrupa por conversa/assunto: dez mensagens viram um aviso só,
+          // que toca de novo a cada mensagem nova (renotify).
+          tag,
+          renotify: true,
+          data: { url },
+        });
+      }),
   );
 });
 

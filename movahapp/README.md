@@ -586,12 +586,15 @@ Migration `20261229000000_movah_uso_diario.sql` (também em
   arquivos estáticos — nunca dado privado, API ou URL assinada —, convite
   de instalação depois do login com instrução do iPhone e aviso de versão
   nova sem prender na antiga.
-- Push: base pronta (tabela `push_subscriptions` com RLS do dono,
-  consentimento em Configurações e tratamento no service worker), mas o
-  envio só ativa com as chaves VAPID do dono: `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
-  no ambiente e a chave privada guardada só no servidor de envio (nunca no
-  repositório nem no chat). Sem isso, a tela diz honestamente que ainda
-  não está ativo.
+- Push de verdade: notificação interna nova dispara (trigger + pg_net) a
+  Edge Function `movah-push` no Supabase, que envia Web Push assinado com
+  VAPID pros aparelhos ativados em Configurações — toca mesmo com o app
+  fechado/tela bloqueada, agrupa por conversa e não duplica quando a
+  conversa já está aberta na frente. A chave pública VAPID fica no código
+  (é pública); a privada e o segredo de disparo vivem só nos secrets da
+  função e numa tabela fechada no banco, nunca no repositório nem no chat.
+  No iPhone só funciona com a Movah na tela de início; o som/volume final
+  é o do sistema do aparelho.
 - Admin carrega por seção, badge de Pix aguardando/denúncias abertas
   (`admin_pending_counts`), aviso de lista parcial com “carregar mais” e
   textos em pt-BR sem jargão técnico.

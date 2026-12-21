@@ -12,7 +12,7 @@ import { legalIdentityFromSettings } from "@/lib/legal";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
-import PwaSetup, { PushSetup } from "@/components/PwaSetup";
+import PwaSetup, { PushInvite, PushSetup } from "@/components/PwaSetup";
 import ReelsFeed from "@/components/ReelsFeed";
 import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/MediaPicker";
 import StoryViewer from "@/components/StoryViewer";
@@ -256,7 +256,9 @@ export default function SocialApp() {
     try {
       const supabase = getSupabase();
       const [{ count: notifications }, { data: cart }, messagesUnread] = await Promise.all([
-        supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", profileId).is("read_at", null),
+        // Contador da aba de notificações não conta mensagem: mensagem
+        // tem contador próprio, o de mensagens não lidas.
+        supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", profileId).neq("type", "message").is("read_at", null),
         supabase.from("cart_items").select("quantity").eq("user_id", profileId),
         loadUnreadMessagesCount(profileId).catch(() => null),
       ]);
@@ -4205,6 +4207,17 @@ function MessagesView({
     && document.hasFocus()
   ), []);
 
+  // O service worker pergunta isto antes de mostrar o aviso push: se a
+  // pessoa já está com esta conversa aberta na frente, o som interno já
+  // tocou e o aviso do sistema só duplicaria.
+  useEffect(() => {
+    const w = window as unknown as { __movahViewingConversation?: () => string | null };
+    w.__movahViewingConversation = () => (
+      selectedIdRef.current && isChatVisible() ? selectedIdRef.current : null
+    );
+    return () => { delete w.__movahViewingConversation; };
+  }, [isChatVisible]);
+
   // Mensagem chegando com a conversa aberta: marca lida com um
   // respiro curto pra juntar rajadas num envio só, sem responder.
   const markReadTimerRef = useRef<number | null>(null);
@@ -5334,6 +5347,7 @@ function NotificationsView({
       {loadFailed && (
         <SectionError message="Não foi possível carregar suas notificações agora." onRetry={() => void load()} />
       )}
+      <PushInvite meId={me.id} onNotice={onNotice} onError={onError} />
       {requests.length > 0 && (
         <section className="card panel">
           <h2>Solicitações para seguir você</h2>
@@ -5355,7 +5369,7 @@ function NotificationsView({
         </section>
       )}
       {notifications.length === 0 && !loadFailed ? (
-        <Empty title="Nenhuma notificação"><p>Curtidas, comentários, seguidores e mensagens aparecerão aqui.</p></Empty>
+        <Empty title="Nenhuma notificação"><p>Curtidas, comentários e novos seguidores aparecerão aqui. Mensagem nova avisa no aparelho e no contador de mensagens.</p></Empty>
       ) : (
         <section className="list">
           {notifications.map((notification) => {
