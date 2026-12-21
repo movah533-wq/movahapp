@@ -217,7 +217,6 @@ export function AdminDashboard({
       <section className="card panel admin-dashboard-head">
         <div className="grow">
           <span className="badge official-badge">Dados da Movah</span>
-          <h2>Dashboard da Movah</h2>
           <p className="muted">
             Usuários, conteúdo, programas, loja, Pix manual e alertas operacionais em um só lugar.
             Atualizado {timeAgo(data.generated_at)}.
@@ -782,7 +781,6 @@ export function AdminUserDirectory({
     <section className="card panel admin-users-panel">
       <div className="row admin-section-head">
         <div className="grow">
-          <h2>Clientes e usuários</h2>
           <p className="muted">
             {total} cliente(s)/usuário(s) no filtro atual, em tabela densa para
             computador. A evolução privada não é exposta aqui: no detalhe entram
@@ -1417,7 +1415,6 @@ export function AdminActivityFeed({
     <section className="card panel admin-audit-panel">
       <div className="row admin-section-head">
         <div className="grow">
-          <h2>Rastreio e auditoria</h2>
           <p className="muted">
             {total} evento(s) no filtro atual. Mensagens privadas e evolução privada
             não aparecem nesta linha do tempo.

@@ -296,7 +296,6 @@ export function AdminSalesKanban({
       <div className="row admin-section-head">
         <div className="grow">
           <span className="badge official-badge">CRM comercial</span>
-          <h2>Funil de vendas</h2>
           <p className="muted">
             Arraste no computador ou use “Mover para” no celular. Arrastar para
             confirmado <strong>nunca confirma sozinho</strong>: a confirmação

@@ -179,3 +179,123 @@ button.admin-ux-step { cursor: pointer; }
   .admin-ux-lesson-thumb { width: 76px; height: 50px; }
   .admin-ux-preview-cover, .admin-ux-preview-empty { max-width: 100%; }
 }
+
+/* ===== Admin focado: conteúdo primeiro, sem mistura =====
+   Celular: topo compacto (onde estou + voltar + busca + menu),
+   barra do polegar embaixo e o resto numa folha de menu.
+   Atalhos de cadastro só na Visão geral. Computador: sem atalho,
+   ação rápida, perfil ou Sair duplicados no topo. */
+.admin-create-shortcuts {
+  display: grid; gap: .7rem; padding: 1rem; border-radius: 20px;
+  border: 1px solid rgba(216,180,254,.2); background: #120722;
+}
+.admin-create-shortcuts h2 { margin: 0; font-size: 1.05rem; }
+.admin-nav-badge {
+  min-width: 22px; height: 22px; padding: 0 .35rem;
+  display: inline-grid; place-items: center; border-radius: 999px;
+  font-size: .72rem; font-weight: 950;
+}
+@media (min-width: 901px) {
+  .admin-topbar { align-items: center; padding: .9rem 1.15rem; }
+  .admin-title-block h1 { font-size: 1.9rem; margin: .3rem 0 .15rem; }
+  .admin-top-actions { flex: 0 1 460px; }
+}
+@media (max-width: 900px) {
+  .admin-shell-mobile .admin-main {
+    padding: calc(.6rem + env(safe-area-inset-top, 0px) + var(--top-breath, 0px)) .8rem
+      calc(6.8rem + env(safe-area-inset-bottom, 0px));
+    gap: .85rem;
+  }
+  .admin-mobile-top {
+    position: sticky;
+    top: calc(.5rem + env(safe-area-inset-top, 0px) + var(--top-breath, 0px));
+    z-index: 55;
+    display: flex; align-items: center; gap: .55rem;
+    min-height: 60px; padding: .45rem .55rem;
+    border: 1px solid rgba(216,180,254,.22); border-radius: 20px;
+    background: #0d0518;
+    box-shadow: 0 16px 40px rgba(0,0,0,.45);
+  }
+  .admin-mobile-mark { width: 42px; height: 42px; flex: 0 0 auto; display: block; }
+  .admin-mobile-title { flex: 1; min-width: 0; display: grid; gap: .05rem; }
+  .admin-mobile-title strong {
+    font-size: 1.12rem; line-height: 1.15; letter-spacing: -.02em;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .admin-mobile-title span {
+    color: var(--muted, #b8a9cc); font-size: .78rem; font-weight: 750;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .admin-mobile-icon-btn {
+    width: 46px; height: 46px; flex: 0 0 auto;
+    display: grid; place-items: center; padding: 0;
+    border: 1px solid rgba(216,180,254,.22); border-radius: 14px;
+    background: #1a0b30; color: #fff; cursor: pointer;
+  }
+  .admin-mobile-icon-btn svg { width: 23px; height: 23px; }
+  .admin-mobile-icon-btn.active {
+    background: linear-gradient(135deg, #7c3aed, #d946ef 55%, #f97316);
+    border-color: transparent;
+  }
+  .admin-mobile-search .admin-global-search { width: 100%; min-width: 0; }
+  .admin-mobile-search .admin-global-search input { font-size: 16px; }
+  .admin-create-shortcuts { padding: .9rem; }
+  .admin-mobile-nav {
+    position: fixed; left: .6rem; right: .6rem;
+    bottom: max(.6rem, env(safe-area-inset-bottom, 0px));
+    z-index: 60;
+    display: flex; gap: .25rem; padding: .4rem;
+    border: 1px solid rgba(216,180,254,.24); border-radius: 22px;
+    background: #0d0518;
+    box-shadow: 0 22px 55px rgba(0,0,0,.55);
+  }
+  .admin-mobile-nav button {
+    flex: 1 1 0; min-width: 0; min-height: 58px;
+    display: grid; justify-items: center; align-content: center; gap: .18rem;
+    padding: .35rem .15rem; border: 1px solid transparent; border-radius: 16px;
+    background: transparent; color: var(--muted, #b8a9cc);
+    font: inherit; font-size: .72rem; font-weight: 850; cursor: pointer;
+  }
+  .admin-mobile-nav button.active {
+    color: #fff; border-color: rgba(217,70,239,.4);
+    background: linear-gradient(135deg, rgba(124,58,237,.5), rgba(217,70,239,.35), rgba(249,115,22,.32));
+  }
+  .admin-mobile-nav-icon { position: relative; display: grid; place-items: center; }
+  .admin-mobile-nav-icon .admin-nav-icon { width: 24px; height: 24px; }
+  .admin-mobile-nav-icon .admin-nav-badge {
+    position: absolute; top: -7px; right: -14px;
+  }
+  .admin-mobile-sheet-backdrop {
+    position: fixed; inset: 0; z-index: 70;
+    display: flex; align-items: flex-end;
+    background: rgba(3,1,8,.72);
+  }
+  .admin-mobile-sheet {
+    width: 100%; max-height: 88dvh; overflow-y: auto;
+    display: grid; gap: .9rem;
+    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid rgba(216,180,254,.28);
+    border-radius: 26px 26px 0 0;
+    background: #0d0518;
+    box-shadow: 0 -24px 70px rgba(0,0,0,.6);
+  }
+  .admin-mobile-sheet-head {
+    display: flex; align-items: center; justify-content: space-between; gap: .8rem;
+  }
+  .admin-mobile-sheet-head strong, .admin-mobile-sheet-head span { display: block; }
+  .admin-mobile-sheet-nav { display: grid; gap: .3rem; }
+  .admin-mobile-sheet-nav .admin-nav-group-title { padding: .7rem .6rem .2rem; }
+  .admin-mobile-sheet-nav button {
+    width: 100%; min-height: 52px;
+    display: flex; align-items: center; gap: .8rem;
+    padding: .65rem .8rem; border: 1px solid transparent; border-radius: 16px;
+    background: transparent; color: var(--muted, #b8a9cc);
+    font: inherit; font-weight: 850; text-align: left; cursor: pointer;
+  }
+  .admin-mobile-sheet-nav button.active {
+    color: #fff; border-color: rgba(217,70,239,.4);
+    background: linear-gradient(90deg, rgba(124,58,237,.42), rgba(217,70,239,.28), rgba(249,115,22,.24));
+  }
+  .admin-mobile-sheet-footer { display: grid; gap: .6rem; }
+  .admin-mobile-sheet-footer .btn { width: 100%; min-height: 52px; }
+}

@@ -16,6 +16,7 @@ import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
 const SECTIONS: Array<{
   id: AdminSection;
   label: string;
+  shortLabel: string;
   description: string;
   group: string;
   adminOnly: boolean;
@@ -25,6 +26,7 @@ const SECTIONS: Array<{
     id: "dashboard",
     group: "Começo",
     label: "Visão geral",
+    shortLabel: "Início",
     description: "Como a Movah está indo: pessoas novas, vendas e o que precisa da sua atenção.",
     adminOnly: true,
     icon: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
@@ -33,6 +35,7 @@ const SECTIONS: Array<{
     id: "crm",
     group: "Vendas",
     label: "Funil de vendas",
+    shortLabel: "Funil",
     description: "Acompanhe cada venda, do primeiro contato até a entrega.",
     adminOnly: true,
     icon: <><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="11" rx="1.5" /><rect x="17" y="4" width="4" height="14" rx="1.5" /></>,
@@ -41,6 +44,7 @@ const SECTIONS: Array<{
     id: "orders",
     group: "Vendas",
     label: "Pedidos e Pix",
+    shortLabel: "Pix",
     description: "Pedidos da loja e dos programas, com a confirmação do pagamento no Pix.",
     adminOnly: true,
     icon: <><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10h18M7 15h4" /></>,
@@ -48,7 +52,8 @@ const SECTIONS: Array<{
   {
     id: "marketing",
     group: "Vendas",
-    label: "Anúncios, leads e cupons",
+    label: "Anúncios e interessados",
+    shortLabel: "Anúncios",
     description: "Anúncios para divulgar, pessoas interessadas em comprar e cupons de desconto.",
     adminOnly: true,
     icon: <><path d="m3 11 14-6v14L3 13v-2Z" /><path d="M7 13v6a2 2 0 0 0 4 0v-4.5" /></>,
@@ -57,6 +62,7 @@ const SECTIONS: Array<{
     id: "challenges",
     group: "O que você vende",
     label: "Desafios",
+    shortLabel: "Desafios",
     description: "Desafios em grupo com dias, videoaulas, receitas e tarefas.",
     adminOnly: true,
     icon: <><path d="M12 3c1 3-2 4.5-2 7a4 4 0 0 0 8 0c0-1.5-.8-2.6-1.7-3.8C15.4 8.4 14.6 9.6 13.6 10c.3-2.4-.4-5-1.6-7Z" /><path d="M6.5 14.5A6 6 0 1 0 19 13" /></>,
@@ -65,6 +71,7 @@ const SECTIONS: Array<{
     id: "programs",
     group: "O que você vende",
     label: "Programas e aulas",
+    shortLabel: "Programas",
     description: "Programas de treino e suas aulas, com preço e publicação.",
     adminOnly: true,
     icon: <><path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11" /></>,
@@ -73,6 +80,7 @@ const SECTIONS: Array<{
     id: "products",
     group: "O que você vende",
     label: "Produtos da loja",
+    shortLabel: "Produtos",
     description: "Produtos vendidos na loja: fotos, preço e quantidade em estoque.",
     adminOnly: true,
     icon: <><path d="M5.5 8h13l-1 12.5h-11Z" /><path d="M9 10V6.5a3 3 0 0 1 6 0V10" /></>,
@@ -81,6 +89,7 @@ const SECTIONS: Array<{
     id: "official",
     group: "Divulgação",
     label: "Publicações oficiais",
+    shortLabel: "Oficiais",
     description: "Avisos e publicações que aparecem para todo mundo na Movah.",
     adminOnly: true,
     icon: <><path d="m12 3 2.7 5.5L21 9.4l-4.5 4.3 1 6.3-5.5-3-5.5 3 1-6.3L3 9.4l6.3-.9Z" /></>,
@@ -89,6 +98,7 @@ const SECTIONS: Array<{
     id: "users",
     group: "Pessoas e comunidade",
     label: "Usuários",
+    shortLabel: "Usuários",
     description: "Todas as contas: compras, programas e ações de cada pessoa.",
     adminOnly: true,
     icon: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.2-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 15.4c1.7.7 2.7 2.2 3 4.6" /></>,
@@ -97,6 +107,7 @@ const SECTIONS: Array<{
     id: "content",
     group: "Pessoas e comunidade",
     label: "Conteúdo",
+    shortLabel: "Conteúdo",
     description: "Publicações, vídeos, stories e comentários da comunidade.",
     adminOnly: false,
     icon: <><rect x="3.5" y="5" width="17" height="14" rx="3" /><circle cx="9" cy="10" r="1.6" /><path d="m5 17 4.5-4 3 2.5L16 12l3 3" /></>,
@@ -105,6 +116,7 @@ const SECTIONS: Array<{
     id: "reports",
     group: "Pessoas e comunidade",
     label: "Denúncias",
+    shortLabel: "Denúncias",
     description: "Reclamações de pessoas sobre conteúdo, para você analisar.",
     adminOnly: false,
     icon: <><path d="M5 21V4" /><path d="M5 5h11l-2.5 4L16 13H5" /></>,
@@ -113,6 +125,7 @@ const SECTIONS: Array<{
     id: "audit",
     group: "Registros",
     label: "Histórico e auditoria",
+    shortLabel: "Histórico",
     description: "Registro do que aconteceu na Movah e das ações da administração.",
     adminOnly: false,
     icon: <><path d="M4 5h16M4 12h16M4 19h10" /><circle cx="19" cy="19" r="2" /></>,
@@ -129,6 +142,12 @@ const SHORTCUTS: Array<{ section: AdminSection; label: string }> = [
   { section: "products", label: "+ Novo produto" },
   { section: "marketing", label: "+ Novo anúncio" },
 ];
+
+// Busca só onde ela ajuda a achar algo na lista da seção.
+const SEARCH_SECTIONS = new Set<AdminSection>([
+  "orders", "crm", "marketing", "challenges", "programs", "products",
+  "official", "users", "content", "reports", "audit",
+]);
 
 function SectionIcon({ children }: { children: ReactNode }) {
   return (
@@ -166,6 +185,8 @@ export default function AdminPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [shortcutNonce, setShortcutNonce] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -191,12 +212,15 @@ export default function AdminPage() {
   const changeSection = useCallback((next: AdminSection) => {
     setSection(next);
     setSearchOpen(false);
+    setMenuOpen(false);
+    setMobileSearchOpen(false);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("section", next);
       // Navegação comum não é pedido de cadastro novo.
       url.searchParams.delete("novo");
       window.history.replaceState(null, "", url);
+      window.scrollTo({ top: 0 });
     }
   }, []);
 
@@ -205,6 +229,7 @@ export default function AdminPage() {
     setSection(next);
     setShortcutNonce((nonce) => nonce + 1);
     setSearchOpen(false);
+    setMenuOpen(false);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("section", next);
@@ -392,9 +417,90 @@ export default function AdminPage() {
     );
   }
 
+  const showSearch = SEARCH_SECTIONS.has(effectiveSection);
+  const searchBox = (
+    <div className="admin-global-search">
+      <label className="sr-only" htmlFor="admin-global-search">Buscar na administração</label>
+      <input
+        id="admin-global-search"
+        value={globalQuery}
+        autoFocus={isMobile && mobileSearchOpen}
+        onChange={(event) => {
+          const value = event.target.value;
+          setGlobalQuery(value);
+          setSearchOpen(true);
+          if (value.trim().length < 2) {
+            setSearchResults([]);
+            setSearching(false);
+            setSearchError("");
+          }
+        }}
+        onFocus={() => setSearchOpen(true)}
+        placeholder={isAdmin ? "Buscar pessoa, pedido, programa ou produto..." : "Buscar publicação ou denúncia..."}
+        autoComplete="off"
+      />
+      {globalQuery && (
+        <button
+          type="button"
+          className="admin-search-clear"
+          aria-label="Limpar busca"
+          onClick={() => {
+            setGlobalQuery("");
+            setSearchResults([]);
+            setSearchOpen(false);
+          }}
+        >
+          ×
+        </button>
+      )}
+      {searchOpen && globalQuery.trim().length >= 2 && (
+        <div className="admin-search-results" role="listbox" aria-label="Resultados da busca">
+          {searching && <p className="muted small">Buscando na plataforma...</p>}
+          {!searching && searchError && <p className="error small">{searchError}</p>}
+          {!searching && !searchError && searchResults.length === 0 && (
+            <p className="muted small">Nenhum resultado para “{globalQuery.trim()}”. O termo continua aplicado como filtro da seção atual.</p>
+          )}
+          {!searching && searchResults.map((result) => (
+            <button
+              key={`${result.kind}-${result.id}`}
+              type="button"
+              role="option"
+              aria-selected="false"
+              onClick={() => changeSection(result.section)}
+            >
+              <span className="badge">{result.kind}</span>
+              <span className="grow">
+                <strong>{result.title}</strong>
+                <small>{result.subtitle}{result.created_at ? ` · ${timeAgo(result.created_at)}` : ""}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const navBadge = (id: AdminSection) => {
+    if ((id === "orders" || id === "crm") && pendingCounts.pix > 0) {
+      return <span className="badge green admin-nav-badge" aria-label={`${pendingCounts.pix} Pix aguardando confirmação`}>{pendingCounts.pix > 99 ? "99+" : pendingCounts.pix}</span>;
+    }
+    if (id === "reports" && pendingCounts.reports > 0) {
+      return <span className="badge green admin-nav-badge" aria-label={`${pendingCounts.reports} denúncias abertas`}>{pendingCounts.reports > 99 ? "99+" : pendingCounts.reports}</span>;
+    }
+    return null;
+  };
+
+  // Celular: barra do polegar com o essencial + "Mais" com tudo o resto.
+  const primaryIds: AdminSection[] = isAdmin
+    ? ["dashboard", "orders", "marketing", "challenges"]
+    : ["content", "reports", "audit"];
+  const primarySections = visibleSections.filter((item) => primaryIds.includes(item.id));
+  const morePending = pendingCounts.reports + (isAdmin ? 0 : 0);
+
   return (
     <ConsentGate me={me}>
-    <div className="admin-shell">
+    <div className={`admin-shell${isMobile ? " admin-shell-mobile" : ""}`}>
+      {!isMobile && (
       <aside className="admin-sidebar" aria-label="Navegação administrativa">
         <div className="admin-brand">
           <MovahLogo className="admin-brand-logo" />
@@ -418,16 +524,7 @@ export default function AdminPage() {
               >
                 <SectionIcon>{item.icon}</SectionIcon>
                 <span className="grow">{item.label}</span>
-                {(item.id === "orders" || item.id === "crm") && pendingCounts.pix > 0 && (
-                  <span className="badge green" aria-label={`${pendingCounts.pix} Pix aguardando confirmação`}>
-                    {pendingCounts.pix > 99 ? "99+" : pendingCounts.pix}
-                  </span>
-                )}
-                {item.id === "reports" && pendingCounts.reports > 0 && (
-                  <span className="badge green" aria-label={`${pendingCounts.reports} denúncias abertas`}>
-                    {pendingCounts.reports > 99 ? "99+" : pendingCounts.reports}
-                  </span>
-                )}
+                {navBadge(item.id)}
               </button>
             </div>
           ))}
@@ -445,24 +542,76 @@ export default function AdminPage() {
           <button className="btn secondary small" onClick={() => void signOut()}>Sair</button>
         </div>
       </aside>
+      )}
 
       <main className="admin-main">
-        <header className="admin-topbar">
-          <div className="admin-title-block">
-            <span className="badge official-badge">{isAdmin ? "Página do dono" : "Moderação"}</span>
-            <nav className="admin-ux-breadcrumb" aria-label="Você está aqui">
-              <span>Admin</span>
-              <span aria-hidden="true">›</span>
-              <span>{currentSection?.group}</span>
-              <span aria-hidden="true">›</span>
-              <span aria-current="page">{currentSection?.label ?? "Admin"}</span>
-            </nav>
-            <h1>{currentSection?.label ?? "Admin"}</h1>
-            <p className="muted">{currentSection?.description}</p>
-          </div>
+        {isMobile ? (
+          <header className="admin-mobile-top">
+            {effectiveSection !== (isAdmin ? "dashboard" : "content") ? (
+              <button
+                type="button"
+                className="admin-mobile-icon-btn"
+                aria-label="Voltar pra visão geral do Admin"
+                onClick={() => changeSection(isAdmin ? "dashboard" : "content")}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5" /></svg>
+              </button>
+            ) : (
+              <MovahLogo className="admin-mobile-mark" markOnly />
+            )}
+            <div className="admin-mobile-title">
+              <strong>{currentSection?.label ?? "Admin"}</strong>
+              <span>{currentSection?.group} · Admin Movah</span>
+            </div>
+            {showSearch && (
+              <button
+                type="button"
+                className={`admin-mobile-icon-btn${mobileSearchOpen ? " active" : ""}`}
+                aria-label={mobileSearchOpen ? "Fechar busca" : "Buscar"}
+                aria-expanded={mobileSearchOpen}
+                onClick={() => {
+                  setMobileSearchOpen((open) => !open);
+                  if (mobileSearchOpen) { setGlobalQuery(""); setSearchOpen(false); }
+                }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
+              </button>
+            )}
+            <button
+              type="button"
+              className="admin-mobile-icon-btn"
+              aria-label="Abrir menu do Admin"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(true)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
+          </header>
+        ) : (
+          <header className="admin-topbar">
+            <div className="admin-title-block">
+              <nav className="admin-ux-breadcrumb" aria-label="Você está aqui">
+                <span>Admin</span>
+                <span aria-hidden="true">›</span>
+                <span>{currentSection?.group}</span>
+                <span aria-hidden="true">›</span>
+                <span aria-current="page">{currentSection?.label ?? "Admin"}</span>
+              </nav>
+              <h1>{currentSection?.label ?? "Admin"}</h1>
+              <p className="muted">{currentSection?.description}</p>
+            </div>
+            {showSearch && <div className="admin-top-actions">{searchBox}</div>}
+          </header>
+        )}
 
-          {isAdmin && (
-            <div className="admin-ux-shortcuts" aria-label="Criar novo">
+        {isMobile && showSearch && mobileSearchOpen && (
+          <div className="admin-mobile-search">{searchBox}</div>
+        )}
+
+        {isAdmin && effectiveSection === "dashboard" && (
+          <section className="admin-create-shortcuts" aria-label="Criar novo">
+            <h2>Criar novo</h2>
+            <div className="admin-ux-shortcuts">
               {SHORTCUTS.map((shortcut) => (
                 <button
                   key={shortcut.section}
@@ -474,95 +623,8 @@ export default function AdminPage() {
                 </button>
               ))}
             </div>
-          )}
-
-          <div className="admin-top-actions">
-            <div className="admin-quick-actions" aria-label="Ações rápidas">
-              {isAdmin && (
-                <>
-                  {!isMobile && (
-                  <button type="button" className={effectiveSection === "crm" ? "btn small" : "btn secondary small"} onClick={() => changeSection("crm")}>
-                    Funil de vendas
-                  </button>
-                  )}
-                  <button type="button" className={effectiveSection === "orders" ? "btn small" : "btn secondary small"} onClick={() => changeSection("orders")}>
-                    Pedidos/Pix{pendingCounts.pix > 0 ? ` (${pendingCounts.pix})` : ""}
-                  </button>
-                </>
-              )}
-              <button type="button" className={effectiveSection === "reports" ? "btn small" : "btn secondary small"} onClick={() => changeSection("reports")}>
-                Denúncias{pendingCounts.reports > 0 ? ` (${pendingCounts.reports})` : ""}
-              </button>
-            </div>
-            <div className="admin-global-search">
-              <label className="sr-only" htmlFor="admin-global-search">Buscar na administração</label>
-              <input
-                id="admin-global-search"
-                value={globalQuery}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setGlobalQuery(value);
-                  setSearchOpen(true);
-                  if (value.trim().length < 2) {
-                    setSearchResults([]);
-                    setSearching(false);
-                    setSearchError("");
-                  }
-                }}
-                onFocus={() => setSearchOpen(true)}
-                placeholder={isAdmin ? "Buscar pessoa, pedido, programa ou produto..." : "Buscar publicação ou denúncia..."}
-                autoComplete="off"
-              />
-              {globalQuery && (
-                <button
-                  type="button"
-                  className="admin-search-clear"
-                  aria-label="Limpar busca"
-                  onClick={() => {
-                    setGlobalQuery("");
-                    setSearchResults([]);
-                    setSearchOpen(false);
-                  }}
-                >
-                  ×
-                </button>
-              )}
-              {searchOpen && globalQuery.trim().length >= 2 && (
-                <div className="admin-search-results" role="listbox" aria-label="Resultados da busca">
-                  {searching && <p className="muted small">Buscando na plataforma...</p>}
-                  {!searching && searchError && <p className="error small">{searchError}</p>}
-                  {!searching && !searchError && searchResults.length === 0 && (
-                    <p className="muted small">Nenhum resultado para “{globalQuery.trim()}”. O termo continua aplicado como filtro da seção atual.</p>
-                  )}
-                  {!searching && searchResults.map((result) => (
-                    <button
-                      key={`${result.kind}-${result.id}`}
-                      type="button"
-                      role="option"
-                      aria-selected="false"
-                      onClick={() => changeSection(result.section)}
-                    >
-                      <span className="badge">{result.kind}</span>
-                      <span className="grow">
-                        <strong>{result.title}</strong>
-                        <small>{result.subtitle}{result.created_at ? ` · ${timeAgo(result.created_at)}` : ""}</small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="admin-admin-chip">
-              <Avatar profile={me} />
-              <div>
-                <strong>@{me.username}</strong>
-                <span>{isAdmin ? "Admin" : "Moderador"}</span>
-              </div>
-            </div>
-            <Link className="btn admin-back-link" href="/#/inicio">← Voltar pra Movah</Link>
-            <button className="btn secondary small admin-signout-link" onClick={() => void signOut()}>Sair</button>
-          </div>
-        </header>
+          </section>
+        )}
 
         {(notice || error) && (
           <div className="admin-banners" aria-live="polite">
@@ -592,6 +654,87 @@ export default function AdminPage() {
           onOpenProfile={handleOpenProfile}
         />
       </main>
+
+      {isMobile && (
+        <nav className="admin-mobile-nav" aria-label="Navegação administrativa">
+          {primarySections.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={effectiveSection === item.id ? "active" : ""}
+              aria-current={effectiveSection === item.id ? "page" : undefined}
+              onClick={() => changeSection(item.id)}
+            >
+              <span className="admin-mobile-nav-icon">
+                <SectionIcon>{item.icon}</SectionIcon>
+                {navBadge(item.id)}
+              </span>
+              <span>{item.shortLabel}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className={!primaryIds.includes(effectiveSection) ? "active" : ""}
+            aria-label="Mais seções do Admin"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+          >
+            <span className="admin-mobile-nav-icon">
+              <svg className="admin-nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="19" cy="12" r="1.9" /></svg>
+              {morePending > 0 && <span className="badge green admin-nav-badge">{morePending > 99 ? "99+" : morePending}</span>}
+            </span>
+            <span>Mais</span>
+          </button>
+        </nav>
+      )}
+
+      {isMobile && menuOpen && (
+        <div className="admin-mobile-sheet-backdrop" role="presentation" onClick={() => setMenuOpen(false)}>
+          <section
+            className="admin-mobile-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu do Admin"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="admin-mobile-sheet-head">
+              <div className="row">
+                <Avatar profile={me} />
+                <div className="grow">
+                  <strong>@{me.username}</strong>
+                  <span className="muted small">{me.display_name} · {isAdmin ? "Admin" : "Moderador"}</span>
+                </div>
+              </div>
+              <button type="button" className="admin-mobile-icon-btn" aria-label="Fechar menu" onClick={() => setMenuOpen(false)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+              </button>
+            </div>
+            <nav className="admin-mobile-sheet-nav" aria-label="Todas as seções">
+              {visibleSections.map((item, index) => (
+                <div key={item.id}>
+                  {(index === 0 || visibleSections[index - 1].group !== item.group) && (
+                    <div className="admin-nav-group-title">{item.group}</div>
+                  )}
+                  <button
+                    type="button"
+                    className={effectiveSection === item.id ? "active" : ""}
+                    aria-current={effectiveSection === item.id ? "page" : undefined}
+                    onClick={() => changeSection(item.id)}
+                  >
+                    <SectionIcon>{item.icon}</SectionIcon>
+                    <span className="grow">{item.label}</span>
+                    {navBadge(item.id)}
+                  </button>
+                </div>
+              ))}
+            </nav>
+            <div className="admin-mobile-sheet-footer">
+              <Link className="btn" href="/#/inicio">← Voltar pra Movah</Link>
+              <button className="btn secondary" onClick={() => void signOut()}>Sair</button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
     </ConsentGate>
   );

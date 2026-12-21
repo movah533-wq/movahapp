@@ -7,7 +7,7 @@ import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, 
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
-import { AdminAdsAndLeads, AdminLeads } from "@/components/AdminSales";
+import { AdminAdsAndLeads } from "@/components/AdminSales";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
 import { logAdminAction } from "@/lib/admin";
@@ -816,7 +816,6 @@ export default function AdminPanel({
         <>
           <div className="row admin-orders-toolbar">
             <div className="grow">
-              <h2>{!isMobile && tab === "crm" ? "CRM / Funil comercial" : "Pedidos e Pix"}</h2>
               <p className="muted small">
                 {!isMobile && tab === "crm"
                   ? "Kanban de vendas do WhatsApp Business. Confirmar Pix continua exigindo conferir o dinheiro na conta."
@@ -843,7 +842,6 @@ export default function AdminPanel({
             </div>
             )}
           </div>
-          <AdminLeads globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
           <AdminOrders
             me={me}
             view={!isMobile && tab === "crm" ? "crm" : "orders"}
@@ -1715,7 +1713,6 @@ function AdminContent({
   return (
     <div className="list">
       <section className="card panel">
-        <h2>Conteúdo da plataforma</h2>
         <p className="muted">Publicações, vídeos curtos, stories e comentários recentes, com autor, edição e exclusão auditadas.</p>
         <div className="form-row">
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar texto ou @usuário" />
@@ -3055,7 +3052,6 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
       <section className="card panel">
         <div className="row" style={{ flexWrap: "wrap" }}>
           <div className="grow">
-            <h2>Programas</h2>
             <p className="muted small">Seus programas de videoaulas. Rascunho só você vê; publicado aparece para todo mundo.</p>
           </div>
           <button type="button" className="btn" disabled={busy} onClick={startNewProgram}>+ Novo programa</button>
@@ -4183,7 +4179,6 @@ function AdminProducts({
       <section className="card panel">
         <div className="row" style={{ flexWrap: "wrap" }}>
           <div className="grow">
-            <h2>Produtos da loja</h2>
             <p className="muted small">Rascunho só você vê; à venda aparece na loja para todo mundo.</p>
           </div>
           <button type="button" className="btn" disabled={busy} onClick={startNewProduct}>+ Novo produto</button>
