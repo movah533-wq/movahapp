@@ -3892,3 +3892,128 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
   background: linear-gradient(90deg, #7c3aed, #d946ef 55%, #f97316);
   transition: width .25s ease;
 }
+
+/* Admin no celular: contenção responsiva completa.
+   Causa do corte: grades de formulário em duas colunas (regra mobile
+   pensada pras medidas da evolução) + itens de grade/flex sem min-width: 0
+   faziam o card crescer além da tela e cortar a direita. Aqui o /admin
+   inteiro fica contido em 360/390/430px, sem scroll horizontal da página;
+   rolagem lateral só dentro de filtros, tabelas e Kanban, de forma óbvia. */
+@media (max-width: 900px) {
+  .admin-shell { max-width: 100%; overflow-x: clip; }
+  .admin-sidebar, .admin-main, .admin-topbar, .admin-panel-content {
+    min-width: 0; max-width: 100%;
+  }
+  .admin-main {
+    width: 100%;
+    padding: 1rem .8rem calc(9rem + env(safe-area-inset-bottom, 0px));
+  }
+  .admin-main > *,
+  .admin-panel-content > *,
+  .admin-dashboard, .admin-users-panel, .admin-audit-panel,
+  .admin-crm-panel, .admin-mobile-dashboard,
+  .admin-shell .card, .admin-shell .panel, .admin-shell section,
+  .admin-shell article, .admin-shell form, .admin-shell .list,
+  .admin-shell .list-item, .admin-drawer section, .admin-drawer article {
+    min-width: 0; max-width: 100%;
+  }
+  .admin-shell p, .admin-shell h1, .admin-shell h2, .admin-shell h3,
+  .admin-shell h4, .admin-shell span, .admin-shell strong,
+  .admin-shell small, .admin-shell label, .admin-shell code,
+  .admin-drawer p, .admin-drawer span, .admin-drawer strong,
+  .admin-drawer small, .admin-drawer label {
+    overflow-wrap: anywhere;
+  }
+  /* Formulários do Admin: uma coluna no celular, campo nunca vaza */
+  .admin-shell .form-row,
+  .admin-drawer .form-row,
+  .modal .form-row { grid-template-columns: minmax(0, 1fr); }
+  .admin-shell label, .admin-drawer label, .modal label { min-width: 0; }
+  .admin-shell input, .admin-shell textarea, .admin-shell select,
+  .admin-drawer input, .admin-drawer textarea, .admin-drawer select {
+    width: 100%; min-width: 0; max-width: 100%;
+  }
+  .admin-shell .checkbox { align-items: flex-start; }
+  .admin-shell .checkbox input { width: auto; flex: 0 0 auto; margin-top: .2rem; }
+  .admin-shell .panel { padding: 1rem; }
+  /* Linhas e botões quebram em vez de empurrar a tela */
+  .admin-shell .row, .admin-drawer .row { flex-wrap: wrap; min-width: 0; }
+  .admin-shell .row > *, .admin-drawer .row > * { min-width: 0; }
+  .admin-shell .row > .grow, .admin-drawer .row > .grow { flex: 1 1 160px; }
+  .admin-shell .list-item { flex-wrap: wrap; }
+  .admin-shell .list-item > * { min-width: 0; }
+  .admin-shell .btn, .admin-shell .icon-btn, .admin-shell .badge,
+  .admin-drawer .btn, .admin-drawer .badge {
+    max-width: 100%; white-space: normal; text-align: center;
+  }
+  .admin-banner { flex-wrap: wrap; }
+  .admin-banner > * { min-width: 0; }
+  /* Grades internas sempre dentro da tela */
+  .admin-shell .admin-grid { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+  .admin-shell .cards-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-kpi-grid, .admin-kpi-grid.compact,
+  .admin-mobile-stats, .admin-mobile-actions,
+  .admin-crm-summary, .admin-funnel-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-chart-grid, .admin-ranking-grid, .admin-alert-grid,
+  .admin-detail-grid, .admin-filter-grid,
+  .admin-audit-panel .admin-filter-grid, .admin-crm-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-content-card { grid-template-columns: minmax(0, 1fr); }
+  .admin-thumb { width: 100%; max-width: 100%; aspect-ratio: 16 / 10; }
+  .admin-thumb.small-thumb { width: 64px; aspect-ratio: 1; }
+  .admin-mobile-card { flex-wrap: wrap; }
+  .admin-mobile-amount { margin-left: auto; }
+  /* Filtros em pílulas: rolagem contida dentro do próprio filtro */
+  .admin-shell .tabs, .admin-shell .admin-tabs,
+  .admin-segment-row, .admin-quick-actions {
+    max-width: 100%; min-width: 0;
+    overflow-x: auto; flex-wrap: nowrap;
+    overscroll-behavior-x: contain; scrollbar-width: none;
+  }
+  .admin-shell .tabs::-webkit-scrollbar,
+  .admin-segment-row::-webkit-scrollbar,
+  .admin-quick-actions::-webkit-scrollbar { display: none; }
+  .admin-shell .tabs button, .admin-segment-row .btn,
+  .admin-quick-actions .btn { flex: 0 0 auto; }
+  /* Tabelas rolam dentro do card, sem estourar a página */
+  .admin-table-wrap { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+  .admin-panel-content table { display: table; max-width: none; }
+  .admin-table { min-width: 640px; }
+  .admin-crm-table { min-width: 920px; }
+  .admin-table-actions { min-width: 180px; }
+  .admin-kanban { max-width: 100%; margin-inline: 0; overscroll-behavior-x: contain; }
+  /* Topo do Admin contido, Voltar pra Movah visível */
+  .admin-topbar { flex-wrap: wrap; padding: .9rem; }
+  .admin-title-block { min-width: 0; max-width: 100%; flex: 1 1 100%; }
+  .admin-top-actions { width: 100%; min-width: 0; justify-content: flex-start; }
+  .admin-global-search { flex: 1 1 100%; min-width: 0; }
+  .admin-search-results { max-width: 100%; }
+  .admin-admin-chip { max-width: 100%; min-width: 0; }
+  .admin-admin-chip > div { min-width: 0; }
+  .admin-back-link, .admin-signout-link { flex: 1 1 auto; }
+  .admin-brand { grid-template-columns: 128px minmax(0, 1fr); }
+  .admin-brand > div { min-width: 0; }
+  /* Barra inferior do Admin contida na tela */
+  .admin-nav {
+    display: flex; max-width: calc(100vw - 1.2rem);
+    overflow-x: auto; overscroll-behavior-x: contain;
+  }
+  /* Drawer e modais em tela cheia contida */
+  .admin-drawer { width: 100vw; max-width: 100vw; padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px)); }
+  .admin-drawer-head { margin: -1rem -1rem 1rem; padding: 1rem 1rem .85rem; top: -1rem; }
+  .modal-backdrop { padding: .6rem; }
+  .modal { width: 100%; max-width: 100%; max-height: 94dvh; padding: 1rem; }
+  .admin-shell .media-picker, .admin-shell .media-picker-actions { min-width: 0; max-width: 100%; }
+}
+@media (max-width: 430px) {
+  .admin-main { padding-inline: .65rem; }
+  .admin-shell .panel { padding: .9rem; }
+  .admin-title-block h1 { font-size: 1.55rem; }
+  .admin-kpi, .admin-mobile-stat { padding: .8rem; min-height: 96px; }
+  .admin-mobile-stat strong { font-size: 1.7rem; }
+  .admin-mobile-stat strong.money { font-size: 1.25rem; }
+  .admin-shell .btn { padding-inline: .85rem; }
+}
