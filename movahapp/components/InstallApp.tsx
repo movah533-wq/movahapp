@@ -216,9 +216,19 @@ export function DownloadAppButton() {
 
   return (
     <div className="auth-download">
+      <div className="auth-download-head">
+        <span className="auth-download-tile" aria-hidden="true">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/movah-icon-v2.png" alt="" />
+        </span>
+        <span className="auth-download-copy">
+          <strong>Leve a Movah no celular</strong>
+          <span>Baixe o aplicativo ou continue online por aqui.</span>
+        </span>
+      </div>
       <button
         type="button"
-        className="btn secondary auth-download-btn"
+        className="btn auth-download-btn"
         disabled={busy}
         onClick={() => void onClick()}
       >
@@ -230,6 +240,157 @@ export function DownloadAppButton() {
   );
 }
 
+/**
+ * Celular desenhado em código com a cara da Movah: barra de cima, stories,
+ * publicação e menu de baixo. É ilustração da interface, sem pessoa nem
+ * número inventado.
+ */
+function PhoneMockup() {
+  return (
+    <div className="install-phone-stage" aria-hidden="true">
+      <div className="install-phone">
+        <div className="install-phone-notch" />
+        <div className="install-phone-screen">
+          <div className="mock-topbar">
+            <Icon name="menu" size={17} />
+            <span className="mock-brand">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/movah-icon-v2.png" alt="" />
+              movah
+            </span>
+            <span className="mock-topbar-icons">
+              <Icon name="message" size={16} />
+              <Icon name="bell" size={16} />
+            </span>
+          </div>
+
+          <div className="mock-stories">
+            <span className="mock-story yours"><i>+</i></span>
+            <span className="mock-story ring-a" />
+            <span className="mock-story ring-b" />
+            <span className="mock-story ring-c" />
+            <span className="mock-story ring-d" />
+          </div>
+
+          <div className="mock-post">
+            <div className="mock-post-head">
+              <span className="mock-avatar" />
+              <span className="mock-lines">
+                <i className="mock-line strong" />
+                <i className="mock-line short" />
+              </span>
+              <Icon name="more" size={16} />
+            </div>
+            <div className="mock-media">
+              <Icon name="dumbbell" size={54} />
+              <span className="mock-media-badge">
+                <Icon name="play" size={13} /> Vídeo curto
+              </span>
+            </div>
+            <div className="mock-actions">
+              <Icon name="heart" size={19} />
+              <Icon name="comment" size={19} />
+              <Icon name="share" size={18} />
+              <span className="mock-actions-end"><Icon name="bookmark" size={18} /></span>
+            </div>
+            <span className="mock-line wide" />
+            <span className="mock-line mid" />
+          </div>
+
+          <div className="mock-bottomnav">
+            <Icon name="home" size={19} />
+            <Icon name="compass" size={19} />
+            <span className="mock-create"><Icon name="plus" size={18} /></span>
+            <Icon name="reels" size={19} />
+            <span className="mock-avatar small" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SHOWCASE = [
+  {
+    icon: "home" as const,
+    title: "Feed e stories",
+    text: "Acompanhe quem treina com você e mostre o seu dia a dia.",
+    motif: "stories",
+  },
+  {
+    icon: "reels" as const,
+    title: "Vídeos curtos",
+    text: "Treinos, dicas e bastidores em vídeos rápidos de assistir.",
+    motif: "reels",
+  },
+  {
+    icon: "chart" as const,
+    title: "Evolução em linha do tempo",
+    text: "Fotos, pesos e medidas semana a semana — privados por padrão.",
+    motif: "timeline",
+  },
+  {
+    icon: "activity" as const,
+    title: "Saúde no dia a dia",
+    text: "Água, peso e IMC, vácuo e calorias explicados de um jeito simples.",
+    motif: "health",
+  },
+  {
+    icon: "dumbbell" as const,
+    title: "Programas de treino",
+    text: "Programas pra seguir no seu ritmo, direto no celular.",
+    motif: "programs",
+  },
+  {
+    icon: "shop" as const,
+    title: "Loja fitness",
+    text: "Suplementos e roupas de academia sem sair da Movah.",
+    motif: "shop",
+  },
+  {
+    icon: "message" as const,
+    title: "Mensagens",
+    text: "Converse com a comunidade, mande foto, vídeo e responda citando.",
+    motif: "messages",
+  },
+];
+
+function ShowcaseMotif({ motif }: { motif: string }) {
+  if (motif === "stories") {
+    return (
+      <span className="motif motif-stories" aria-hidden="true">
+        <i className="ring-a" /><i className="ring-b" /><i className="ring-c" /><i className="ring-d" />
+      </span>
+    );
+  }
+  if (motif === "timeline") {
+    return (
+      <span className="motif motif-timeline" aria-hidden="true">
+        <i /><i /><i /><i />
+      </span>
+    );
+  }
+  if (motif === "messages") {
+    return (
+      <span className="motif motif-messages" aria-hidden="true">
+        <i className="bubble left" /><i className="bubble right" />
+      </span>
+    );
+  }
+  if (motif === "health") {
+    return (
+      <span className="motif motif-health" aria-hidden="true">
+        <i /><i /><i /><i /><i />
+      </span>
+    );
+  }
+  return (
+    <span className={`motif motif-${motif}`} aria-hidden="true">
+      <i /><i /><i />
+    </span>
+  );
+}
+
 export default function InstallApp() {
   const {
     platform,
@@ -237,7 +398,6 @@ export default function InstallApp() {
     iosSafari,
     canInstall,
     installed,
-    promptWaited,
     install,
   } = useInstallState();
   const [guide, setGuide] = useState<"android" | "ios" | null>(null);
@@ -248,9 +408,7 @@ export default function InstallApp() {
 
   const activeGuide = guide ?? (platform === "ios" ? "ios" : "android");
   const alreadyApp = standalone || installed;
-  const manualStepsVisible =
-    !alreadyApp &&
-    (showSteps || activeGuide === "ios" || (promptWaited && !canInstall));
+  const manualStepsVisible = !alreadyApp && showSteps;
 
   function revealSteps() {
     setShowSteps(true);
@@ -296,25 +454,28 @@ export default function InstallApp() {
   }
 
   return (
-    <main className="install-wrap">
+    <main className="install-wrap landing">
       <div className="install-glow install-glow-one" aria-hidden="true" />
       <div className="install-glow install-glow-two" aria-hidden="true" />
 
+      <header className="landing-topbar">
+        <MovahLogo className="landing-topbar-logo" />
+        <nav className="landing-topbar-actions" aria-label="Entrar na Movah">
+          <Link className="landing-login-link" href="/login">Entrar</Link>
+          <Link className="landing-signup-btn" href="/cadastro">Cadastrar</Link>
+        </nav>
+      </header>
+
       <section className="install-hero">
         <div className="install-copy">
-          <MovahLogo className="install-logo" />
-          <p className="install-eyebrow">Aplicativo Movah</p>
-          <h1>Sua evolução, seus treinos e sua comunidade no celular.</h1>
+          
+          <h1>
+            Sua evolução, na palma da <span className="install-grad-text">mão</span>.
+          </h1>
           <p className="install-lead">
-            A Movah é a rede social fitness pra acompanhar sua evolução, treinar e
-            estar junto de quem também está em movimento.
+            A rede social fitness pra acompanhar sua evolução e treinar junto
+            de quem também está em movimento.
           </p>
-
-          <ul className="install-features" aria-label="O que você encontra na Movah">
-            <li><Icon name="chart" size={20} /><span><strong>Evolução</strong> em linha do tempo</span></li>
-            <li><Icon name="dumbbell" size={20} /><span><strong>Treinos</strong> e programas</span></li>
-            <li><Icon name="users" size={20} /><span><strong>Comunidade</strong> fitness</span></li>
-          </ul>
 
           {alreadyApp ? (
             <div className="install-actions">
@@ -334,38 +495,79 @@ export default function InstallApp() {
                 onClick={() => void onInstallClick()}
               >
                 <Icon name="download" size={23} />
-                {busy ? "Abrindo a instalação..." : "Instalar o app"}
+                {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
               </button>
-              <Link className="btn secondary install-secondary-btn" href="/">
-                Usar no navegador
+              <Link className="install-online-link" href="/login">
+                Prefere não baixar? Use online agora
               </Link>
             </div>
           )}
 
           {message && <p className="install-message" role="status">{message}</p>}
-
-          {!alreadyApp && (
-            <button type="button" className="install-share-link" onClick={() => void sharePage()}>
-              <Icon name="share" size={17} /> Compartilhar esta página
-            </button>
-          )}
         </div>
 
-        <div className="install-phone" aria-hidden="true">
-          <div className="install-phone-notch" />
-          <div className="install-phone-screen">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/movah-icon-v2.png" alt="" className="install-phone-icon" />
-            <strong>movah</strong>
-            <span className="install-phone-line wide" />
-            <span className="install-phone-line" />
-            <span className="install-phone-button">Entrar</span>
-            <span className="install-phone-dots"><i /><i /><i /></span>
-          </div>
-        </div>
+        <PhoneMockup />
       </section>
 
-      {!alreadyApp && (
+      <section className="landing-showcase" aria-labelledby="landing-showcase-title">
+        <div className="install-section-head">
+          <p className="install-eyebrow">Dentro da Movah</p>
+          <h2 id="landing-showcase-title">Tudo da sua jornada, num lugar só</h2>
+        </div>
+        <ul className="landing-showcase-grid">
+          {SHOWCASE.map((item) => (
+            <li key={item.title} className="landing-showcase-card">
+              <ShowcaseMotif motif={item.motif} />
+              <span className="landing-showcase-copy">
+                <strong><Icon name={item.icon} size={19} /> {item.title}</strong>
+                <span>{item.text}</span>
+              </span>
+            </li>
+          ))}
+          <li className="landing-showcase-card landing-showcase-cta">
+            <span className="landing-showcase-copy">
+              <strong>Pronto pra começar?</strong>
+              <span>Baixe o aplicativo e entre pra comunidade.</span>
+            </span>
+            {!alreadyApp ? (
+              <button
+                type="button"
+                className="btn install-main-btn"
+                disabled={busy}
+                onClick={() => void onInstallClick()}
+              >
+                <Icon name="download" size={21} />
+                {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+              </button>
+            ) : (
+              <Link className="btn install-main-btn" href="/">Abrir a Movah</Link>
+            )}
+          </li>
+        </ul>
+
+        {!alreadyApp && (
+          <div className="install-final-cta">
+            <p className="landing-final-phrase">Sua evolução merece companhia.</p>
+            <button
+              type="button"
+              className="btn install-main-btn"
+              disabled={busy}
+              onClick={() => void onInstallClick()}
+            >
+              <Icon name="download" size={23} />
+              {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+            </button>
+            <Link className="install-online-link" href="/login">
+              Prefere não baixar? Use online agora
+            </Link>
+            <button type="button" className="install-share-link" onClick={() => void sharePage()}>
+              <Icon name="share" size={16} /> Compartilhar com alguém
+            </button>
+          </div>
+        )}
+      </section>
+
+      {!alreadyApp && showSteps && (
         <section className="install-guide card" ref={stepsRef} aria-labelledby="install-guide-title">
           <div className="install-guide-head">
             <div>
@@ -435,7 +637,7 @@ export default function InstallApp() {
             )
           ) : (
             <p className="install-guide-ready">
-              Toque em <strong>Instalar o app</strong> aqui em cima e confirme. Em poucos
+              Toque em <strong>Baixar o aplicativo</strong> aqui em cima e confirme. Em poucos
               segundos a Movah fica na sua tela inicial.
             </p>
           )}

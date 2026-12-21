@@ -1,6 +1,7 @@
 "use client";
 
 import MovahLogo from "@/components/MovahLogo";
+import InstallApp from "@/components/InstallApp";
 import ConsentGate from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import Onboarding from "@/components/Onboarding";
@@ -219,6 +220,7 @@ function SectionError({ message, onRetry }: { message: string; onRetry: () => vo
 export default function SocialApp() {
   const router = useRouter();
   const [me, setMe] = useState<Profile | null>(null);
+  const [showLanding, setShowLanding] = useState(false);
   const [view, setView] = useState<View>("feed");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -447,7 +449,16 @@ export default function SocialApp() {
         const user = sessionData.session?.user;
         if (!user) {
           // Link compartilhado preservado: entra e cai no destino.
-          router.replace(loginUrlWithNext(currentSharedNext()));
+          // Sem destino, quem abre sem estar logado vê a página de
+          // apresentação da Movah, com baixar, entrar e cadastrar.
+          if (currentSharedNext() !== "/") {
+            router.replace(loginUrlWithNext(currentSharedNext()));
+            return;
+          }
+          if (!cancelled) {
+            setShowLanding(true);
+            setLoading(false);
+          }
           return;
         }
         let profile = await getProfile(user.id);
@@ -861,6 +872,7 @@ export default function SocialApp() {
   }
 
   if (loading) return <main className="auth-wrap"><Loading text="Carregando a Movah..." /></main>;
+  if (showLanding && !me) return <InstallApp />;
   if (!me) {
     return (
       <main className="auth-wrap">
@@ -1025,7 +1037,7 @@ export default function SocialApp() {
             Você está sem internet. O que você escrever fica guardado aqui — quando a conexão voltar, tente de novo.
           </div>
         )}
-        <PwaSetup onNotice={setNotice} />
+        <PwaSetup onNotice={setNotice} hideInstallCard={view === "messages" || view === "create" || view === "reels"} />
 
         {error && <div className="toast toast-error" role="alert">{error}</div>}
         {notice && <div className="toast" role="status">{notice}</div>}

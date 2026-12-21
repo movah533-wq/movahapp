@@ -51,9 +51,10 @@ function useDesktopLike(): boolean {
  * versão nova sem prender a pessoa na antiga e convida a instalar o app
  * depois do login — com instrução do iPhone, onde não há botão automático.
  */
-export default function PwaSetup({ onNotice }: { onNotice: (message: string) => void }) {
+export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNotice: (message: string) => void; hideInstallCard?: boolean }) {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosHelp, setShowIosHelp] = useState(false);
+  const [iosStepsOpen, setIosStepsOpen] = useState(false);
   const [updateReady, setUpdateReady] = useState<ServiceWorker | null>(null);
   const [dismissed, setDismissed] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -165,28 +166,48 @@ export default function PwaSetup({ onNotice }: { onNotice: (message: string) => 
           </button>
         </div>
       )}
-      {!dismissed && (installEvent || showIosHelp) && (
-        <section className="card panel pwa-install" aria-label="Instalar a Movah">
-          <div className="grow">
-            <strong>Instale a Movah no aparelho</strong>
-            {showIosHelp && !installEvent ? (
-              <p className="muted small">
-                No iPhone: toque em <strong>Compartilhar</strong> no Safari e depois em{" "}
-                <strong>“Adicionar à Tela de Início”</strong>. A Movah abre em tela toda, como aplicativo.
-              </p>
-            ) : (
-              <p className="muted small">Abre em tela toda, como aplicativo, direto da tela inicial.</p>
-            )}
-          </div>
-          {installEvent && (
-            <button type="button" className="btn small" onClick={() => void install()}>
-              <Icon name="download" size={17} />Instalar
-            </button>
-          )}
-          <button type="button" className="btn secondary small" onClick={dismissInstall}>
-            Agora não
+      {!dismissed && !hideInstallCard && (
+        <aside className="install-float-card" aria-label="Baixar o aplicativo da Movah">
+          <button
+            type="button"
+            className="install-float-close"
+            aria-label="Fechar convite para baixar o aplicativo"
+            onClick={dismissInstall}
+          >
+            <Icon name="close" size={16} />
           </button>
-        </section>
+          <span className="install-float-tile" aria-hidden="true">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/movah-icon-v2.png" alt="" />
+          </span>
+          <span className="install-float-copy">
+            <strong>Baixe o aplicativo da Movah</strong>
+            <span>Tela toda e avisos no celular, direto da tela inicial.</span>
+            {iosStepsOpen && (
+              <span className="install-float-steps">
+                No Safari, toque em <strong>Compartilhar</strong> e depois em{" "}
+                <strong>“Adicionar à Tela de Início”</strong>.
+              </span>
+            )}
+          </span>
+          {installEvent ? (
+            <button type="button" className="btn small install-float-btn" onClick={() => void install()}>
+              <Icon name="download" size={16} />Instalar
+            </button>
+          ) : showIosHelp ? (
+            <button
+              type="button"
+              className="btn small install-float-btn"
+              onClick={() => setIosStepsOpen((open) => !open)}
+            >
+              <Icon name="download" size={16} />Instalar
+            </button>
+          ) : (
+            <a className="btn small install-float-btn" href="/instalar">
+              <Icon name="download" size={16} />Instalar
+            </a>
+          )}
+        </aside>
       )}
     </>
   );
