@@ -199,8 +199,9 @@ export function MediaOptimizeProgress({
 }
 
 /**
- * Animação de carregamento da Movah: anel em degradê girando em volta
- * do M, pulsando de leve. Só o M, sem letras.
+ * Animação de carregamento da Movah: só o M parado e o brilho em
+ * degradê correndo pela moldura colorida do ícone, como uma barrinha
+ * de progresso andando pela borda. Diferente da abertura, sem letras.
  * Leve (só CSS) e respeita quem prefere menos movimento.
  */
 export function MovahLoader({ small = false }: { small?: boolean }) {
@@ -217,7 +218,21 @@ export function MovahLoader({ small = false }: { small?: boolean }) {
               <stop offset="100%" stopColor="#ff6a00" />
             </linearGradient>
           </defs>
-          <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke={`url(#${grad})`} strokeWidth="4" />
+          <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke={`url(#${grad})`} strokeWidth="4" opacity="0.35" />
+          <rect
+            className="movah-loader-runner"
+            x="7"
+            y="7"
+            width="86"
+            height="86"
+            rx="24"
+            fill="none"
+            stroke={`url(#${grad})`}
+            strokeWidth="6"
+            strokeLinecap="round"
+            pathLength="100"
+            strokeDasharray="30 70"
+          />
           <path
             d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
             fill={`url(#${grad})`}

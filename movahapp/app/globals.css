@@ -5624,8 +5624,9 @@ button.health-tool-card:active { transform: scale(.99); }
   .landing-topbar-logo { width: min(150px, 42vw); }
 }
 
-/* ===== Carregamento da Movah: anel em degradê girando em volta do M
-   pulsando, sem letras. Só aparece se o
+/* ===== Carregamento da Movah: só o M parado e o brilho em degradê
+   correndo pela moldura colorida do ícone, como progresso andando
+   pela borda. Diferente da abertura, sem letras. Só aparece se o
    carregamento passar de um instante, pra não piscar à toa. */
 .movah-loading {
   display: grid; justify-items: center; gap: .8rem;
@@ -5638,28 +5639,65 @@ button.health-tool-card:active { transform: scale(.99); }
 .movah-loader-mark {
   position: relative; width: 54px; height: 54px; flex: 0 0 auto;
   display: grid; place-items: center;
-  animation: movah-loader-pulse 1.4s ease-in-out infinite;
 }
-.movah-loader-mark svg { width: 42px; height: 42px; display: block; }
-.movah-loader-mark::before {
-  content: ""; position: absolute; inset: 0; border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 18%, #7c00ff 38%, #ec008c 62%, #ff6a00 82%, transparent 100%);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  animation: movah-loader-spin 1.1s linear infinite;
+.movah-loader-mark svg {
+  width: 54px; height: 54px; display: block; overflow: visible;
+  filter: drop-shadow(0 0 10px rgba(236, 0, 140, .45));
 }
-@keyframes movah-loader-spin { to { transform: rotate(360deg); } }
-@keyframes movah-loader-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.07); }
+/* Trecho aceso da moldura correndo ao redor do quadrado do ícone. */
+.movah-loader-runner {
+  animation: movah-loader-run 1.15s linear infinite;
+}
+@keyframes movah-loader-run {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -100; }
 }
 .movah-loader.small .movah-loader-mark { width: 24px; height: 24px; }
-.movah-loader.small .movah-loader-mark svg { width: 18px; height: 18px; }
-.movah-loader.small .movah-loader-mark::before {
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+.movah-loader.small .movah-loader-mark svg {
+  width: 24px; height: 24px;
+  filter: drop-shadow(0 0 5px rgba(236, 0, 140, .45));
 }
 @media (prefers-reduced-motion: reduce) {
   .movah-loading { animation: none; opacity: 1; }
-  .movah-loader-mark, .movah-loader-mark::before { animation: none; }
+  .movah-loader-runner { animation: none; }
+}
+
+/* ===== Respiro do topo: câmera dentro da tela (furo/notch) não pode
+   tampar o M nem os ícones. Além da área segura do aparelho, um
+   espacinho extra no celular; telas cheias seguem o mesmo padrão. */
+@media (max-width: 1024px) {
+  :root { --top-breath: .9rem; }
+  html { scroll-padding-top: calc(var(--mobile-topbar-h) + var(--safe-top) + var(--top-breath) + 16px); }
+  .shell {
+    padding-top: calc(var(--mobile-topbar-h) + var(--safe-top) + var(--top-breath) + 18px);
+  }
+  .topbar {
+    min-height: calc(var(--mobile-topbar-h) + var(--safe-top) + var(--top-breath));
+    padding-top: calc(var(--safe-top) + var(--top-breath) + .3rem);
+  }
+  .topbar .brand-logo-button {
+    top: calc(50% + (var(--safe-top) + var(--top-breath)) / 2);
+  }
+  .reels-shell, .reels-state {
+    height: calc(100dvh - var(--mobile-topbar-h) - var(--mobile-nav-h) - var(--safe-top) - var(--top-breath) - var(--safe-bottom) - 52px);
+  }
+  .story-top { padding-top: calc(var(--safe-top) + var(--top-breath) + .6rem); }
+  .camera-head { top: calc(.6rem + var(--safe-top) + var(--top-breath)); }
+  .create-details-head { padding-top: calc(.6rem + var(--safe-top) + var(--top-breath)); }
+  .follow-screen-head { padding-top: calc(.8rem + var(--safe-top) + var(--top-breath)); }
+  .chat-head {
+    min-height: calc(66px + var(--safe-top) + var(--top-breath));
+    padding-top: calc(.55rem + var(--safe-top) + var(--top-breath));
+  }
+  .drawer { padding-top: calc(1rem + var(--safe-top) + var(--top-breath)); }
+  .modal-backdrop { padding-top: calc(1rem + var(--safe-top) + var(--top-breath)); }
+  .admin-topbar { padding-top: calc(.9rem + var(--safe-top) + var(--top-breath)); }
+}
+@media (min-width: 761px) and (max-width: 1024px) {
+  .messages-layout {
+    height: calc(100dvh - var(--mobile-topbar-h) - var(--mobile-nav-h) - var(--safe-top) - var(--top-breath) - var(--safe-bottom) - 52px);
+  }
+}
+@media (max-width: 760px) {
+  .messages-layout { height: calc(100dvh - 10.1rem - var(--top-breath)); }
 }
