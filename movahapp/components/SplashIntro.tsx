@@ -123,7 +123,76 @@ export default function SplashIntro() {
     navType = window.performance.navigation.type === 1 ? "reload"
       : window.performance.navigation.type === 2 ? "back_forward" : "navigate";
   }
-  if (navType === "reload") {
+  // Marca persistente de "o app estava vivo": enquanto a Movah está
+  // aberta e visível, ela anota o horário a cada poucos segundos. No PWA instalado, puxar pra atualizar pode
+  // reiniciar a tela e perder a marca de sessão, parecendo abertura
+  // nova — mas o horário anotado continua lá. Se o app estava vivo
+  // segundos atrás, isto é atualização, não abertura. A abertura de
+  // verdade só volta depois de o app ficar fechado um tempo.
+  var aliveAt = 0;
+  try { aliveAt = Number(window.localStorage.getItem("movah-alive-at")) || 0; } catch (e) {}
+  var aliveAge = aliveAt ? Date.now() - aliveAt : Infinity;
+  function beat() {
+    if (document.visibilityState === "hidden" && beat.skipHidden) return;
+    try { window.localStorage.setItem("movah-alive-at", String(Date.now())); } catch (e) {}
+  }
+  beat.skipHidden = true;
+  beat();
+  window.setInterval(beat, 4000);
+  // Som curto de "acabou de fechar": descida suave, par do som de
+  // abertura, quando o app sai de cena (fecha, troca de app, bloqueia
+  // a tela). Não toca ao atualizar a tela, porque aí a tela continua
+  // visível. Limite honesto: se a pessoa matar o app de verdade, o
+  // aparelho pode cortar o som — só o teste no celular confirma.
+  var closeSoundsOff = false;
+  try { closeSoundsOff = window.localStorage.getItem("movah-notification-sounds") === "off"; } catch (e) {}
+  var closeCtx = null;
+  function armCloseSound() {
+    if (closeCtx || closeSoundsOff) return;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) { closeCtx = new Ctx(); if (closeCtx.state === "suspended") closeCtx.resume().catch(function () {}); }
+    } catch (e) {}
+  }
+  window.addEventListener("pointerdown", armCloseSound);
+  var closePlayed = false;
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") { closePlayed = false; return; }
+    if (closePlayed || closeSoundsOff) return;
+    closePlayed = true;
+    try {
+      armCloseSound();
+      if (!closeCtx) return;
+      if (closeCtx.state === "suspended") closeCtx.resume().catch(function () {});
+      var start = closeCtx.currentTime + 0.01;
+      var master = closeCtx.createGain();
+      master.gain.value = 0.55;
+      master.connect(closeCtx.destination);
+      // Descida suave: espelho da subida da abertura, mais curta.
+      [[783.99, 0], [659.25, 0.13], [523.25, 0.26], [392, 0.4]].forEach(function (note, index) {
+        var at = start + note[1];
+        var duration = index === 3 ? 0.45 : 0.26;
+        [["sine", 0.42], ["triangle", 0.2]].forEach(function (part) {
+          var osc = closeCtx.createOscillator();
+          var gain = closeCtx.createGain();
+          osc.type = part[0];
+          osc.frequency.value = note[0];
+          gain.gain.setValueAtTime(0, at);
+          gain.gain.linearRampToValueAtTime(part[1], at + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
+          osc.connect(gain).connect(master);
+          osc.start(at);
+          osc.stop(at + duration + 0.05);
+        });
+      });
+    } catch (e) {}
+  });
+  var sessionSeen = false;
+  try { sessionSeen = window.sessionStorage.getItem("movah-splash-seen") === "1"; } catch (e) {}
+  var wasJustAlive = aliveAge < 45000;
+  var isRefresh = navType === "reload" ||
+    (window.location.pathname === "/" && wasJustAlive && !sessionSeen && navType !== "back_forward");
+  if (isRefresh) {
     splash.remove();
     try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
     if (!refresh) return;
@@ -145,9 +214,7 @@ export default function SplashIntro() {
     return;
   }
   if (refresh) refresh.remove();
-  var seen = false;
-  try { seen = window.sessionStorage.getItem("movah-splash-seen") === "1"; } catch (e) {}
-  if (window.location.pathname !== "/" || seen || navType === "back_forward") { splash.remove(); return; }
+  if (window.location.pathname !== "/" || sessionSeen || wasJustAlive || navType === "back_forward") { splash.remove(); return; }
   try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
 
   var soundsOff = false;

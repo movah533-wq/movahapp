@@ -5667,8 +5667,9 @@ button.health-tool-card:active { transform: scale(.99); }
 .refresh-loading {
   position: fixed; inset: 0; z-index: 9999;
   display: grid; place-items: center;
-  /* Sem bloco/card de fundo: só o M centralizado sobre a tela. */
-  background: #050308;
+  /* Sem bloco/card de fundo: só o M centralizado flutuando sobre a tela. */
+  background: transparent;
+  pointer-events: none;
 }
 .refresh-loading[hidden] { display: none; }
 .refresh-loading .movah-loader-mark { width: 128px; height: 128px; }
