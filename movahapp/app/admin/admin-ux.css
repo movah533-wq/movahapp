@@ -329,3 +329,55 @@ button.admin-ux-step { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .admin-shell { transition: none; }
 }
+
+/* ===== Submenus de Pedidos e Pix =====
+   Configurações (Pix/WhatsApp, frete/prazos, identidade/lei) moram
+   em submenus no menu lateral, fora da lista de pedidos. */
+.admin-submenu {
+  display: grid; gap: .18rem;
+  margin: .15rem 0 .45rem 1.55rem; padding-left: .8rem;
+  border-left: 2px solid rgba(216,180,254,.22);
+}
+.admin-submenu button {
+  width: 100%; min-height: 44px;
+  display: flex; align-items: center; gap: .6rem;
+  padding: .5rem .75rem; border: 1px solid transparent; border-radius: 12px;
+  background: transparent; color: var(--muted, #b8a9cc);
+  font: inherit; font-size: .92rem; font-weight: 800; text-align: left; cursor: pointer;
+}
+.admin-submenu button:hover { color: #fff; background: rgba(255,255,255,.055); }
+.admin-submenu button.active {
+  color: #fff; border-color: rgba(217,70,239,.4);
+  background: linear-gradient(90deg, rgba(124,58,237,.38), rgba(217,70,239,.24), rgba(249,115,22,.2));
+}
+.admin-submenu-drawer { margin-left: 1.2rem; }
+.admin-submenu-drawer button { min-height: 50px; font-size: .98rem; }
+
+/* Mesmos submenus no topo do conteúdo: com a lateral recolhida ou
+   no celular, a configuração continua a um toque, sem se misturar. */
+.admin-orders-subnav {
+  display: flex; flex-wrap: wrap; gap: .5rem;
+}
+.admin-orders-subnav button {
+  position: relative;
+  min-height: 48px; padding: .6rem 1.05rem;
+  border: 1px solid rgba(216,180,254,.25); border-radius: 999px;
+  background: #150826; color: var(--muted, #b8a9cc);
+  font: inherit; font-weight: 900; cursor: pointer;
+}
+.admin-orders-subnav button:hover { color: #fff; }
+.admin-orders-subnav button.active {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(90deg, #7c3aed, #d946ef 52%, #f97316);
+}
+.admin-submenu-alert {
+  display: inline-grid; place-items: center;
+  width: 20px; height: 20px; margin-left: .45rem;
+  border-radius: 50%; background: #f59e0b; color: #1a0b30;
+  font-size: .78rem; font-weight: 950; vertical-align: middle;
+}
+@media (max-width: 900px) {
+  .admin-orders-subnav { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .3rem; scrollbar-width: none; }
+  .admin-orders-subnav::-webkit-scrollbar { display: none; }
+  .admin-orders-subnav button { flex: 0 0 auto; }
+}

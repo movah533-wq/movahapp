@@ -106,6 +106,15 @@ function adminUxPriceLabel(value: string): string {
 
 export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit";
 
+/** Submenus dentro de Pedidos e Pix: configurações fora da lista de pedidos. */
+export type OrdersSubmenu = "pedidos" | "pix" | "frete" | "lei";
+export const ORDERS_SUBMENUS: Array<{ id: OrdersSubmenu; label: string; description: string }> = [
+  { id: "pedidos", label: "Pedidos e solicitações", description: "Solicitações aguardando Pix e pedidos, com confirmação depois de conferir na conta." },
+  { id: "pix", label: "Pix manual e WhatsApp", description: "WhatsApp de vendas, nome do recebedor do Pix e instruções para quem compra." },
+  { id: "frete", label: "Frete e prazos", description: "Regra de frete da loja e prazos de preparação e entrega mostrados ao comprador." },
+  { id: "lei", label: "Identidade do vendedor e lei", description: "Quem vende na Movah e o canal do encarregado de dados (DPO), como pede a lei." },
+];
+
 function errorMessage(err: unknown): string {
   return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
 }
@@ -128,6 +137,8 @@ function useIsMobileAdmin(): boolean {
 export default function AdminPanel({
   me,
   section,
+  ordersSubmenu = "pedidos",
+  onOpenOrdersSubmenu,
   onSectionChange,
   globalQuery,
   onNotice,
@@ -136,6 +147,8 @@ export default function AdminPanel({
 }: {
   me: Profile;
   section: AdminSection;
+  ordersSubmenu?: OrdersSubmenu;
+  onOpenOrdersSubmenu?: (submenu: OrdersSubmenu) => void;
   onSectionChange: (section: AdminSection) => void;
   globalQuery: string;
   onNotice: (m: string) => void;
@@ -627,7 +640,7 @@ export default function AdminPanel({
           Sem esse nome cadastrado, novas solicitações não são criadas, porque o
           comprador precisa conferir no banco quem recebe antes de pagar
           (aviso anti-golpe). Cadastre em Pedidos e Pix para reativar.{" "}
-          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => setTab("orders")}>
+          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => onOpenOrdersSubmenu ? onOpenOrdersSubmenu("pix") : setTab("orders")}>
             Configurar recebedor do Pix
           </button>
         </div>
@@ -651,8 +664,8 @@ export default function AdminPanel({
           <strong>Identidade do vendedor incompleta (lei):</strong>{" "}
           falta preencher {missingLegalIdentityFields(legalIdentityFromSettings(salesSettings)).join(", ")}.
           Esses dados aparecem nos Termos, na Privacidade e na loja.{" "}
-          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => setTab("orders")}>
-            Preencher em Pedidos e Pix
+          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => onOpenOrdersSubmenu ? onOpenOrdersSubmenu("lei") : setTab("orders")}>
+            Preencher identidade e lei
           </button>
         </div>
       )}
@@ -836,13 +849,15 @@ export default function AdminPanel({
                 className={tab === "orders" ? "btn small" : "btn secondary small"}
                 onClick={() => setTab("orders")}
               >
-                Lista e configuração
+                Pedidos e configurações
               </button>
               <button className="btn secondary small" onClick={exportOrdersCsv}>Exportar planilha</button>
             </div>
             )}
           </div>
           <AdminOrders
+            submenu={ordersSubmenu}
+            onSubmenuChange={(sub) => onOpenOrdersSubmenu ? onOpenOrdersSubmenu(sub) : setTab("orders")}
             me={me}
             view={!isMobile && tab === "crm" ? "crm" : "orders"}
             globalQuery={globalQuery}
@@ -1838,8 +1853,11 @@ function AdminContent({
 }
 
 function AdminOrders({
+  submenu = "pedidos", onSubmenuChange,
   me, view, globalQuery, orders, payments, settings, reload, onNavigate, onNotice, onError,
 }: {
+  submenu?: OrdersSubmenu;
+  onSubmenuChange?: (submenu: OrdersSubmenu) => void;
   me: Profile;
   view: "crm" | "orders";
   globalQuery: string;
@@ -2462,7 +2480,7 @@ function AdminOrders({
               ? "Vendas pausadas: falta cadastrar o nome do recebedor do Pix em Pedidos e Pix. Solicitações pendentes continuam no funil."
               : "As vendas pelo WhatsApp ainda não estão ativadas. Cadastre seu número do WhatsApp Business (55 + DDD) e o recebedor do Pix em Pedidos e Pix para novos cards entrarem no funil."}
             <div className="row" style={{ marginTop: ".75rem" }}>
-              <button type="button" className="btn small" onClick={() => onNavigate("orders")}>
+              <button type="button" className="btn small" onClick={() => onSubmenuChange ? onSubmenuChange("pix") : onNavigate("orders")}>
                 Configurar WhatsApp de vendas
               </button>
             </div>
@@ -2486,14 +2504,51 @@ function AdminOrders({
     );
   }
 
+  const missingLegal = missingLegalIdentityFields(legalIdentityFromSettings(settings));
+  const missingPixRecipient = !settings?.pix_recipient_name?.trim();
+
   return (
     <div className="list">
+      <nav className="admin-orders-subnav" aria-label="Submenus de Pedidos e Pix">
+        {ORDERS_SUBMENUS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={submenu === item.id ? "active" : ""}
+            aria-current={submenu === item.id ? "page" : undefined}
+            onClick={() => onSubmenuChange?.(item.id)}
+          >
+            {item.label}
+            {item.id === "pix" && missingPixRecipient && <span className="admin-submenu-alert" aria-label="Falta o nome do recebedor do Pix">!</span>}
+            {item.id === "lei" && missingLegal.length > 0 && <span className="admin-submenu-alert" aria-label="Identidade do vendedor incompleta">!</span>}
+          </button>
+        ))}
+      </nav>
+
+      {submenu === "pedidos" && (missingPixRecipient || missingLegal.length > 0) && (
+        <div className="notice" role="alert">
+          {missingPixRecipient && (
+            <p style={{ margin: "0 0 .5rem" }}>
+              <strong>Vendas pausadas: falta o nome do recebedor do Pix.</strong>{" "}
+              <button type="button" className="btn small" onClick={() => onSubmenuChange?.("pix")}>Configurar agora</button>
+            </p>
+          )}
+          {missingLegal.length > 0 && (
+            <p style={{ margin: 0 }}>
+              <strong>Identidade do vendedor incompleta (lei):</strong> falta {missingLegal.join(", ")}.{" "}
+              <button type="button" className="btn small" onClick={() => onSubmenuChange?.("lei")}>Preencher agora</button>
+            </p>
+          )}
+        </div>
+      )}
+
+      {(submenu === "pix" || submenu === "frete") && (
       <section className="card panel">
-        <h2>Vendas pelo WhatsApp (Pix manual)</h2>
+        <h2>{submenu === "pix" ? "Pix manual e WhatsApp de vendas" : "Frete e prazos"}</h2>
         <p className="muted">
-          Cadastre o número de vendas da Movah com DDI e DDD. Sem número ativado,
-          a interface avisa que as vendas ainda não foram ativadas e nenhum botão
-          de compra quebrado aparece.
+          {submenu === "pix"
+            ? "Cadastre o número de vendas da Movah com DDI e DDD e o nome de quem recebe o Pix. Sem isso ativado, nenhum botão de compra quebrado aparece para o comprador."
+            : "Como o frete da loja é cobrado e os prazos que o comprador vê antes de pagar."}
         </p>
         {!settings && (
           <div className="notice" style={{ marginBottom: "1rem" }}>
@@ -2501,6 +2556,7 @@ function AdminOrders({
           </div>
         )}
         <form className="form" onSubmit={saveSettings}>
+          {submenu === "pix" && (<>
           <div className="form-row">
             <label>Número de WhatsApp de vendas (DDI 55 + DDD + número)
               <input
@@ -2541,6 +2597,8 @@ function AdminOrders({
               <strong>Sem este nome as vendas não ativam</strong> (novas solicitações ficam pausadas).
             </span>
           </label>
+          </>)}
+          {submenu === "frete" && (<>
           <div className="form-row">
             <label>Regra de frete da loja
               <select
@@ -2580,6 +2638,8 @@ function AdminOrders({
               />
             </label>
           </div>
+          </>)}
+          {submenu === "pix" && (<>
           <label>Limite de solicitações aguardando Pix por pessoa
             <input
               type="number"
@@ -2610,9 +2670,10 @@ function AdminOrders({
             />
             Ativar vendas pelo WhatsApp
           </label>
+          </>)}
           <div className="row">
             <button className="btn" disabled={busy}>
-              {busy ? "Salvando..." : "Salvar configuração de vendas"}
+              {busy ? "Salvando..." : submenu === "frete" ? "Salvar frete e prazos" : "Salvar Pix e WhatsApp"}
             </button>
             <span className={`badge ${isWhatsappSalesActive(settings) ? "green" : ""}`}>
               {isWhatsappSalesActive(settings) ? "Vendas ativadas" : "Vendas não ativadas"}
@@ -2620,7 +2681,9 @@ function AdminOrders({
           </div>
         </form>
       </section>
+      )}
 
+      {submenu === "lei" && (
       <section className="card panel">
         <h2>Identidade do vendedor e privacidade (lei)</h2>
         <p className="muted">
@@ -2687,7 +2750,9 @@ function AdminOrders({
           </div>
         </form>
       </section>
+      )}
 
+      {submenu === "pedidos" && (<>
       <section className="card panel">
         <h2>Solicitações e pedidos Pix manual</h2>
         <div className="notice">
@@ -2829,6 +2894,7 @@ function AdminOrders({
           ))}
         </div>
       </section>
+      </>)}
 
       {orderModal}
     </div>

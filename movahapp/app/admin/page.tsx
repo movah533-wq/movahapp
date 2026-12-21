@@ -4,7 +4,7 @@ import MovahLogo from "@/components/MovahLogo";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import AdminPanel, { type AdminSection } from "@/components/AdminPanel";
+import AdminPanel, { ORDERS_SUBMENUS, type AdminSection, type OrdersSubmenu } from "@/components/AdminPanel";
 import ConsentGate from "@/components/ConsentGate";
 import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
@@ -178,6 +178,7 @@ export default function AdminPage() {
   const [me, setMe] = useState<Profile | null>(null);
   const [denied, setDenied] = useState("");
   const [section, setSection] = useState<AdminSection>("dashboard");
+  const [ordersSubmenu, setOrdersSubmenu] = useState<OrdersSubmenu>("pedidos");
   const [globalQuery, setGlobalQuery] = useState("");
   const [searchResults, setSearchResults] = useState<AdminGlobalSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -222,14 +223,17 @@ export default function AdminPage() {
     [isAdmin, isMobile],
   );
 
-  const changeSection = useCallback((next: AdminSection) => {
+  const changeSection = useCallback((next: AdminSection, submenu: OrdersSubmenu = "pedidos") => {
     setSection(next);
+    if (next === "orders") setOrdersSubmenu(submenu);
     setSearchOpen(false);
     setMenuOpen(false);
     setMobileSearchOpen(false);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("section", next);
+      if (next === "orders" && submenu !== "pedidos") url.searchParams.set("sub", submenu);
+      else url.searchParams.delete("sub");
       // Navegação comum não é pedido de cadastro novo.
       url.searchParams.delete("novo");
       window.history.replaceState(null, "", url);
@@ -293,6 +297,10 @@ export default function AdminPage() {
             ? "dashboard"
             : "content";
         setSection(initial);
+        const requestedSub = new URLSearchParams(window.location.search).get("sub") as OrdersSubmenu | null;
+        if (initial === "orders" && requestedSub && ORDERS_SUBMENUS.some((item) => item.id === requestedSub)) {
+          setOrdersSubmenu(requestedSub);
+        }
       } catch (err) {
         if (!cancelled) setDenied(errorMessage(err));
       } finally {
@@ -307,6 +315,9 @@ export default function AdminPage() {
   // efetiva cai na lista de Pedidos e Pix e a URL acompanha.
   const effectiveSection: AdminSection = isMobile && section === "crm" ? "orders" : section;
   const currentSection = visibleSections.find((item) => item.id === effectiveSection) ?? visibleSections[0];
+  const currentSubmenu = effectiveSection === "orders"
+    ? ORDERS_SUBMENUS.find((item) => item.id === ordersSubmenu)
+    : undefined;
   useEffect(() => {
     if (effectiveSection === section) return;
     const url = new URL(window.location.href);
@@ -509,6 +520,23 @@ export default function AdminPage() {
     </div>
   );
 
+  const ordersSubmenuNav = (className: string) => (
+    <div className={className} aria-label="Submenus de Pedidos e Pix">
+      {ORDERS_SUBMENUS.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className={effectiveSection === "orders" && ordersSubmenu === item.id ? "active" : ""}
+          aria-current={effectiveSection === "orders" && ordersSubmenu === item.id ? "page" : undefined}
+          onClick={() => changeSection("orders", item.id)}
+        >
+          <span className="grow">{item.label}</span>
+          {item.id === "pedidos" && navBadge("orders")}
+        </button>
+      ))}
+    </div>
+  );
+
   const navBadge = (id: AdminSection) => {
     if ((id === "orders" || id === "crm") && pendingCounts.pix > 0) {
       return <span className="badge green admin-nav-badge" aria-label={`${pendingCounts.pix} Pix aguardando confirmação`}>{pendingCounts.pix > 99 ? "99+" : pendingCounts.pix}</span>;
@@ -567,6 +595,7 @@ export default function AdminPage() {
                 <span className="grow">{item.label}</span>
                 {navBadge(item.id)}
               </button>
+              {item.id === "orders" && ordersSubmenuNav("admin-submenu")}
             </div>
           ))}
         </nav>
@@ -611,8 +640,8 @@ export default function AdminPage() {
               <MovahLogo className="admin-mobile-mark" markOnly />
             )}
             <div className="admin-mobile-title">
-              <strong>{currentSection?.label ?? "Admin"}</strong>
-              <span>{currentSection?.group} · Admin Movah</span>
+              <strong>{currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.label : currentSection?.label ?? "Admin"}</strong>
+              <span>{currentSubmenu && ordersSubmenu !== "pedidos" ? "Pedidos e Pix" : currentSection?.group} · Admin Movah</span>
             </div>
             {showSearch && (
               <button
@@ -650,10 +679,16 @@ export default function AdminPage() {
                 <span aria-hidden="true">›</span>
                 <span>{currentSection?.group}</span>
                 <span aria-hidden="true">›</span>
-                <span aria-current="page">{currentSection?.label ?? "Admin"}</span>
+                <span>{currentSection?.label ?? "Admin"}</span>
+                {currentSubmenu && ordersSubmenu !== "pedidos" && (
+                  <>
+                    <span aria-hidden="true">›</span>
+                    <span aria-current="page">{currentSubmenu.label}</span>
+                  </>
+                )}
               </nav>
-              <h1>{currentSection?.label ?? "Admin"}</h1>
-              <p className="muted">{currentSection?.description}</p>
+              <h1>{currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.label : currentSection?.label ?? "Admin"}</h1>
+              <p className="muted">{currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.description : currentSection?.description}</p>
             </div>
             {showSearch && <div className="admin-top-actions">{searchBox}</div>}
           </header>
@@ -702,6 +737,8 @@ export default function AdminPage() {
           key={shortcutNonce}
           me={me}
           section={effectiveSection}
+          ordersSubmenu={ordersSubmenu}
+          onOpenOrdersSubmenu={(sub) => changeSection("orders", sub)}
           onSectionChange={changeSection}
           globalQuery={globalQuery}
           onNotice={handleNotice}
@@ -778,6 +815,7 @@ export default function AdminPage() {
                       <span className="grow">{item.label}</span>
                       {navBadge(item.id)}
                     </button>
+                    {item.id === "orders" && ordersSubmenuNav("admin-submenu admin-submenu-drawer")}
                   </div>
                 ))}
               </nav>
