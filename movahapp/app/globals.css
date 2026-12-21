@@ -4032,3 +4032,93 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
 .legal-identity { list-style: none; padding: 0; display: grid; gap: .35rem; }
 .legal-links { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .consent-card { width: min(560px, 100%); }
+
+/* Admin no celular: cabeçalho empilhado e contido (correção do topo cortado).
+   Causa: o topo era flex em linha com título de largura mínima e área de
+   ações com min-width grande e alinhamento à direita; somado à grade do
+   .admin-main sem coluna definida, o card do cabeçalho crescia além da
+   tela, empurrando "Voltar pra Movah", busca e chip para fora da direita
+   e deixando vazio à esquerda. Agora, até 900px, o cabeçalho é uma grade
+   de uma coluna só: título, Voltar em largura total, ações, busca em
+   largura total, chip contido e Sair. Desktop não muda. */
+.admin-main { grid-template-columns: minmax(0, 1fr); }
+.admin-top-actions { min-width: 0; }
+@media (max-width: 900px) {
+  .admin-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    justify-content: stretch;
+    gap: .8rem;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding: .95rem;
+  }
+  .admin-title-block {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+  .admin-top-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    justify-content: stretch;
+    gap: .6rem;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+  }
+  .admin-top-actions > * { min-width: 0; max-width: 100%; }
+  .admin-back-link {
+    order: -1;
+    width: 100%;
+    min-height: 52px;
+    white-space: normal;
+    text-align: center;
+  }
+  .admin-quick-actions {
+    order: 0;
+    display: flex;
+    flex-wrap: wrap;
+    overflow: visible;
+    width: 100%;
+    min-width: 0;
+    gap: .55rem;
+    padding: 0;
+  }
+  .admin-quick-actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 48px;
+    white-space: normal;
+  }
+  .admin-global-search {
+    order: 1;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .admin-global-search input { width: 100%; min-width: 0; max-width: 100%; }
+  .admin-admin-chip {
+    order: 2;
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .admin-admin-chip > div { min-width: 0; }
+  .admin-admin-chip strong,
+  .admin-admin-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .admin-signout-link {
+    order: 3;
+    width: 100%;
+    min-height: 48px;
+    white-space: normal;
+  }
+}
