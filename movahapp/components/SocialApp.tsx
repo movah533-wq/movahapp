@@ -3028,6 +3028,7 @@ function NotificationsView({
   onError: (m: string) => void;
   onRead: () => Promise<void>;
 }) {
+  const router = useRouter();
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [requests, setRequests] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -3106,27 +3107,79 @@ function NotificationsView({
         <Empty title="Nenhuma notificação"><p>Curtidas, comentários, seguidores e mensagens aparecerão aqui.</p></Empty>
       ) : (
         <section className="list">
-          {notifications.map((notification) => (
-            <article className="card list-item" key={notification.id} style={{ opacity: notification.read_at ? 0.72 : 1 }}>
-              <Avatar profile={notification.actor} />
+          {notifications.map((notification) => {
+            const adminSection = notification.type === "admin_sale"
+              ? "orders"
+              : notification.type === "admin_report"
+                ? "reports"
+                : notification.type === "admin_user"
+                  ? "users"
+                  : null;
+            const openAdmin = async () => {
+              if (!notification.read_at) {
+                await getSupabase().from("notifications")
+                  .update({ read_at: new Date().toISOString() })
+                  .eq("id", notification.id);
+                await onRead();
+              }
+              router.push(`/admin?section=${adminSection}`);
+            };
+            return (
+            <article
+              className={`card list-item${adminSection ? " admin-notification" : ""}`}
+              key={notification.id}
+              style={{ opacity: notification.read_at ? 0.72 : 1 }}
+              {...(adminSection ? {
+                role: "button" as const,
+                tabIndex: 0,
+                "aria-label": `${notification.message} Abrir no Admin.`,
+                onClick: () => void openAdmin(),
+                onKeyDown: (event: React.KeyboardEvent) => {
+                  if (event.key === "Enter" || event.key === " ") void openAdmin();
+                },
+              } : {})}
+            >
+              {adminSection ? (
+                <span className="admin-notification-icon" aria-hidden="true">
+                  <Icon name={notification.type === "admin_sale" ? "cart" : notification.type === "admin_report" ? "flag" : "shield"} />
+                </span>
+              ) : (
+                <Avatar profile={notification.actor} />
+              )}
               <div className="grow">
-                {notification.actor ? (
-                  <button style={{ background: "none", border: 0, color: "inherit", padding: 0, fontWeight: 900 }} onClick={() => onOpenProfile(notification.actor!.id)}>
-                    @{notification.actor.username}
-                  </button>
-                ) : <strong>Movah</strong>}{" "}
-                {notification.message}
-                <div className="muted small">{timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"}</div>
+                {adminSection ? (
+                  <>
+                    <span className="badge official-badge">Admin</span>{" "}
+                    <strong>{notification.message}</strong>
+                    <div className="muted small">
+                      {notification.actor ? `@${notification.actor.username} · ` : ""}
+                      {timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"} · toque para abrir no Admin
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {notification.actor ? (
+                      <button style={{ background: "none", border: 0, color: "inherit", padding: 0, fontWeight: 900 }} onClick={() => onOpenProfile(notification.actor!.id)}>
+                        @{notification.actor.username}
+                      </button>
+                    ) : <strong>Movah</strong>}{" "}
+                    {notification.message}
+                    <div className="muted small">{timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"}</div>
+                  </>
+                )}
               </div>
               {!notification.read_at && (
-                <span className="notification-actions"><IconButton icon="check" label="Marcar notificação como lida" onClick={async () => {
-                  await getSupabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notification.id);
-                  await load();
-                  await onRead();
-                }} /></span>
+                <span className="notification-actions" onClick={(event) => event.stopPropagation()}>
+                  <IconButton icon="check" label="Marcar notificação como lida" onClick={async () => {
+                    await getSupabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notification.id);
+                    await load();
+                    await onRead();
+                  }} />
+                </span>
               )}
             </article>
-          ))}
+            );
+          })}
         </section>
       )}
     </div>

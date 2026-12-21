@@ -141,9 +141,18 @@ export default function AdminPage() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isAdmin = me?.role === "admin";
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 900px)");
+    const update = () => setIsMobile(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const visibleSections = useMemo(
-    () => SECTIONS.filter((item) => isAdmin || !item.adminOnly),
-    [isAdmin],
+    // No celular não há Kanban/CRM: pedidos viram lista em "Pedidos e Pix".
+    () => SECTIONS.filter((item) => (isAdmin || !item.adminOnly) && !(isMobile && item.id === "crm")),
+    [isAdmin, isMobile],
   );
   const currentSection = visibleSections.find((item) => item.id === section) ?? visibleSections[0];
 
@@ -334,9 +343,11 @@ export default function AdminPage() {
             <div className="admin-quick-actions" aria-label="Ações rápidas">
               {isAdmin && (
                 <>
+                  {!isMobile && (
                   <button type="button" className={section === "crm" ? "btn small" : "btn secondary small"} onClick={() => changeSection("crm")}>
                     CRM
                   </button>
+                  )}
                   <button type="button" className={section === "orders" ? "btn small" : "btn secondary small"} onClick={() => changeSection("orders")}>
                     Pedidos/Pix
                   </button>

@@ -34,6 +34,19 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Algo não saiu como esperado.";
 }
 
+/** Admin focado por aparelho: celular (≤900px) sem Kanban/CRM largo. */
+function useIsMobileAdmin(): boolean {
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 900px)");
+    const update = () => setIsMobile(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return isMobile;
+}
+
 export default function AdminPanel({
   me,
   section,
@@ -52,6 +65,7 @@ export default function AdminPanel({
   onOpenProfile: (id: string) => void;
 }) {
   const isAdmin = me.role === "admin";
+  const isMobile = useIsMobileAdmin();
   const tab = section;
   const setTab = onSectionChange;
   const [reports, setReports] = useState<ReportRow[]>([]);
@@ -415,13 +429,21 @@ export default function AdminPanel({
         <Loading text="Carregando área administrativa..." />
       )}
 
-      {isAdmin && tab === "dashboard" && (
+      {isAdmin && tab === "dashboard" && (isMobile ? (
+        <AdminMobileDashboard
+          payments={payments}
+          reports={reports}
+          settings={salesSettings}
+          loading={loading}
+          onNavigate={setTab}
+        />
+      ) : (
         <AdminDashboard
           onNavigate={setTab}
           onOpenUser={onOpenProfile}
           onError={onError}
         />
-      )}
+      ))}
 
       {!loading && isAdmin && tab === "official" && (
         <AdminOfficialPosts
@@ -452,6 +474,7 @@ export default function AdminPanel({
 
       {!loading && tab === "reports" && (
         <div className="list">
+          {!isMobile && (
           <div className="row admin-view-toggle" role="tablist" aria-label="Visualização das denúncias">
             <button
               type="button"
@@ -473,8 +496,9 @@ export default function AdminPanel({
             </button>
             <span className="muted small">No computador, arraste os cards. No celular, use “Mover para”.</span>
           </div>
+          )}
 
-          {reportsView === "kanban" ? (
+          {!isMobile && reportsView === "kanban" ? (
             <AdminReportsKanban
               reports={reports}
               globalQuery={globalQuery}
@@ -557,13 +581,14 @@ export default function AdminPanel({
         <>
           <div className="row admin-orders-toolbar">
             <div className="grow">
-              <h2>{tab === "crm" ? "CRM / Funil comercial" : "Pedidos e Pix manual"}</h2>
+              <h2>{!isMobile && tab === "crm" ? "CRM / Funil comercial" : "Pedidos e Pix"}</h2>
               <p className="muted small">
-                {tab === "crm"
+                {!isMobile && tab === "crm"
                   ? "Kanban de vendas do WhatsApp Business. Confirmar Pix continua exigindo conferir o dinheiro na conta."
                   : "Confirme somente depois de conferir o Pix na conta."}
               </p>
             </div>
+            {!isMobile && (
             <div className="row" style={{ flexWrap: "wrap" }}>
               <button
                 type="button"
@@ -581,10 +606,11 @@ export default function AdminPanel({
               </button>
               <button className="btn secondary small" onClick={exportOrdersCsv}>Exportar CSV</button>
             </div>
+            )}
           </div>
           <AdminOrders
             me={me}
-            view={tab === "crm" ? "crm" : "orders"}
+            view={!isMobile && tab === "crm" ? "crm" : "orders"}
             globalQuery={globalQuery}
             orders={orders}
             payments={payments}
@@ -686,6 +712,133 @@ export default function AdminPanel({
             </div>
           </form>
         </Modal>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Dashboard do Admin no celular: números grandes, alertas e ações rápidas.
+ * Mesmos dados reais já carregados pelo AdminPanel — nenhuma regra nova.
+ * Confirmar Pix continua na lista de Pedidos, com a confirmação explícita
+ * de que conferiu o dinheiro na conta.
+ */
+function AdminMobileDashboard({
+  payments, reports, settings, loading, onNavigate,
+}: {
+  payments: Payment[];
+  reports: ReportRow[];
+  settings: PlatformSettings | null;
+  loading: boolean;
+  onNavigate: (section: AdminSection) => void;
+}) {
+  const [usersCount, setUsersCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const { count } = await getSupabase()
+        .from("profiles")
+        .select("id", { count: "exact", head: true });
+      if (!cancelled) setUsersCount(count ?? null);
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const manual = payments.filter((p) => p.provider === "manual_whatsapp");
+  const pending = manual.filter((p) => p.status === "pending");
+  const pendingCents = pending.reduce((sum, p) => sum + p.amount_cents, 0);
+  const revenueCents = manual
+    .filter((p) => p.status === "approved")
+    .reduce((sum, p) => sum + p.amount_cents, 0);
+  const openReports = reports.filter((r) => r.status === "open" || r.status === "reviewing");
+  const [now] = useState(() => Date.now());
+  const oldPending = pending.filter(
+    (p) => now - new Date(p.created_at).getTime() > 24 * 60 * 60 * 1000,
+  );
+  const salesActive = isWhatsappSalesActive(settings);
+
+  if (loading) return <Loading text="Carregando dashboard..." />;
+
+  return (
+    <div className="list admin-mobile-dashboard">
+      <section className="admin-mobile-stats" aria-label="Números principais">
+        <div className="card admin-mobile-stat">
+          <span>Usuários</span>
+          <strong>{usersCount ?? "—"}</strong>
+        </div>
+        <button type="button" className="card admin-mobile-stat alert" onClick={() => onNavigate("orders")}>
+          <span>Aguardando Pix</span>
+          <strong>{pending.length}</strong>
+          <small>{formatMoney(pendingCents)}</small>
+        </button>
+        <div className="card admin-mobile-stat">
+          <span>Receita confirmada</span>
+          <strong className="money">{formatMoney(revenueCents)}</strong>
+        </div>
+        <button type="button" className="card admin-mobile-stat alert" onClick={() => onNavigate("reports")}>
+          <span>Denúncias abertas</span>
+          <strong>{openReports.length}</strong>
+        </button>
+      </section>
+
+      {(oldPending.length > 0 || openReports.length > 0 || !salesActive) && (
+        <section className="card panel admin-mobile-alerts" aria-label="Alertas">
+          <h2>Alertas</h2>
+          {oldPending.length > 0 && (
+            <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("orders")}>
+              ⏰ {oldPending.length} Pix aguardando há mais de 24h — conferir e confirmar ou cancelar.
+            </button>
+          )}
+          {openReports.length > 0 && (
+            <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("reports")}>
+              🚩 {openReports.length} denúncia(s) esperando análise.
+            </button>
+          )}
+          {!salesActive && (
+            <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("orders")}>
+              💬 Vendas pelo WhatsApp ainda não ativadas — cadastrar o número em Pedidos e Pix.
+            </button>
+          )}
+        </section>
+      )}
+
+      <section className="admin-mobile-actions" aria-label="Ações rápidas">
+        <button type="button" className="btn admin-mobile-action" onClick={() => onNavigate("orders")}>
+          Confirmar Pix aguardando{pending.length ? ` (${pending.length})` : ""}
+        </button>
+        <button type="button" className="btn secondary admin-mobile-action" onClick={() => onNavigate("reports")}>
+          Ver denúncias{openReports.length ? ` (${openReports.length})` : ""}
+        </button>
+        <button type="button" className="btn secondary admin-mobile-action" onClick={() => onNavigate("users")}>
+          Usuários
+        </button>
+        <button type="button" className="btn secondary admin-mobile-action" onClick={() => onNavigate("content")}>
+          Conteúdo
+        </button>
+      </section>
+
+      {pending.length > 0 && (
+        <section className="list" aria-label="Pix aguardando">
+          <h2 className="admin-mobile-heading">Pix aguardando confirmação</h2>
+          {pending.slice(0, 5).map((payment) => (
+            <article className="card panel admin-mobile-card" key={payment.id}>
+              <div className="grow">
+                <strong className="purchase-code">{payment.request_code}</strong>
+                <div className="muted small">
+                  {payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado"}
+                  {payment.program ? ` · ${payment.program.title}` : " · Pedido da loja"}
+                  {" · "}{timeAgo(payment.created_at)}
+                </div>
+              </div>
+              <strong className="admin-mobile-amount">{formatMoney(payment.amount_cents, payment.currency)}</strong>
+            </article>
+          ))}
+          <button type="button" className="btn admin-mobile-action" onClick={() => onNavigate("orders")}>
+            Abrir pedidos pra conferir e confirmar
+          </button>
+          <p className="muted small">A confirmação pede que você tenha conferido o Pix na sua conta. Nada é liberado só pelo comprovante.</p>
+        </section>
       )}
     </div>
   );

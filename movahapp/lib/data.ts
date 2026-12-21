@@ -285,14 +285,29 @@ export async function loadStories(meId: string): Promise<Story[]> {
 }
 
 export async function loadNotifications(meId: string): Promise<NotificationRow[]> {
-  const { data, error } = await getSupabase()
+  const supabase = getSupabase();
+  // Economia de espaço: notificação lida há mais de 30 minutos some de
+  // verdade do banco. A RPC apaga só as do próprio usuário; se ela ainda
+  // não existir no banco (SQL não aplicado), a tela carrega do mesmo jeito.
+  try {
+    await supabase.rpc("cleanup_my_read_notifications");
+  } catch {
+    // Limpeza é manutenção: nunca pode travar a tela de notificações.
+  }
+  const { data, error } = await supabase
     .from("notifications")
     .select("*")
     .eq("recipient_id", meId)
     .order("created_at", { ascending: false })
     .limit(80);
   throwIfError(error);
-  const rows = (data ?? []) as NotificationRow[];
+  // Cinto e suspensório: mesmo se a limpeza ainda não rodou, lida antiga
+  // não volta a aparecer num carregamento novo. Na sessão atual, quem
+  // acabou de ler continua vendo até sair da tela.
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  const rows = ((data ?? []) as NotificationRow[]).filter(
+    (row) => !row.read_at || new Date(row.read_at).getTime() >= cutoff,
+  );
   const actors = await getProfiles(rows.map((r) => r.actor_id ?? ""));
   return rows.map((row) => ({ ...row, actor: row.actor_id ? actors.get(row.actor_id) : undefined }));
 }

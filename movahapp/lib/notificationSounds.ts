@@ -35,6 +35,11 @@ const PATTERNS: Record<string, Note[]> = {
   follow_request: [[440, 0, 120], [440, 180, 120]],
   follow_accepted: [[523.25, 0, 100], [659.25, 110, 100], [783.99, 220, 200]],
   mention: [[1046.5, 0, 90], [1046.5, 140, 90], [1567.98, 280, 170]],
+  // Administração: venda tem som de caixa registradora (agudo, em cascata),
+  // bem diferente de curtida/mensagem pra o dono reconhecer na hora.
+  admin_sale: [[1318.51, 0, 90], [1567.98, 90, 90], [2093, 180, 220]],
+  admin_report: [[392, 0, 130], [392, 170, 130], [311.13, 340, 220]],
+  admin_user: [[523.25, 0, 100], [659.25, 110, 100], [783.99, 220, 100], [1046.5, 330, 200]],
 };
 const DEFAULT_PATTERN: Note[] = [[587.33, 0, 110], [880, 130, 160]];
 

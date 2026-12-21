@@ -3791,3 +3791,86 @@ button.bubble-media-play {
   .admin-back-link { order: -1; flex: 1 1 auto; }
   .admin-signout-link { order: 4; }
 }
+
+/* Admin focado por aparelho: celular = dashboard + listas, sem Kanban.
+   Computador mantém CRM/Kanban/tabelas completos. */
+.admin-mobile-stats {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem;
+}
+.admin-mobile-stat {
+  display: grid; gap: .15rem; align-content: center; text-align: left;
+  min-height: 108px; padding: 1rem; color: inherit; font: inherit;
+}
+button.admin-mobile-stat { cursor: pointer; width: 100%; }
+.admin-mobile-stat span {
+  color: var(--muted); font-size: .85rem; font-weight: 800;
+  text-transform: uppercase; letter-spacing: .04em;
+}
+.admin-mobile-stat strong { font-size: 2.1rem; line-height: 1.05; letter-spacing: -.02em; }
+.admin-mobile-stat strong.money { font-size: 1.55rem; overflow-wrap: anywhere; }
+.admin-mobile-stat small { color: var(--muted); font-weight: 800; }
+.admin-mobile-alerts { display: grid; gap: .6rem; }
+.admin-mobile-alerts h2 { margin: 0; font-size: 1.1rem; }
+.admin-mobile-alert {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  padding: .9rem 1rem; border-radius: 16px; min-height: 52px;
+  border: 1px solid rgba(249, 115, 22, .4);
+  background: rgba(249, 115, 22, .12); color: inherit;
+  font: inherit; font-weight: 750; line-height: 1.45;
+}
+.admin-mobile-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.admin-mobile-action { min-height: 56px; font-size: 1rem; width: 100%; }
+.admin-mobile-heading { margin: .4rem 0 0; font-size: 1.15rem; }
+.admin-mobile-card { display: flex; align-items: center; gap: 1rem; }
+.admin-mobile-amount { font-size: 1.15rem; white-space: nowrap; }
+
+@media (max-width: 900px) {
+  /* Navegação do Admin vira barra inferior simples, rolável, toque fácil */
+  .admin-sidebar { position: static; }
+  .admin-nav {
+    position: fixed; left: .6rem; right: .6rem;
+    bottom: max(.6rem, env(safe-area-inset-bottom));
+    z-index: 60; padding: .45rem;
+    border-radius: 22px;
+    border: 1px solid rgba(216, 180, 254, .22);
+    background: rgba(12, 5, 24, .92);
+    backdrop-filter: blur(22px);
+    box-shadow: 0 22px 55px rgba(0, 0, 0, .55);
+  }
+  .admin-nav-group { display: contents; }
+  .admin-nav-group-title { display: none; }
+  .admin-nav button {
+    flex-direction: column; gap: .2rem; min-width: 64px; min-height: 56px;
+    justify-content: center; padding: .45rem .6rem; border-radius: 16px;
+    font-size: .72rem; text-align: center;
+  }
+  .admin-nav-icon { width: 25px; height: 25px; }
+  .admin-main { padding-bottom: 8.5rem; }
+  /* Listas simples em cards empilhados, botões grandes de toque */
+  .admin-panel-content .list-item { flex-wrap: wrap; }
+  .admin-panel-content .btn.small { min-height: 48px; padding-inline: 1rem; font-size: .95rem; }
+  /* Filtro de pedidos em pílulas roláveis */
+  .admin-panel-content .tabs {
+    display: flex; gap: .5rem; overflow-x: auto; flex-wrap: nowrap;
+    padding-bottom: .25rem; scrollbar-width: none;
+  }
+  .admin-panel-content .tabs::-webkit-scrollbar { display: none; }
+  .admin-panel-content .tabs button {
+    flex: 0 0 auto; min-height: 48px; padding: .6rem 1.05rem;
+    border-radius: 999px; font-weight: 850;
+  }
+  /* Tabelas largas rolam dentro do card, sem estourar a tela */
+  .admin-panel-content table { display: block; overflow-x: auto; max-width: 100%; }
+  .admin-topbar { gap: .7rem; }
+  .admin-title-block p { display: none; }
+}
+
+/* Notificação de administração no perfil normal do admin */
+.admin-notification { cursor: pointer; }
+.admin-notification-icon {
+  flex: 0 0 auto; width: 48px; height: 48px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, #7c3aed, #d946ef 55%, #f97316);
+  box-shadow: 0 10px 26px rgba(217, 70, 239, .35);
+}
+.admin-notification-icon svg { width: 26px; height: 26px; }
