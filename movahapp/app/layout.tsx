@@ -32,7 +32,18 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="pt-BR" suppressHydrationWarning>
-      <body>{children}</body>
+      <body>
+        {/* Guarda o convite de instalação assim que o navegador oferece,
+            pra nenhum botão de baixar ficar sem o que fazer. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__movahInstallPrompt=e;});" +
+              "window.addEventListener('appinstalled',function(){window.__movahInstallPrompt=null;});",
+          }}
+        />
+        {children}
+      </body>
     </html>
   );
 }

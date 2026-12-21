@@ -15,13 +15,19 @@ type Platform = "unknown" | "ios" | "android" | "desktop" | "other";
 type InstallOutcome = "accepted" | "dismissed" | "unavailable";
 
 function isStandaloneDisplay(): boolean {
+  // Só standalone/fullscreen contam como app instalado. "minimal-ui" NÃO
+  // entra: é um modo que o próprio navegador pode usar sem nada instalado,
+  // e fazia a página achar que a pessoa já tinha o app.
   return (
     window.matchMedia("(display-mode: standalone)").matches ||
     window.matchMedia("(display-mode: fullscreen)").matches ||
-    window.matchMedia("(display-mode: minimal-ui)").matches ||
     (window.navigator as Navigator & { standalone?: boolean }).standalone === true
   );
 }
+
+type WindowWithInstallPrompt = Window & {
+  __movahInstallPrompt?: BeforeInstallPromptEvent | null;
+};
 
 function detectPlatform(): Platform {
   const ua = window.navigator.userAgent;
@@ -56,12 +62,22 @@ function useInstallState() {
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
 
+    // O convite pode ter chegado antes desta tela montar: o script inicial
+    // (app/layout.tsx) guarda o evento pra gente não perder a instalação.
+    const stashed = (window as WindowWithInstallPrompt).__movahInstallPrompt;
+    if (stashed) {
+      setInstallEvent(stashed);
+      setPromptWaited(true);
+    }
     const onPrompt = (event: Event) => {
       event.preventDefault();
+      (window as WindowWithInstallPrompt).__movahInstallPrompt =
+        event as BeforeInstallPromptEvent;
       setInstallEvent(event as BeforeInstallPromptEvent);
       setPromptWaited(true);
     };
     const onInstalled = () => {
+      (window as WindowWithInstallPrompt).__movahInstallPrompt = null;
       setInstalled(true);
       setInstallEvent(null);
     };
@@ -83,6 +99,7 @@ function useInstallState() {
   async function install(): Promise<InstallOutcome> {
     if (!installEvent) return "unavailable";
     const event = installEvent;
+    (window as WindowWithInstallPrompt).__movahInstallPrompt = null;
     setInstallEvent(null);
     try {
       await event.prompt();
@@ -160,22 +177,126 @@ function Step({
   number,
   icon,
   title,
+  visual,
   children,
 }: {
   number: number;
   icon: React.ReactNode;
   title: string;
+  visual?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <li className="install-step">
-      <span className="install-step-number" aria-hidden="true">{number}</span>
-      <span className="install-step-icon" aria-hidden="true">{icon}</span>
-      <span className="install-step-text">
-        <strong>{title}</strong>
-        <span>{children}</span>
+      <span className="install-step-head">
+        <span className="install-step-number" aria-hidden="true">{number}</span>
+        <span className="install-step-icon" aria-hidden="true">{icon}</span>
+        <span className="install-step-text">
+          <strong>{title}</strong>
+          <span>{children}</span>
+        </span>
       </span>
+      {visual}
     </li>
+  );
+}
+
+/**
+ * Desenho de cada passo da instalação, com o lugar de tocar destacado em
+ * degradê e anel pulsante: a pessoa bate o olho e entende onde tocar.
+ */
+function StepVisual({ kind }: { kind: string }) {
+  if (kind === "android-menu") {
+    return (
+      <span className="iv" aria-hidden="true">
+        <span className="iv-bar">
+          <span className="iv-address">movah.vercel.app</span>
+          <span className="iv-tap"><DotsIcon /></span>
+        </span>
+        <span className="iv-page-lines"><i /><i className="short" /></span>
+      </span>
+    );
+  }
+  if (kind === "android-install") {
+    return (
+      <span className="iv" aria-hidden="true">
+        <span className="iv-sheet">
+          <span className="iv-row"><i className="iv-row-dot" />Nova guia</span>
+          <span className="iv-row hot">
+            <Icon name="download" size={19} />Instalar aplicativo
+            <span className="iv-tap small"><Icon name="check" size={14} /></span>
+          </span>
+          <span className="iv-row"><i className="iv-row-dot" />Favoritos</span>
+        </span>
+      </span>
+    );
+  }
+  if (kind === "android-confirm") {
+    return (
+      <span className="iv" aria-hidden="true">
+        <span className="iv-dialog">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/movah-icon-v2.png" alt="" />
+          <strong>Instalar a Movah?</strong>
+          <span className="iv-dialog-btns">
+            <span className="iv-btn">Cancelar</span>
+            <span className="iv-btn hot">Instalar</span>
+          </span>
+        </span>
+      </span>
+    );
+  }
+  if (kind === "ios-safari") {
+    return (
+      <span className="iv" aria-hidden="true">
+        <span className="iv-page-lines"><i /><i className="short" /></span>
+        <span className="iv-bar bottom">
+          <span className="iv-address">movah.vercel.app</span>
+          <span className="iv-safari-mark"><Icon name="compass" size={20} /></span>
+        </span>
+      </span>
+    );
+  }
+  if (kind === "ios-share") {
+    return (
+      <span className="iv" aria-hidden="true">
+        <span className="iv-page-lines"><i /><i className="short" /></span>
+        <span className="iv-bar bottom spread">
+          <span className="iv-bar-ghost">‹</span>
+          <span className="iv-tap"><ShareIcon /></span>
+          <span className="iv-bar-ghost">▣</span>
+        </span>
+      </span>
+    );
+  }
+  if (kind === "ios-add-home") {
+    return (
+      <span className="iv" aria-hidden="true">
+        <span className="iv-sheet">
+          <span className="iv-row"><i className="iv-row-dot" />Copiar link</span>
+          <span className="iv-row hot">
+            <PlusSquareIcon />Adicionar à Tela de Início
+            <span className="iv-tap small"><Icon name="check" size={14} /></span>
+          </span>
+          <span className="iv-row"><i className="iv-row-dot" />Favoritos</span>
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="iv" aria-hidden="true">
+      <span className="iv-dialog ios">
+        <span className="iv-dialog-top">
+          <span>Cancelar</span>
+          <span className="iv-btn hot">Adicionar</span>
+        </span>
+        <span className="iv-dialog-app">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/movah-icon-v2.png" alt="" />
+          <strong>Movah</strong>
+        </span>
+      </span>
+    </span>
   );
 }
 
@@ -189,16 +310,14 @@ export function DownloadAppButton() {
   const { standalone, canInstall, installed, install } = useInstallState();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const alreadyApp = standalone || installed;
 
-  if (standalone) return null;
-
+  // Tocar em baixar SEMPRE faz alguma coisa: instala direto quando o
+  // navegador oferece; senão abre a página de instalar já com o passo a
+  // passo do aparelho na tela.
   async function onClick() {
-    if (installed) {
-      router.push("/");
-      return;
-    }
     if (!canInstall) {
-      router.push("/instalar");
+      router.push("/instalar?baixar=1");
       return;
     }
     setBusy(true);
@@ -207,10 +326,8 @@ export function DownloadAppButton() {
     setBusy(false);
     if (outcome === "accepted") {
       setMessage("Pronto! Abra a Movah pelo ícone na tela inicial.");
-    } else if (outcome === "dismissed") {
-      setMessage("Sem problema. Toque de novo quando quiser ver como instalar.");
     } else {
-      router.push("/instalar");
+      router.push("/instalar?baixar=1");
     }
   }
 
@@ -233,8 +350,13 @@ export function DownloadAppButton() {
         onClick={() => void onClick()}
       >
         <Icon name="download" size={21} />
-        {busy ? "Abrindo a instalação..." : installed ? "Abrir a Movah" : "Baixar o aplicativo"}
+        {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
       </button>
+      {alreadyApp && (
+        <p className="auth-download-message">
+          Você já está com o app. <Link href="/">Abrir a Movah</Link>
+        </p>
+      )}
       {message && <p className="auth-download-message" role="status">{message}</p>}
     </div>
   );
@@ -408,7 +530,7 @@ export default function InstallApp() {
 
   const activeGuide = guide ?? (platform === "ios" ? "ios" : "android");
   const alreadyApp = standalone || installed;
-  const manualStepsVisible = !alreadyApp && showSteps;
+  const manualStepsVisible = showSteps;
 
   function revealSteps() {
     setShowSteps(true);
@@ -416,6 +538,14 @@ export default function InstallApp() {
       stepsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 60);
   }
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("baixar") === "1") {
+      // Só na chegada à página, vindo de um botão de baixar.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      revealSteps();
+    }
+  }, []);
 
   async function onInstallClick() {
     setMessage("");
@@ -477,31 +607,27 @@ export default function InstallApp() {
             de quem também está em movimento.
           </p>
 
-          {alreadyApp ? (
-            <div className="install-actions">
+          <div className="install-actions">
+            <button
+              type="button"
+              className="btn install-main-btn"
+              disabled={busy}
+              onClick={() => void onInstallClick()}
+            >
+              <Icon name="download" size={23} />
+              {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+            </button>
+            {alreadyApp ? (
               <p className="install-ready" role="status">
-                <Icon name="checkCircle" size={22} /> Você já está com o app.
+                <Icon name="checkCircle" size={20} /> Você já está com o app.{" "}
+                <Link className="install-online-link" href="/">Abrir a Movah</Link>
               </p>
-              <Link className="btn install-main-btn" href="/">
-                Abrir a Movah
-              </Link>
-            </div>
-          ) : (
-            <div className="install-actions">
-              <button
-                type="button"
-                className="btn install-main-btn"
-                disabled={busy}
-                onClick={() => void onInstallClick()}
-              >
-                <Icon name="download" size={23} />
-                {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
-              </button>
+            ) : (
               <Link className="install-online-link" href="/login">
                 Prefere não baixar? Use online agora
               </Link>
-            </div>
-          )}
+            )}
+          </div>
 
           {message && <p className="install-message" role="status">{message}</p>}
         </div>
@@ -529,24 +655,19 @@ export default function InstallApp() {
               <strong>Pronto pra começar?</strong>
               <span>Baixe o aplicativo e entre pra comunidade.</span>
             </span>
-            {!alreadyApp ? (
-              <button
-                type="button"
-                className="btn install-main-btn"
-                disabled={busy}
-                onClick={() => void onInstallClick()}
-              >
-                <Icon name="download" size={21} />
-                {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
-              </button>
-            ) : (
-              <Link className="btn install-main-btn" href="/">Abrir a Movah</Link>
-            )}
+            <button
+              type="button"
+              className="btn install-main-btn"
+              disabled={busy}
+              onClick={() => void onInstallClick()}
+            >
+              <Icon name="download" size={21} />
+              {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+            </button>
           </li>
         </ul>
 
-        {!alreadyApp && (
-          <div className="install-final-cta">
+        <div className="install-final-cta">
             <p className="landing-final-phrase">Sua evolução merece companhia.</p>
             <button
               type="button"
@@ -557,17 +678,20 @@ export default function InstallApp() {
               <Icon name="download" size={23} />
               {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
             </button>
-            <Link className="install-online-link" href="/login">
-              Prefere não baixar? Use online agora
-            </Link>
+            {alreadyApp ? (
+              <Link className="install-online-link" href="/">Abrir a Movah</Link>
+            ) : (
+              <Link className="install-online-link" href="/login">
+                Prefere não baixar? Use online agora
+              </Link>
+            )}
             <button type="button" className="install-share-link" onClick={() => void sharePage()}>
               <Icon name="share" size={16} /> Compartilhar com alguém
             </button>
           </div>
-        )}
       </section>
 
-      {!alreadyApp && showSteps && (
+      {showSteps && (
         <section className="install-guide card" ref={stepsRef} aria-labelledby="install-guide-title">
           <div className="install-guide-head">
             <div>
@@ -598,6 +722,12 @@ export default function InstallApp() {
             </div>
           </div>
 
+          {alreadyApp && (
+            <p className="notice install-browser-note">
+              Você já está com o app neste aparelho. Se quiser instalar de novo ou
+              em outro celular, é só seguir o passo a passo abaixo.
+            </p>
+          )}
           {manualStepsVisible ? (
             activeGuide === "ios" ? (
               <>
@@ -608,29 +738,29 @@ export default function InstallApp() {
                   </p>
                 )}
                 <ol className="install-steps">
-                  <Step number={1} icon={<Icon name="compass" size={25} />} title="Abra no Safari">
+                  <Step number={1} icon={<Icon name="compass" size={25} />} title="Abra no Safari" visual={<StepVisual kind="ios-safari" />}>
                     Entre em movah.vercel.app/instalar pelo Safari.
                   </Step>
-                  <Step number={2} icon={<ShareIcon />} title="Toque em Compartilhar">
+                  <Step number={2} icon={<ShareIcon />} title="Toque em Compartilhar" visual={<StepVisual kind="ios-share" />}>
                     É o quadradinho com a setinha pra cima, na barra do Safari.
                   </Step>
-                  <Step number={3} icon={<PlusSquareIcon />} title="Adicionar à Tela de Início">
+                  <Step number={3} icon={<PlusSquareIcon />} title="Adicionar à Tela de Início" visual={<StepVisual kind="ios-add-home" />}>
                     Role as opções e toque em “Adicionar à Tela de Início”.
                   </Step>
-                  <Step number={4} icon={<Icon name="checkCircle" size={25} />} title="Toque em Adicionar">
+                  <Step number={4} icon={<Icon name="checkCircle" size={25} />} title="Toque em Adicionar" visual={<StepVisual kind="ios-confirm" />}>
                     Pronto: a Movah aparece na tela de início, como aplicativo.
                   </Step>
                 </ol>
               </>
             ) : (
               <ol className="install-steps">
-                <Step number={1} icon={<DotsIcon />} title="Abra o menu do navegador">
+                <Step number={1} icon={<DotsIcon />} title="Abra o menu do navegador" visual={<StepVisual kind="android-menu" />}>
                   Toque nos três pontinhos, no canto de cima da tela.
                 </Step>
-                <Step number={2} icon={<Icon name="download" size={25} />} title="Instalar aplicativo">
+                <Step number={2} icon={<Icon name="download" size={25} />} title="Instalar aplicativo" visual={<StepVisual kind="android-install" />}>
                   Toque em “Instalar aplicativo” ou “Adicionar à tela inicial”.
                 </Step>
-                <Step number={3} icon={<Icon name="home" size={25} />} title="Confirme a instalação">
+                <Step number={3} icon={<Icon name="home" size={25} />} title="Confirme a instalação" visual={<StepVisual kind="android-confirm" />}>
                   Depois é só abrir a Movah pelo ícone na tela inicial.
                 </Step>
               </ol>

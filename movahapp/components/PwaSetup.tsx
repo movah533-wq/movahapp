@@ -117,12 +117,17 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
 
   useEffect(() => {
     if (dismissed) return;
+    const stashed = (window as Window & { __movahInstallPrompt?: BeforeInstallPromptEvent | null })
+      .__movahInstallPrompt;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (stashed) setInstallEvent(stashed);
     const onPrompt = (event: Event) => {
       event.preventDefault();
+      (window as Window & { __movahInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__movahInstallPrompt = event as BeforeInstallPromptEvent;
       setInstallEvent(event as BeforeInstallPromptEvent);
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (isIos()) setShowIosHelp(true);
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, [dismissed]);
@@ -137,16 +142,28 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
   }
 
   async function install() {
-    if (!installEvent) return;
-    await installEvent.prompt();
-    const choice = await installEvent.userChoice.catch(() => null);
-    setInstallEvent(null);
-    if (choice?.outcome === "accepted") {
-      onNotice("Movah instalada. Abra pelo ícone na tela inicial.");
-      setDismissed(true);
-    } else {
-      dismissInstall();
+    if (!installEvent) {
+      // Sem convite do navegador: mostra o passo a passo aqui mesmo.
+      setIosStepsOpen(true);
+      return;
     }
+    const event = installEvent;
+    (window as Window & { __movahInstallPrompt?: BeforeInstallPromptEvent | null })
+      .__movahInstallPrompt = null;
+    setInstallEvent(null);
+    try {
+      await event.prompt();
+      const choice = await event.userChoice.catch(() => null);
+      if (choice?.outcome === "accepted") {
+        onNotice("Movah instalada. Abra pelo ícone na tela inicial.");
+        setDismissed(true);
+        return;
+      }
+    } catch {
+      // Cai no passo a passo abaixo.
+    }
+    // Fechou ou não deu: o passo a passo aparece, nunca fica sem acontecer nada.
+    setIosStepsOpen(true);
   }
 
   return (
@@ -185,8 +202,17 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
             <span>Tela toda e avisos no celular, direto da tela inicial.</span>
             {iosStepsOpen && (
               <span className="install-float-steps">
-                No Safari, toque em <strong>Compartilhar</strong> e depois em{" "}
-                <strong>“Adicionar à Tela de Início”</strong>.
+                {showIosHelp ? (
+                  <>
+                    No Safari, toque em <strong>Compartilhar</strong> e depois em{" "}
+                    <strong>“Adicionar à Tela de Início”</strong>.
+                  </>
+                ) : (
+                  <>
+                    Toque nos <strong>três pontinhos</strong> do navegador e depois em{" "}
+                    <strong>“Instalar aplicativo”</strong>.
+                  </>
+                )}
               </span>
             )}
           </span>
@@ -203,7 +229,7 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
               <Icon name="download" size={16} />Instalar
             </button>
           ) : (
-            <a className="btn small install-float-btn" href="/instalar">
+            <a className="btn small install-float-btn" href="/instalar?baixar=1">
               <Icon name="download" size={16} />Instalar
             </a>
           )}
