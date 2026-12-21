@@ -6253,7 +6253,9 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   .messages-layout.chat-open .chat {
     width: 100%;
     max-width: 100%;
+    max-height: 100dvh;
     overflow: hidden;
+    overscroll-behavior: contain;
   }
   .chat-head { flex: 0 0 auto; background: #0d0618; backdrop-filter: none; }
   .chat-form {

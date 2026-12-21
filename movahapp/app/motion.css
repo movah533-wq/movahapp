@@ -131,26 +131,30 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
 }
 
 /* ---------- Entrada de telas e cards ---------- */
-.main > * { animation: movah-rise .45s var(--movah-out) both; }
+.main > * { animation: movah-rise .45s var(--movah-out) backwards; }
+/* A conversa aberta no celular é fixa em tela cheia: o bloco pai dela
+   entra só com fade, sem transform, pra ela acompanhar a área visível
+   (teclado aberto) em vez de ficar presa à posição na página. */
+.main > .messages-layout { animation-name: movah-fade; }
 .main > *:nth-child(2) { animation-delay: .04s; }
 .main > *:nth-child(3) { animation-delay: .08s; }
 .main > *:nth-child(4) { animation-delay: .12s; }
 .post, .store-card, .challenge-card-mini, .product-card, .program-card,
 .explore-person-card, .list-item, .shopping-item {
-  animation: movah-rise .5s var(--movah-out) both;
+  animation: movah-rise .5s var(--movah-out) backwards;
 }
 .post:nth-child(2), .store-card:nth-child(2), .list-item:nth-child(2) { animation-delay: .05s; }
 .post:nth-child(3), .store-card:nth-child(3), .list-item:nth-child(3) { animation-delay: .1s; }
 .post:nth-child(4), .store-card:nth-child(4), .list-item:nth-child(4) { animation-delay: .15s; }
 .post:nth-child(5), .store-card:nth-child(5), .list-item:nth-child(5) { animation-delay: .2s; }
-.story { animation: movah-rise .45s var(--movah-out) both; }
+.story { animation: movah-rise .45s var(--movah-out) backwards; }
 .story:nth-child(2) { animation-delay: .04s; }
 .story:nth-child(3) { animation-delay: .08s; }
 .story:nth-child(4) { animation-delay: .12s; }
 .story:nth-child(5) { animation-delay: .16s; }
 .story:active .story-ring { transform: scale(.92); }
 .story-ring { transition: transform .22s var(--movah-spring); }
-.bubble:last-child { animation: movah-rise .3s var(--movah-out) both; }
+.bubble:last-child { animation: movah-rise .3s var(--movah-out) backwards; }
 
 /* Cards respondem ao passar o mouse (computador) */
 .store-card, .challenge-card-mini, .product-card, .program-card, .explore-person-card, .grid-item {
@@ -184,14 +188,14 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
 .tabs button:active, .store-chip:active, .explore-tabs button:active { transform: scale(.94); }
 
 /* ---------- Janelas, toast e menus ---------- */
-.modal-backdrop { animation: movah-fade .22s ease both; }
-.modal { animation: movah-modal-in .32s var(--movah-out) both; }
+.modal-backdrop { animation: movah-fade .22s ease backwards; }
+.modal { animation: movah-modal-in .32s var(--movah-out) backwards; }
 @keyframes movah-toast-in {
   from { opacity: 0; transform: translate(-50%, 16px) scale(.94); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 .toast { animation: movah-toast-in .38s var(--movah-spring) both; }
-.drawer .nav button { animation: movah-rise .4s var(--movah-out) both; }
+.drawer .nav button { animation: movah-rise .4s var(--movah-out) backwards; }
 .drawer .nav button:nth-child(2) { animation-delay: .03s; }
 .drawer .nav button:nth-child(3) { animation-delay: .06s; }
 .drawer .nav button:nth-child(4) { animation-delay: .09s; }
@@ -199,7 +203,7 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
 .drawer .nav button:nth-child(6) { animation-delay: .15s; }
 
 /* ---------- Admin: movimento discreto, é ferramenta ---------- */
-.admin-main > * { animation: movah-rise .35s var(--movah-out) both; }
+.admin-main > * { animation: movah-rise .35s var(--movah-out) backwards; }
 .admin-nav button { transition: background .16s ease, color .16s ease, transform .2s var(--movah-out); }
 .admin-kanban-card, .admin-alert-row { transition: transform .2s var(--movah-out), border-color .18s ease, box-shadow .25s ease; }
 @media (hover: hover) {
@@ -278,7 +282,7 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
   border: 1px solid rgba(216,180,254,.3); border-radius: 20px;
   background: linear-gradient(180deg, #1d0b33, #0d0519);
   box-shadow: 0 24px 70px rgba(0,0,0,.6);
-  animation: movah-modal-in .32s var(--movah-out) both;
+  animation: movah-modal-in .32s var(--movah-out) backwards;
 }
 .create-youtube-panel strong { font-size: 1.02rem; }
 .create-youtube-panel p { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.45; }

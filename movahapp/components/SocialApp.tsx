@@ -6809,9 +6809,11 @@ function MessagesView({
   useEffect(() => {
     if (!mobileChatOpen || window.innerWidth > 760) return;
     const viewport = window.visualViewport;
-    if (!viewport) return;
+    const timers: number[] = [];
     const update = () => {
-      setChatViewport({ height: viewport.height, offsetTop: viewport.offsetTop });
+      if (viewport) {
+        setChatViewport({ height: viewport.height, offsetTop: viewport.offsetTop });
+      }
       if (nearBottomRef.current) {
         window.requestAnimationFrame(() => {
           const container = messagesRef.current;
@@ -6819,12 +6821,31 @@ function MessagesView({
         });
       }
     };
+    // O teclado abre em etapas e nem todo aparelho avisa do mesmo
+    // jeito: além do aviso da área visível, conferir de novo logo
+    // depois do foco e em qualquer mudança de tamanho da janela,
+    // pra conversa sempre caber acima do teclado.
+    const updateSoon = () => {
+      update();
+      timers.push(window.setTimeout(update, 80));
+      timers.push(window.setTimeout(update, 320));
+    };
     update();
-    viewport.addEventListener("resize", update);
-    viewport.addEventListener("scroll", update);
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", updateSoon);
+    document.addEventListener("focusin", updateSoon);
+    document.addEventListener("focusout", updateSoon);
     return () => {
-      viewport.removeEventListener("resize", update);
-      viewport.removeEventListener("scroll", update);
+      timers.forEach((timer) => window.clearTimeout(timer));
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", updateSoon);
+      document.removeEventListener("focusin", updateSoon);
+      document.removeEventListener("focusout", updateSoon);
+      setChatViewport(null);
     };
   }, [mobileChatOpen]);
   const mobileChatOpenRef = useRef(mobileChatOpen);
@@ -7525,7 +7546,7 @@ function MessagesView({
   const lastSubmitRef = useRef<{ signature: string; at: number }>({ signature: "", at: 0 });
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
-    if (!selectedId || (!body.trim() && !file) || busy) return;
+    if (!selectedId || (!body.trim() && !file)) return;
     const conversationId = selectedId;
     const text = body.trim();
     const selectedFile = file;
@@ -8140,7 +8161,9 @@ function MessagesView({
         className="chat"
         style={mobileChatOpen && chatViewport ? {
           height: `${chatViewport.height}px`,
-          transform: chatViewport.offsetTop ? `translateY(${chatViewport.offsetTop}px)` : undefined,
+          maxHeight: `${chatViewport.height}px`,
+          top: `${chatViewport.offsetTop}px`,
+          bottom: "auto",
         } : undefined}
       >
         <header className="chat-head">
@@ -8372,7 +8395,7 @@ function MessagesView({
             allowPdf
             maxSizeMb={100}
             maxVideoSeconds={90}
-            disabled={!selected || busy}
+            disabled={!selected}
             variant="composer"
             onError={setLocalError}
           />
@@ -8391,15 +8414,16 @@ function MessagesView({
               placeholder={selected ? "Mensagem" : "Selecione uma conversa"}
               maxLength={4000}
               rows={1}
-              disabled={!selected || busy}
+              disabled={!selected}
             />
             <button
               type="submit"
               className="chat-send"
-              disabled={busy || !selected || directBlocked || (selected.type === "direct" && otherParticipants.length === 0) || (!body.trim() && !file)}
-              aria-label={busy ? "Enviando mensagem" : "Enviar mensagem"}
+              disabled={!selected || directBlocked || (selected.type === "direct" && otherParticipants.length === 0) || (!body.trim() && !file)}
+              aria-label="Enviar mensagem"
+              onPointerDown={(event) => event.preventDefault()}
             >
-              {busy ? <Icon name="refresh" size={20} /> : <Icon name="send" size={21} />}
+              <Icon name="send" size={21} />
             </button>
           </div>
         </form>
