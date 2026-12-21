@@ -297,3 +297,35 @@ button.admin-ux-step { cursor: pointer; }
   .admin-drawer-footer { display: grid; gap: .6rem; }
   .admin-drawer-footer .btn { width: 100%; min-height: 52px; }
 }
+
+/* ===== Menu lateral recolhível no computador =====
+   Recolhido, a lateral some e os dados ficam com a tela inteira.
+   O botão "Menu" no topo traz a lateral de volta. */
+@media (min-width: 901px) {
+  .admin-shell { transition: grid-template-columns .25s ease; }
+  .admin-shell.admin-shell-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .admin-shell.admin-shell-collapsed .admin-main {
+    width: 100%; max-width: none; margin: 0;
+  }
+  .admin-sidebar-toggle {
+    display: flex; align-items: center; gap: .6rem;
+    min-height: 44px; padding: .55rem .9rem;
+    border: 1px solid rgba(216,180,254,.22); border-radius: 14px;
+    background: rgba(255,255,255,.045); color: var(--muted, #b8a9cc);
+    font: inherit; font-weight: 850; cursor: pointer; text-align: left;
+  }
+  .admin-sidebar-toggle svg { width: 20px; height: 20px; flex: 0 0 auto; }
+  .admin-sidebar-toggle:hover { color: #fff; background: rgba(168,85,247,.16); }
+  .admin-sidebar-expand {
+    display: inline-flex; align-items: center; gap: .55rem;
+    min-height: 48px; padding: .6rem 1.05rem; flex: 0 0 auto;
+    border: 1px solid rgba(217,70,239,.45); border-radius: 999px;
+    background: linear-gradient(90deg, rgba(124,58,237,.4), rgba(217,70,239,.3), rgba(249,115,22,.3));
+    color: #fff; font: inherit; font-weight: 900; cursor: pointer;
+  }
+  .admin-sidebar-expand svg { width: 21px; height: 21px; }
+  .admin-sidebar-expand:hover { filter: brightness(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell { transition: none; }
+}

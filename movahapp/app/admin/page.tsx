@@ -187,6 +187,17 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [shortcutNonce, setShortcutNonce] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Menu lateral recolhível no computador: recolhido, a tela fica
+  // inteira pros dados. A escolha fica lembrada neste aparelho.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== "undefined" && window.localStorage.getItem("movah-admin-menu-recolhido") === "1",
+  );
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((collapsed) => {
+      try { window.localStorage.setItem("movah-admin-menu-recolhido", collapsed ? "0" : "1"); } catch { /* aparelho sem armazenamento: vale só nesta visita */ }
+      return !collapsed;
+    });
+  }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -517,8 +528,8 @@ export default function AdminPage() {
 
   return (
     <ConsentGate me={me}>
-    <div className={`admin-shell${isMobile ? " admin-shell-mobile" : ""}`}>
-      {!isMobile && (
+    <div className={`admin-shell${isMobile ? " admin-shell-mobile" : ""}${!isMobile && sidebarCollapsed ? " admin-shell-collapsed" : ""}`}>
+      {!isMobile && !sidebarCollapsed && (
       <aside className="admin-sidebar" aria-label="Navegação administrativa">
         <div className="admin-brand">
           <MovahLogo className="admin-brand-logo" />
@@ -527,6 +538,18 @@ export default function AdminPage() {
             <span>{isAdmin ? "Controle total da plataforma" : "Moderação autorizada"}</span>
           </div>
         </div>
+
+        <button
+          type="button"
+          className="admin-sidebar-toggle"
+          aria-expanded="true"
+          aria-label="Recolher menu lateral"
+          title="Recolher menu pra tela ficar inteira"
+          onClick={toggleSidebar}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5M19 5.5l-6 6.5 6 6.5" /></svg>
+          <span>Recolher menu</span>
+        </button>
 
         <nav className="admin-nav">
           {visibleSections.map((item, index) => (
@@ -608,6 +631,19 @@ export default function AdminPage() {
           </header>
         ) : (
           <header className="admin-topbar">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                className="admin-sidebar-expand"
+                aria-expanded="false"
+                aria-label="Mostrar menu lateral"
+                title="Mostrar menu lateral"
+                onClick={toggleSidebar}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+                <span>Menu</span>
+              </button>
+            )}
             <div className="admin-title-block">
               <nav className="admin-ux-breadcrumb" aria-label="Você está aqui">
                 <span>Admin</span>

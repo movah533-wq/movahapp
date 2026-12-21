@@ -341,6 +341,17 @@ export default function SocialApp() {
   const scrollByViewRef = useRef<Record<string, number>>({});
   const [cartCount, setCartCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Menu lateral recolhível no computador, igual ao Admin: recolhido,
+  // o conteúdo ganha a tela. A escolha fica lembrada neste aparelho.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== "undefined" && window.localStorage.getItem("movah-menu-recolhido") === "1",
+  );
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((collapsed) => {
+      try { window.localStorage.setItem("movah-menu-recolhido", collapsed ? "0" : "1"); } catch { /* vale só nesta visita */ }
+      return !collapsed;
+    });
+  }, []);
   const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution">("posts");
   const [ctaProgramId, setCtaProgramId] = useState<string | null>(null);
   const [ctaProductId, setCtaProductId] = useState<string | null>(null);
@@ -1194,10 +1205,21 @@ export default function SocialApp() {
 
   return (
     <ConsentGate me={me}>
-    <div className={`shell ${view === "messages" ? "shell-messages" : ""}`}>
+    <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
         <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
           <MovahLogo className="brand-logo" />
+        </button>
+        <button
+          type="button"
+          className="sidebar-toggle"
+          aria-expanded="true"
+          aria-label="Recolher menu lateral"
+          title="Recolher menu pra tela ficar inteira"
+          onClick={toggleSidebar}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5M19 5.5l-6 6.5 6 6.5" /></svg>
+          <span>Recolher menu</span>
         </button>
         {renderNavSections()}
         <div className="grow" />
@@ -1212,6 +1234,19 @@ export default function SocialApp() {
       </aside>
 
       <main className="main">
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            className="sidebar-expand"
+            aria-expanded="false"
+            aria-label="Mostrar menu lateral"
+            title="Mostrar menu lateral"
+            onClick={toggleSidebar}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            <span>Menu</span>
+          </button>
+        )}
         <header className="topbar">
           <button
             type="button"

@@ -6347,3 +6347,43 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: .78rem; font-weight: 750;
 }
+
+/* ===== Menu lateral recolhível no computador (app do usuário) =====
+   Mesmo padrão do Admin: recolhido, o conteúdo ganha a tela e o
+   botão "Menu" traz a lateral de volta. No celular nada muda. */
+.sidebar-toggle {
+  display: flex; align-items: center; gap: .6rem;
+  min-height: 44px; padding: .55rem .9rem;
+  border: 1px solid rgba(216,180,254,.2); border-radius: 999px;
+  background: rgba(255,255,255,.045); color: var(--muted);
+  font: inherit; font-weight: 850; cursor: pointer; text-align: left;
+}
+.sidebar-toggle svg { width: 20px; height: 20px; flex: 0 0 auto; }
+.sidebar-toggle:hover { color: #fff; background: rgba(168,85,247,.16); }
+.sidebar-expand { display: none; }
+@media (min-width: 1025px) {
+  .shell { transition: grid-template-columns .25s ease; }
+  .shell.shell-collapsed { grid-template-columns: minmax(0, 920px) 320px; }
+  .shell.shell-collapsed .sidebar { display: none; }
+  .shell.shell-collapsed .sidebar-expand {
+    display: inline-flex; align-items: center; gap: .55rem;
+    justify-self: start;
+    min-height: 48px; padding: .6rem 1.05rem;
+    border: 1px solid rgba(217,70,239,.45); border-radius: 999px;
+    background: linear-gradient(90deg, rgba(124,58,237,.4), rgba(217,70,239,.3), rgba(249,115,22,.3));
+    color: #fff; font: inherit; font-weight: 900; cursor: pointer;
+  }
+  .shell.shell-collapsed .sidebar-expand svg { width: 21px; height: 21px; }
+  .shell.shell-collapsed .sidebar-expand:hover { filter: brightness(1.15); }
+  /* Mensagens recolhido: a conversa fica com a tela inteira. */
+  .shell.shell-messages.shell-collapsed { grid-template-columns: minmax(0, 1fr) 308px; }
+}
+@media (min-width: 1025px) and (max-width: 1440px) {
+  .shell.shell-messages.shell-collapsed { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1025px) and (max-width: 1180px) {
+  .shell.shell-collapsed { grid-template-columns: minmax(0, 920px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell { transition: none; }
+}
