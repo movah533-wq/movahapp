@@ -4763,3 +4763,51 @@ button.health-tool-card:active { transform: scale(.99); }
   .explore-grid { margin-inline: -.35rem; }
   .explore-person-card { flex-basis: 142px; }
 }
+
+/* Permissões de publicação: selo temporário, duração e toggles do Admin */
+.explore-tile-temp {
+  position: absolute; left: .45rem; bottom: .45rem; z-index: 2;
+  background: rgba(0,0,0,.62); color: #fff; font-size: .68rem; font-weight: 600;
+  padding: .22rem .5rem; border-radius: 999px; pointer-events: none;
+}
+.grid-item .explore-tile-temp { bottom: 2rem; }
+.create-duration-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
+.create-duration-tabs button {
+  flex: 1 1 140px; min-height: 48px; border-radius: 14px; cursor: pointer;
+  border: 1px solid rgba(217,70,239,.45); background: rgba(255,255,255,.04);
+  color: inherit; font: inherit; font-weight: 600; padding: .6rem .8rem;
+}
+.create-duration-tabs button.active {
+  background: linear-gradient(135deg, #7c3aed, #d946ef 52%, #f97316);
+  color: #fff; border-color: transparent;
+}
+.create-duration-note { margin: 0; opacity: .85; font-size: .92rem; }
+.admin-permission-toggles { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .6rem; }
+.admin-permission-toggles .btn { min-height: 44px; }
+.brand-logo-button {
+  background: none; border: 0; padding: .35rem .5rem; margin: -.35rem -.5rem;
+  cursor: pointer; border-radius: 16px; min-height: 48px;
+  display: inline-flex; align-items: center; justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+.brand-logo-button:focus-visible { outline: 2px solid #d946ef; outline-offset: 2px; }
+.sidebar .brand-logo-button { width: 100%; }
+
+/* Barra superior: logo no centro absoluto, menu à esquerda,
+   mensagem + notificação juntas à direita */
+@media (max-width: 1024px) {
+  .topbar .brand-logo-button {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    margin: 0; padding: .3rem .4rem; z-index: 1;
+  }
+  .topbar > .round-icon-btn { position: relative; z-index: 2; }
+  .topbar-actions { margin-left: auto; gap: .2rem; position: relative; z-index: 2; }
+}
+@media (max-width: 430px) {
+  /* 360px: logo 135px centrada termina ~239px; glifo da mensagem
+     começa ~241px — sem sobreposição, ícones continuam grandes */
+  .topbar .brand-logo { width: min(158px, 37.5vw); height: auto; }
+  .topbar .round-icon-btn { width: 50px; height: 60px; }
+  .topbar .round-icon-btn .ui-icon { width: 36px; height: 36px; }
+}

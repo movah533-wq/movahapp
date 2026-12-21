@@ -101,6 +101,13 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         Você é responsável pelo que publica e garante que tem direito de
         publicar (inclusive imagem de outras pessoas que apareçam).
       </p>
+      <p>
+        Publicação comum no feed é <strong>temporária</strong>: fica visível por
+        24 horas e depois é apagada automaticamente, junto com a mídia,
+        comentários e curtidas dela. Vídeo curto e publicação fixa no perfil
+        são recursos para pessoas autorizadas pela administração da Movah.
+        Stories também duram 24 horas.
+      </p>
 
       <h2>5. Evolução e mensagens são privadas</h2>
       <p>
@@ -219,7 +226,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
       <h2>Quais dados coletamos e para quê</h2>
       <ul>
         <li><strong>Cadastro e conta:</strong> nome, nome de usuário, e-mail, data de nascimento (privada, só para confirmar maioridade) e aceite destes documentos. Base: execução do contrato e obrigação legal.</li>
-        <li><strong>Perfil e conteúdo:</strong> foto, bio, publicações, comentários, curtidas, seguidores e stories (stories somem da exibição em 24 horas). Base: execução do contrato.</li>
+        <li><strong>Perfil e conteúdo:</strong> foto, bio, publicações, comentários, curtidas, seguidores e stories e publicações temporárias do feed (apagados após 24 horas). Base: execução do contrato.</li>
         <li>
           <strong>Evolução corporal (dado de saúde, sensível na LGPD):</strong>{" "}
           peso, medidas, notas e fotos que você registra. É privada por padrão
@@ -262,7 +269,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
 
       <h2>Por quanto tempo guardamos</h2>
       <ul>
-        <li>Dados da conta e do conteúdo: enquanto sua conta existir.</li>
+        <li>Dados da conta e do conteúdo fixo: enquanto sua conta existir. Publicação temporária do feed e story são apagados automaticamente após 24 horas (conteúdo e mídia).</li>
         <li>Ao excluir a conta: perfil, conteúdo, evolução, dados de saúde, mensagens e mídias são apagados; pedidos/pagamentos ficam anonimizados pelo prazo de obrigação fiscal/contábil (em regra, 5 anos).</li>
         <li>Cópias de segurança dos provedores giram por período limitado e depois são substituídas.</li>
         <li>Denúncias e registros de moderação podem ficar pelo tempo necessário para segurança da comunidade e defesa de direitos, sem expor sua evolução ou mensagens privadas.</li>

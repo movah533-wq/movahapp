@@ -539,6 +539,42 @@ export function AdminUserDirectory({
   const [detail, setDetail] = useState<AdminUserDetail | null>(null);
   const [detailRow, setDetailRow] = useState<AdminUserDirectoryRow | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [permissionBusy, setPermissionBusy] = useState(false);
+
+  async function togglePublishPermission(
+    user: Profile,
+    field: "can_publish_reels" | "can_publish_permanent",
+  ) {
+    const nextReels = field === "can_publish_reels" ? !user.can_publish_reels : Boolean(user.can_publish_reels);
+    const nextPermanent = field === "can_publish_permanent" ? !user.can_publish_permanent : Boolean(user.can_publish_permanent);
+    setPermissionBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("set_user_publish_permissions", {
+        p_user_id: user.id,
+        p_can_publish_reels: nextReels,
+        p_can_publish_permanent: nextPermanent,
+      });
+      if (error) throw error;
+      const result = data as { gained?: string[]; lost?: string[] };
+      const patch = { can_publish_reels: nextReels, can_publish_permanent: nextPermanent };
+      setRows((current) => current.map((row) => (row.id === user.id ? { ...row, ...patch } : row)));
+      setDetailRow((current) => (current && current.id === user.id ? { ...current, ...patch } : current));
+      setDetail((current) => (current && current.profile.id === user.id
+        ? { ...current, profile: { ...current.profile, ...patch } }
+        : current));
+      onNotice(
+        result.gained?.length
+          ? `@${user.username} agora pode ${result.gained.join(" e ")}. A pessoa foi avisada.`
+          : result.lost?.length
+            ? `Permissão retirada de @${user.username}: ${result.lost.join(" e ")}.`
+            : `Permissões de @${user.username} atualizadas.`,
+      );
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setPermissionBusy(false);
+    }
+  }
   const pageSize = 25;
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
@@ -950,6 +986,13 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                       {user.is_suspended ? "Suspenso" : "Ativo"}
                     </span>
                     <div className="muted small">{user.is_private ? "Perfil privado" : "Perfil público"}</div>
+                    {(user.role === "admin" || user.can_publish_reels || user.can_publish_permanent) && (
+                      <span className="badge official-badge">
+                        {user.role === "admin"
+                          ? "Admin · publica tudo"
+                          : `Autorizado${user.can_publish_reels ? " · vídeo curto" : ""}${user.can_publish_permanent ? " · post fixo" : ""}`}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <div className="admin-table-actions">
@@ -1055,6 +1098,38 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                 )}
               </div>
             </div>
+
+            <section className="card panel" aria-label="Permissões de publicação">
+              <h3>Permissões de publicação</h3>
+              <p className="muted small">
+                Sem permissão, a pessoa publica no feed só como temporário (24 horas) e não publica vídeo curto.
+                Quem ganha permissão é avisado por notificação. Fica registrado quem concedeu ou retirou.
+              </p>
+              {detail.profile.role === "admin" ? (
+                <span className="badge official-badge">Admin · publica tudo</span>
+              ) : (
+                <div className="admin-permission-toggles">
+                  <button
+                    type="button"
+                    className={`btn small ${detail.profile.can_publish_reels ? "" : "secondary"}`}
+                    disabled={permissionBusy || busy}
+                    aria-pressed={Boolean(detail.profile.can_publish_reels)}
+                    onClick={() => void togglePublishPermission(detail.profile, "can_publish_reels")}
+                  >
+                    {detail.profile.can_publish_reels ? "✓ Vídeo curto liberado" : "Liberar vídeo curto"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn small ${detail.profile.can_publish_permanent ? "" : "secondary"}`}
+                    disabled={permissionBusy || busy}
+                    aria-pressed={Boolean(detail.profile.can_publish_permanent)}
+                    onClick={() => void togglePublishPermission(detail.profile, "can_publish_permanent")}
+                  >
+                    {detail.profile.can_publish_permanent ? "✓ Post fixo liberado" : "Liberar post fixo"}
+                  </button>
+                </div>
+              )}
+            </section>
 
             {detailRow && (
               <section className="admin-kpi-grid compact" aria-label="Resumo comercial do cliente">

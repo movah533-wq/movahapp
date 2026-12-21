@@ -173,9 +173,13 @@ export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]>
 type PostsQuery = ReturnType<typeof basePostsQuery>;
 
 function basePostsQuery(limit: number) {
+  // Post temporário expirado não aparece em feed, explorar, perfil,
+  // busca nem vídeo curto — mesmo antes da limpeza apagar do banco.
+  const now = new Date().toISOString();
   return getSupabase()
     .from("posts")
     .select("*")
+    .or(`expires_at.is.null,expires_at.gt.${now}`)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit);
@@ -424,7 +428,11 @@ export async function loadSavedPostsPage(meId: string, cursor: string | null = n
   if (!ids.length) return { items: [], hasMore: false, nextCursor: null };
   const { data: postRows, error: postsError } = await getSupabase().from("posts").select("*").in("id", ids);
   throwIfError(postsError);
-  const hydrated = await hydratePosts((postRows ?? []) as Post[], meId);
+  const now = Date.now();
+  const aliveRows = ((postRows ?? []) as Post[]).filter(
+    (post) => !post.expires_at || new Date(post.expires_at).getTime() > now,
+  );
+  const hydrated = await hydratePosts(aliveRows, meId);
   const order = new Map(ids.map((id, index) => [id, index]));
   const items = hydrated.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const hasMore = rows.length > limit;

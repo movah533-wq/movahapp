@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { getProfiles } from "@/lib/data";
 import { friendlyErrorMessage } from "@/lib/auth";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
-import { isOfficialPostActive, type CommentRow, type Post, type PostMedia, type Profile } from "@/lib/types";
+import { isOfficialPostActive, temporaryPostLabel, type CommentRow, type Post, type PostMedia, type Profile } from "@/lib/types";
 import { Avatar, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
@@ -220,6 +220,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           <div className="muted small">
             {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             {post.post_type === "reel" ? " · Vídeo curto" : ""}
+            {temporaryPostLabel(post) ? ` · ⏳ ${temporaryPostLabel(post)}` : ""}
           </div>
           {post.is_official && (
             <div className="official-badges">

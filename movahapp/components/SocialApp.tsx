@@ -74,6 +74,7 @@ import {
   updateMyOrderShippingAddress,
   validateShippingAddress,
 } from "@/lib/commerce";
+import { canPublishPermanent, canPublishReels, temporaryPostLabel } from "@/lib/types";
 import type {
   Payment,
   Order,
@@ -763,6 +764,20 @@ export default function SocialApp() {
     void changeView(target);
   }
 
+  /** Logo = início: de qualquer tela volta pro feed; já no feed, sobe pro topo. */
+  function goHome() {
+    setMenuOpen(false);
+    setStoryAuthorId(null);
+    if (view === "feed") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    void changeView("feed").then(() => {
+      requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+    });
+    window.scrollTo({ top: 0 });
+  }
+
   function isNavActive(target: NavTarget) {
     if (target === "evolution") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "evolution";
     if (target === "profile") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "posts";
@@ -932,7 +947,9 @@ export default function SocialApp() {
     <ConsentGate me={me}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""}`}>
       <aside className="sidebar">
-        <MovahLogo className="brand-logo" />
+        <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
+          <MovahLogo className="brand-logo" />
+        </button>
         {renderNavSections()}
         <div className="grow" />
         <div className="row">
@@ -957,7 +974,9 @@ export default function SocialApp() {
           >
             <NavIcon target="menu" />
           </button>
-          <MovahLogo className="brand-logo" />
+          <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
+            <MovahLogo className="brand-logo" />
+          </button>
           <span className="topbar-actions">
             <button
               type="button"
@@ -1095,6 +1114,7 @@ export default function SocialApp() {
             error={error}
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
+            canCreate={canPublishReels(me)}
             onCreate={() => { setCreateInitialMode("reel"); setCreateLocked(false); setCreateKey((key) => key + 1); void changeView("create"); }}
             onRetry={() => void changeView("reels")}
             onOpenCta={openPostCta}
@@ -1259,7 +1279,9 @@ export default function SocialApp() {
           <button type="button" className="drawer-backdrop" aria-label="Fechar menu" onClick={() => setMenuOpen(false)} />
           <aside id="movah-menu" className="drawer" role="dialog" aria-modal="true" aria-label="Menu da Movah">
             <div className="drawer-head">
-              <MovahLogo className="brand-logo" />
+              <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
+                <MovahLogo className="brand-logo" />
+              </button>
               <button ref={menuCloseRef} type="button" className="round-icon-btn" aria-label="Fechar menu" onClick={() => setMenuOpen(false)}>
                 <NavIcon target="close" />
               </button>
@@ -1573,6 +1595,7 @@ function ExploreView({
           <span className="explore-tile-text">{post.caption || `@${post.author?.username ?? ""}`}</span>
         )}
         {official && <span className="explore-tile-official">Oficial Movah</span>}
+        {temporaryPostLabel(post) && <span className="explore-tile-temp">⏳ {temporaryPostLabel(post)}</span>}
         {post.post_type === "reel" ? (
           <span className="explore-tile-play"><Icon name="play" filled /></span>
         ) : (post.media?.length ?? 0) > 1 ? (
@@ -1926,7 +1949,13 @@ function CreateView({
   onDone: (message: string) => Promise<void>;
   onError: (message: string) => void;
 }) {
-  const [mode, setMode] = useState<"feed" | "reel" | "story">(initialMode);
+  const mayPublishReel = canPublishReels(me);
+  const mayPublishPermanent = canPublishPermanent(me);
+  const [mode, setMode] = useState<"feed" | "reel" | "story">(
+    initialMode === "reel" && !mayPublishReel ? "feed" : initialMode,
+  );
+  // Feed: temporário (24h) é o padrão de todo mundo; fixo só com permissão.
+  const [duration, setDuration] = useState<"temporary" | "permanent">("temporary");
   const [step, setStep] = useState<"capture" | "details">("capture");
   const [caption, setCaption] = useState("");
   const [location, setLocation] = useState("");
@@ -2002,6 +2031,7 @@ function CreateView({
 
   function changeMode(nextMode: "feed" | "reel" | "story") {
     if (lockMode) return;
+    if (nextMode === "reel" && !mayPublishReel) return;
     setMode(nextMode);
   }
 
@@ -2073,11 +2103,15 @@ function CreateView({
         return;
       }
 
+      const expiresAt = mode === "feed" && !(mayPublishPermanent && duration === "permanent")
+        ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+        : null;
       const { data: post, error: postError } = await supabase.from("posts").insert({
         author_id: me.id,
         caption,
         location: location || null,
         post_type: mode,
+        expires_at: expiresAt,
         allow_comments: allowComments,
       }).select("*").single();
       if (postError) throw postError;
@@ -2102,7 +2136,14 @@ function CreateView({
         await supabase.from("posts").delete().eq("id", post.id);
         throw err;
       }
-      await onDone(withOptimizationNotice(mode === "reel" ? "Vídeo curto publicado." : "Publicação criada.", results));
+      await onDone(withOptimizationNotice(
+        mode === "reel"
+          ? "Vídeo curto publicado."
+          : expiresAt
+            ? "Publicação criada. Ela some em 24 horas."
+            : "Publicação fixa criada.",
+        results,
+      ));
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -2115,7 +2156,9 @@ function CreateView({
     <div className="create-mode-tabs" role="tablist" aria-label="Tipo de criação">
       <button type="button" role="tab" aria-selected={mode === "feed"} className={mode === "feed" ? "active" : ""} onClick={() => changeMode("feed")}>Publicação</button>
       <button type="button" role="tab" aria-selected={mode === "story"} className={mode === "story" ? "active" : ""} onClick={() => changeMode("story")}>Story</button>
-      <button type="button" role="tab" aria-selected={mode === "reel"} className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Vídeo curto</button>
+      {mayPublishReel && (
+        <button type="button" role="tab" aria-selected={mode === "reel"} className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Vídeo curto</button>
+      )}
     </div>
   );
 
@@ -2262,6 +2305,17 @@ function CreateView({
                   <span>Permitir comentários</span>
                   <input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} />
                 </label>
+                {mode === "feed" && (mayPublishPermanent ? (
+                  <div className="create-field">
+                    <span>Duração da publicação</span>
+                    <div className="create-duration-tabs" role="tablist" aria-label="Duração da publicação">
+                      <button type="button" role="tab" aria-selected={duration === "temporary"} className={duration === "temporary" ? "active" : ""} onClick={() => setDuration("temporary")}>⏳ Temporária · 24h</button>
+                      <button type="button" role="tab" aria-selected={duration === "permanent"} className={duration === "permanent" ? "active" : ""} onClick={() => setDuration("permanent")}>📌 Fixa no perfil</button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="create-duration-note">⏳ Publicação temporária: fica no feed por 24 horas e depois some.</p>
+                ))}
               </>
             )}
           </div>
@@ -2645,6 +2699,7 @@ function ProfileView({
                 {(post.post_type === "reel" || (post.media?.length ?? 0) > 1) && (
                   <span className="grid-item-badge"><Icon name={post.post_type === "reel" ? "reels" : "gallery"} /></span>
                 )}
+                {temporaryPostLabel(post) && <span className="explore-tile-temp">⏳ {temporaryPostLabel(post)}</span>}
                 <span className="grid-item-meta"><Icon name="heart" filled />{post.likes_count ?? 0}</span>
               </button>
             );

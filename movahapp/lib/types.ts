@@ -13,6 +13,9 @@ export interface Profile {
   is_private: boolean;
   role: Role;
   is_suspended: boolean;
+  /** Permissões concedidas pelo admin (admin tem tudo sem precisar). */
+  can_publish_reels?: boolean;
+  can_publish_permanent?: boolean;
   created_at: string;
   updated_at: string;
   avatar_url?: string | null;
@@ -37,6 +40,8 @@ export interface Post {
   caption: string;
   location: string | null;
   post_type: "feed" | "reel";
+  /** Nulo = fixo. Preenchido = temporário, some ao expirar (24h). */
+  expires_at?: string | null;
   allow_comments: boolean;
   is_official: boolean;
   is_pinned: boolean;
@@ -716,4 +721,23 @@ export interface AdminGlobalSearchResult {
   subtitle: string;
   section: "users" | "content" | "programs" | "products" | "orders" | "reports";
   created_at: string | null;
+}
+
+/** Quem pode publicar vídeo curto / post fixo (admin sempre pode). */
+export function canPublishReels(profile: Pick<Profile, "role" | "can_publish_reels"> | null | undefined): boolean {
+  return Boolean(profile && (profile.role === "admin" || profile.can_publish_reels));
+}
+
+export function canPublishPermanent(profile: Pick<Profile, "role" | "can_publish_permanent"> | null | undefined): boolean {
+  return Boolean(profile && (profile.role === "admin" || profile.can_publish_permanent));
+}
+
+/** Selo discreto do post temporário: "some em 5h" / "some em 40min". */
+export function temporaryPostLabel(post: Pick<Post, "expires_at">): string | null {
+  if (!post.expires_at) return null;
+  const ms = new Date(post.expires_at).getTime() - Date.now();
+  if (ms <= 0) return "expirando";
+  const minutes = Math.ceil(ms / 60000);
+  if (minutes < 60) return `some em ${minutes}min`;
+  return `some em ${Math.ceil(minutes / 60)}h`;
 }

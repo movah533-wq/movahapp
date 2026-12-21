@@ -16,6 +16,8 @@ interface Props {
   onOpenProfile: (profileId: string) => void;
   onReport: (targetType: string, targetId: string) => void;
   onCreate: () => void;
+  /** Só autorizado/admin publica vídeo curto; sem isso, sem botão. */
+  canCreate?: boolean;
   onRetry: () => void;
   onOpenCta?: (post: Post) => void;
   initialPostId?: string | null;
@@ -26,7 +28,7 @@ interface Props {
 }
 
 
-export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, initialPostId, onNotice, onError, onLoadMore, hasMore }: Props) {
+export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenProfile, onReport, onCreate, canCreate = false, onRetry, onOpenCta, initialPostId, onNotice, onError, onLoadMore, hasMore }: Props) {
   const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [tab, setTab] = useState<"all" | "friends">("all");
@@ -161,11 +163,11 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
           <p>
             {error
               ? "Confira sua conexão e tente novamente. Nenhum vídeo de exemplo é exibido."
-              : "Quando você ou as pessoas que você segue publicarem vídeos curtos, eles aparecerão aqui em tela cheia."}
+              : canCreate ? "Quando você ou as pessoas que você segue publicarem vídeos curtos, eles aparecerão aqui em tela cheia." : "Vídeos curtos são publicados por pessoas autorizadas pela Movah. Quando houver um, ele aparece aqui em tela cheia."}
           </p>
           <div className="row" style={{ justifyContent: "center" }}>
             {error && <button className="btn secondary" onClick={onRetry}>Tentar novamente</button>}
-            <button className="btn" onClick={onCreate}>Publicar vídeo curto</button>
+            {canCreate && <button className="btn" onClick={onCreate}>Publicar vídeo curto</button>}
           </div>
         </Empty>
       </section>
@@ -210,9 +212,13 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
         ))}
       </div>
       <div className="reels-topbar">
-        <button type="button" className="reels-create" onClick={onCreate} aria-label="Publicar vídeo curto" title="Publicar vídeo curto">
-          <Icon name="plus" size={26} />
-        </button>
+        {canCreate ? (
+          <button type="button" className="reels-create" onClick={onCreate} aria-label="Publicar vídeo curto" title="Publicar vídeo curto">
+            <Icon name="plus" size={26} />
+          </button>
+        ) : (
+          <span className="reels-topbar-spacer" aria-hidden="true" />
+        )}
         <div className="reels-tabs" role="tablist" aria-label="Filtrar vídeos curtos">
           <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => { setTab("all"); setActiveIndex(0); }}>Vídeos curtos</button>
           <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => { setTab("friends"); setActiveIndex(0); }}>Amigos</button>
