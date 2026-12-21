@@ -202,7 +202,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           <button type="button" className="reel-thumb" onClick={() => onOpenReel(post)} aria-label="Abrir vídeo curto">
             {media.url ? <video src={media.url} muted playsInline preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
             <span className="reel-thumb-badge"><Icon name="reels" size={15} /> Vídeo curto</span>
-            <span className="reel-thumb-play"><Icon name="play" size={30} /></span>
+            <span className="reel-thumb-play"><Icon name="play" size={34} /></span>
           </button>
         </div>
       ) : media ? (

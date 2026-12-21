@@ -556,7 +556,7 @@ export default function SocialApp() {
           <PurchasesView me={me} onNotice={setNotice} onError={setError} onPrograms={() => void changeView("programs")} onShop={() => void changeView("shop")} />
         )}
         {view === "messages" && (
-          <MessagesView me={me} onOpenProfile={openProfile} onReport={(type, id) => setReportTarget({ type, id })} onNotice={setNotice} onError={setError} />
+          <MessagesView me={me} stories={stories} onOpenProfile={openProfile} onReport={(type, id) => setReportTarget({ type, id })} onNotice={setNotice} onError={setError} />
         )}
         {view === "notifications" && (
           <NotificationsView me={me} onOpenProfile={openProfile} onNotice={setNotice} onError={setError} onRead={() => refreshBadges(me.id)} />
@@ -2421,9 +2421,10 @@ function MessageTicks({ conversation, message, meId }: { conversation?: Conversa
 }
 
 function MessagesView({
-  me, onOpenProfile, onReport, onNotice, onError,
+  me, stories, onOpenProfile, onReport, onNotice, onError,
 }: {
   me: Profile;
+  stories: Story[];
   onOpenProfile: (id: string) => void;
   onReport: (type: string, id: string) => void;
   onNotice: (m: string) => void;
@@ -2718,9 +2719,10 @@ function MessagesView({
     <section className={`card messages-layout ${mobileChatOpen ? "chat-open" : ""}`} aria-label="Mensagens">
       <div className="conversation-list">
         <div className="messages-list-head">
-          <h1>Mensagens</h1>
-          <IconButton icon="usersPlus" label="Novo grupo" onClick={() => setShowGroup(true)} />
+          <strong className="messages-username">@{me.username}</strong>
+          <IconButton icon="edit" label="Nova conversa em grupo" onClick={() => setShowGroup(true)} />
         </div>
+        <h1 className="messages-title">Mensagens</h1>
         <label className="messages-search">
           <Icon name="search" size={19} />
           <span className="sr-only">Buscar conversa</span>
@@ -2766,7 +2768,11 @@ function MessagesView({
               >
                 {conversation.type === "group"
                   ? <span className="avatar group-avatar" aria-hidden="true">{(conversation.title || "G").slice(0, 1).toUpperCase()}</span>
-                  : <Avatar profile={others[0]} size={50} />}
+                  : (
+                    <span className={`conversation-avatar ${others[0] && stories.some((story) => story.author_id === others[0].id && !story.viewed) ? "has-story" : ""}`}>
+                      <Avatar profile={others[0]} size={64} />
+                    </span>
+                  )}
                 <span className="conversation-copy">
                   <span className="conversation-title-row">
                     <strong>{conversationTitle(conversation, me.id)}</strong>
@@ -2781,7 +2787,7 @@ function MessagesView({
                       )}
                       {messagePreview(conversation, me.id)}
                     </span>
-                    {unread > 0 && <span className="unread-badge" aria-label={`${unread} mensagens não lidas`}>{unread > 99 ? "99+" : unread}</span>}
+                    {unread > 0 && <span className="unread-dot" aria-hidden="true" />}{unread > 0 && <span className="unread-badge" aria-label={`${unread} mensagens não lidas`}>{unread > 99 ? "99+" : unread}</span>}
                   </span>
                 </span>
               </button>
@@ -2867,7 +2873,12 @@ function MessagesView({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={message.media_url} alt="Imagem enviada na conversa" />
                   )}
-                  {message.media_url && message.media_type === "video" && <video src={message.media_url} controls playsInline preload="metadata" />}
+                  {message.media_url && message.media_type === "video" && (
+                    <span className="bubble-media">
+                      <video src={message.media_url} controls playsInline preload="metadata" />
+                      <span className="bubble-media-play" aria-hidden="true"><Icon name="play" size={30} /></span>
+                    </span>
+                  )}
                   {message.media_url && message.media_type === "file" && (
                     <a className="bubble-file" href={message.media_url} target="_blank" rel="noreferrer">
                       <Icon name="paperclip" size={21} />

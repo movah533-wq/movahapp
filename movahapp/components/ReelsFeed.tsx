@@ -23,9 +23,13 @@ interface Props {
 }
 
 
-export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, initialPostId, onNotice, onError }: Props) {
-  const initialIndex = Math.max(0, posts.findIndex((post) => post.id === initialPostId));
+export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, initialPostId, onNotice, onError }: Props) {
+  const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
   const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const [tab, setTab] = useState<"all" | "friends">("all");
+  const posts = tab === "friends"
+    ? allPosts.filter((post) => post.author_id === me.id || post.follow_status === "accepted")
+    : allPosts;
   const [muted, setMuted] = useState(true);
   const [manualPaused, setManualPaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -125,6 +129,19 @@ export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, on
     );
   }
 
+  if (!loading && posts.length === 0 && tab === "friends" && allPosts.length > 0) {
+    return (
+      <section className="reels-state" aria-label="Vídeos curtos de amigos">
+        <Empty title="Nenhum vídeo de quem você segue ainda">
+          <p>Quando alguém que você segue publicar um vídeo curto, ele aparece aqui.</p>
+          <div className="row" style={{ justifyContent: "center" }}>
+            <button className="btn" onClick={() => setTab("all")}>Ver todos os vídeos</button>
+          </div>
+        </Empty>
+      </section>
+    );
+  }
+
   if (!loading && posts.length === 0) {
     return (
       <section className="reels-state" aria-label="Vídeos curtos">
@@ -179,6 +196,16 @@ export default function ReelsFeed({ posts, me, loading, error, onOpenProfile, on
             onError={onError}
           />
         ))}
+      </div>
+      <div className="reels-topbar">
+        <button type="button" className="reels-create" onClick={onCreate} aria-label="Publicar vídeo curto" title="Publicar vídeo curto">
+          <Icon name="plus" size={26} />
+        </button>
+        <div className="reels-tabs" role="tablist" aria-label="Filtrar vídeos curtos">
+          <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => { setTab("all"); setActiveIndex(0); }}>Vídeos curtos</button>
+          <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => { setTab("friends"); setActiveIndex(0); }}>Amigos</button>
+        </div>
+        <span className="reels-topbar-spacer" aria-hidden="true" />
       </div>
       <div className="reels-counter" aria-live="polite">
         {Math.min(activeIndex + 1, posts.length)} / {posts.length}
