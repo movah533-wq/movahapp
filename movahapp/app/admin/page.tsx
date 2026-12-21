@@ -11,6 +11,7 @@ import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
 import { getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
 import { friendlyErrorMessage, hardNavigate, signOutDestination, signOutMovah } from "@/lib/auth";
+import { lockScroll } from "@/lib/scrollLock";
 import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
@@ -189,6 +190,7 @@ export default function AdminPage() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const menuCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const isAdmin = me?.role === "admin";
   // Já nasce sabendo o aparelho: primeiro render no celular já é o
@@ -363,6 +365,22 @@ export default function AdminPage() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [denied, me, section]);
+
+  // Menu lateral do Admin = mesmo comportamento do menu do usuário:
+  // trava a rolagem de trás, Esc fecha e o foco vai pro botão fechar.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const unlockScroll = lockScroll();
+    menuCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      unlockScroll();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   const handleNotice = useCallback((message: string) => {
     setNotice(message);
@@ -547,6 +565,16 @@ export default function AdminPage() {
       <main className="admin-main">
         {isMobile ? (
           <header className="admin-mobile-top">
+            <button
+              type="button"
+              className="admin-mobile-icon-btn"
+              aria-label="Abrir menu do Admin"
+              aria-expanded={menuOpen}
+              aria-controls="admin-menu"
+              onClick={() => setMenuOpen(true)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
             {effectiveSection !== (isAdmin ? "dashboard" : "content") ? (
               <button
                 type="button"
@@ -577,15 +605,6 @@ export default function AdminPage() {
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
               </button>
             )}
-            <button
-              type="button"
-              className="admin-mobile-icon-btn"
-              aria-label="Abrir menu do Admin"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen(true)}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-            </button>
           </header>
         ) : (
           <header className="admin-topbar">
@@ -677,6 +696,7 @@ export default function AdminPage() {
             className={!primaryIds.includes(effectiveSection) ? "active" : ""}
             aria-label="Mais seções do Admin"
             aria-expanded={menuOpen}
+            aria-controls="admin-menu"
             onClick={() => setMenuOpen(true)}
           >
             <span className="admin-mobile-nav-icon">
@@ -689,50 +709,48 @@ export default function AdminPage() {
       )}
 
       {isMobile && menuOpen && (
-        <div className="admin-mobile-sheet-backdrop" role="presentation" onClick={() => setMenuOpen(false)}>
-          <section
-            className="admin-mobile-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Menu do Admin"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="admin-mobile-sheet-head">
-              <div className="row">
-                <Avatar profile={me} />
-                <div className="grow">
-                  <strong>@{me.username}</strong>
-                  <span className="muted small">{me.display_name} · {isAdmin ? "Admin" : "Moderador"}</span>
-                </div>
-              </div>
-              <button type="button" className="admin-mobile-icon-btn" aria-label="Fechar menu" onClick={() => setMenuOpen(false)}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        <div className="drawer-layer">
+          <button type="button" className="drawer-backdrop" aria-label="Fechar menu" onClick={() => setMenuOpen(false)} />
+          <aside id="admin-menu" className="drawer admin-drawer-menu" role="dialog" aria-modal="true" aria-label="Menu do Admin">
+            <div className="drawer-head">
+              <MovahLogo className="brand-logo" />
+              <button ref={menuCloseRef} type="button" className="round-icon-btn" aria-label="Fechar menu" onClick={() => setMenuOpen(false)}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
               </button>
             </div>
-            <nav className="admin-mobile-sheet-nav" aria-label="Todas as seções">
-              {visibleSections.map((item, index) => (
-                <div key={item.id}>
-                  {(index === 0 || visibleSections[index - 1].group !== item.group) && (
-                    <div className="admin-nav-group-title">{item.group}</div>
-                  )}
-                  <button
-                    type="button"
-                    className={effectiveSection === item.id ? "active" : ""}
-                    aria-current={effectiveSection === item.id ? "page" : undefined}
-                    onClick={() => changeSection(item.id)}
-                  >
-                    <SectionIcon>{item.icon}</SectionIcon>
-                    <span className="grow">{item.label}</span>
-                    {navBadge(item.id)}
-                  </button>
-                </div>
-              ))}
-            </nav>
-            <div className="admin-mobile-sheet-footer">
-              <Link className="btn" href="/#/inicio">← Voltar pra Movah</Link>
-              <button className="btn secondary" onClick={() => void signOut()}>Sair</button>
+            <button type="button" className="drawer-profile" onClick={() => handleOpenProfile(me.id)}>
+              <Avatar profile={me} />
+              <span className="grow">
+                <strong>{me.display_name}</strong>
+                <span className="muted small">@{me.username} · {isAdmin ? "Admin" : "Moderador"}</span>
+              </span>
+            </button>
+            <div className="drawer-scroll">
+              <nav className="admin-drawer-nav" aria-label="Todas as seções">
+                {visibleSections.map((item, index) => (
+                  <div key={item.id}>
+                    {(index === 0 || visibleSections[index - 1].group !== item.group) && (
+                      <div className="admin-nav-group-title">{item.group}</div>
+                    )}
+                    <button
+                      type="button"
+                      className={effectiveSection === item.id ? "active" : ""}
+                      aria-current={effectiveSection === item.id ? "page" : undefined}
+                      onClick={() => changeSection(item.id)}
+                    >
+                      <SectionIcon>{item.icon}</SectionIcon>
+                      <span className="grow">{item.label}</span>
+                      {navBadge(item.id)}
+                    </button>
+                  </div>
+                ))}
+              </nav>
             </div>
-          </section>
+            <div className="admin-drawer-footer">
+              <Link className="btn" href="/#/inicio">← Voltar pra Movah</Link>
+              <button type="button" className="btn secondary drawer-signout" onClick={() => void signOut()}>Sair</button>
+            </div>
+          </aside>
         </div>
       )}
     </div>

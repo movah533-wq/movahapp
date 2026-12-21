@@ -182,7 +182,8 @@ button.admin-ux-step { cursor: pointer; }
 
 /* ===== Admin focado: conteúdo primeiro, sem mistura =====
    Celular: topo compacto (onde estou + voltar + busca + menu),
-   barra do polegar embaixo e o resto numa folha de menu.
+   barra do polegar embaixo e o menu abrindo lateralmente,
+   igual ao menu da parte do usuário (drawer).
    Atalhos de cadastro só na Visão geral. Computador: sem atalho,
    ação rápida, perfil ou Sair duplicados no topo. */
 .admin-create-shortcuts {
@@ -196,6 +197,12 @@ button.admin-ux-step { cursor: pointer; }
   font-size: .72rem; font-weight: 950;
 }
 @media (min-width: 901px) {
+  /* Computador: a lateral fixa usa o mesmo fundo do menu lateral
+     do usuário, pra estrutura ser uma só nos dois aparelhos. */
+  .admin-sidebar {
+    background: radial-gradient(circle at top left, rgba(124,58,237,.34), transparent 17rem),
+      linear-gradient(180deg, #150821, #07030d 62%);
+  }
   .admin-topbar { align-items: center; padding: .9rem 1.15rem; }
   .admin-title-block h1 { font-size: 1.9rem; margin: .3rem 0 .15rem; }
   .admin-top-actions { flex: 0 1 460px; }
@@ -265,37 +272,28 @@ button.admin-ux-step { cursor: pointer; }
   .admin-mobile-nav-icon .admin-nav-badge {
     position: absolute; top: -7px; right: -14px;
   }
-  .admin-mobile-sheet-backdrop {
-    position: fixed; inset: 0; z-index: 70;
-    display: flex; align-items: flex-end;
-    background: rgba(3,1,8,.72);
+  /* Menu do Admin = mesmo drawer lateral do menu do usuário:
+     abre deslizando da esquerda, fundo sólido, perfil, seções
+     agrupadas rolando no meio, Voltar pra Movah e Sair no rodapé. */
+  .admin-drawer-menu {
+    padding-top: calc(1rem + env(safe-area-inset-top, 0px) + var(--top-breath, 0px));
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   }
-  .admin-mobile-sheet {
-    width: 100%; max-height: 88dvh; overflow-y: auto;
-    display: grid; gap: .9rem;
-    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid rgba(216,180,254,.28);
-    border-radius: 26px 26px 0 0;
-    background: #0d0518;
-    box-shadow: 0 -24px 70px rgba(0,0,0,.6);
-  }
-  .admin-mobile-sheet-head {
-    display: flex; align-items: center; justify-content: space-between; gap: .8rem;
-  }
-  .admin-mobile-sheet-head strong, .admin-mobile-sheet-head span { display: block; }
-  .admin-mobile-sheet-nav { display: grid; gap: .3rem; }
-  .admin-mobile-sheet-nav .admin-nav-group-title { padding: .7rem .6rem .2rem; }
-  .admin-mobile-sheet-nav button {
+  .admin-drawer-menu .drawer-profile strong,
+  .admin-drawer-menu .drawer-profile .small { display: block; }
+  .admin-drawer-nav { display: grid; gap: .3rem; }
+  .admin-drawer-nav .admin-nav-group-title { padding: .7rem .6rem .2rem; }
+  .admin-drawer-nav button {
     width: 100%; min-height: 52px;
     display: flex; align-items: center; gap: .8rem;
     padding: .65rem .8rem; border: 1px solid transparent; border-radius: 16px;
     background: transparent; color: var(--muted, #b8a9cc);
     font: inherit; font-weight: 850; text-align: left; cursor: pointer;
   }
-  .admin-mobile-sheet-nav button.active {
+  .admin-drawer-nav button.active {
     color: #fff; border-color: rgba(217,70,239,.4);
     background: linear-gradient(90deg, rgba(124,58,237,.42), rgba(217,70,239,.28), rgba(249,115,22,.24));
   }
-  .admin-mobile-sheet-footer { display: grid; gap: .6rem; }
-  .admin-mobile-sheet-footer .btn { width: 100%; min-height: 52px; }
+  .admin-drawer-footer { display: grid; gap: .6rem; }
+  .admin-drawer-footer .btn { width: 100%; min-height: 52px; }
 }
