@@ -10,7 +10,7 @@ import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
 import { getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
-import { friendlyErrorMessage } from "@/lib/auth";
+import { friendlyErrorMessage, signOutDestination } from "@/lib/auth";
 import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
@@ -293,7 +293,7 @@ export default function AdminPage() {
 
   async function signOut() {
     await getSupabase().auth.signOut();
-    router.replace("/login");
+    router.replace(signOutDestination());
   }
 
   if (!isSupabaseConfigured) return <SetupNotice />;
@@ -313,7 +313,7 @@ export default function AdminPage() {
           <h1>Acesso administrativo protegido</h1>
           <p className="muted">{denied || "Não foi possível confirmar sua permissão administrativa."}</p>
           <div className="row admin-denied-actions">
-            <Link className="btn" href="/">Voltar para a Movah</Link>
+            <Link className="btn" href="/#/inicio">Voltar para a Movah</Link>
             <button className="btn secondary" onClick={() => void signOut()}>Sair</button>
           </div>
         </section>
@@ -370,7 +370,7 @@ export default function AdminPage() {
               <span className="muted small">{me.display_name} · {isAdmin ? "Admin" : "Moderador"}</span>
             </div>
           </div>
-          <Link className="btn admin-back-btn" href="/">← Voltar pra Movah</Link>
+          <Link className="btn admin-back-btn" href="/#/inicio">← Voltar pra Movah</Link>
           <button className="btn secondary small" onClick={() => void signOut()}>Sair</button>
         </div>
       </aside>
@@ -466,7 +466,7 @@ export default function AdminPage() {
                 <span>{isAdmin ? "Admin" : "Moderador"}</span>
               </div>
             </div>
-            <Link className="btn admin-back-link" href="/">← Voltar pra Movah</Link>
+            <Link className="btn admin-back-link" href="/#/inicio">← Voltar pra Movah</Link>
             <button className="btn secondary small admin-signout-link" onClick={() => void signOut()}>Sair</button>
           </div>
         </header>

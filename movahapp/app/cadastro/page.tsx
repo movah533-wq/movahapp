@@ -7,7 +7,7 @@ import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { DownloadAppButton } from "@/components/InstallApp";
 import { PasswordField } from "@/components/ui";
-import { PASSWORD_RULE, authErrorMessage, loginUrlWithNext, safeNextPath } from "@/lib/auth";
+import { PASSWORD_RULE, authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { PRIVACY_VERSION, TERMS_VERSION, isAdultBirthDate } from "@/lib/legal";
 
@@ -103,7 +103,7 @@ export default function CadastroPage() {
     });
     setLoading(false);
     if (authError) { setError(authErrorMessage(authError)); return; }
-    if (data.session) { router.push(next); router.refresh(); }
+    if (data.session) { router.push(destinationAfterAuth(next)); router.refresh(); }
     else {
       setAwaitingConfirmation(true);
       setMessage("Conta criada. Confira seu e-mail para confirmar o cadastro — veja também o spam/lixo eletrônico — e depois faça login.");

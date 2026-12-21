@@ -260,9 +260,7 @@ export default function SplashIntro() {
     aliveAt = Number(window.localStorage.getItem("movah-alive-at")) || 0;
     hiddenAt = Number(window.localStorage.getItem("movah-hidden-at")) || 0;
   } catch (e) {}
-  var now = Date.now();
-  var aliveAge = aliveAt ? now - aliveAt : Infinity;
-  var hiddenAge = hiddenAt ? now - hiddenAt : Infinity;
+  void aliveAt; void hiddenAt;
   var sessionSeen = false;
   try { sessionSeen = window.sessionStorage.getItem("movah-splash-seen") === "1"; } catch (e) {}
 
@@ -293,11 +291,11 @@ export default function SplashIntro() {
     try { window.localStorage.setItem("movah-hidden-at", String(Date.now())); } catch (e) {}
   });
 
-  var closedAWhile = hiddenAge > 3000 && hiddenAge !== Infinity;
-  var wasJustAlive = aliveAge < 20000;
-  // Abrindo pelo ícone instalado, a abertura animada entra logo depois
-  // da telinha estática do aparelho — inclusive se o ícone cair em
-  // /instalar ou /login antes de redirecionar pro aplicativo.
+  // Abertura animada é só do aplicativo instalado: tocando no ícone,
+  // ela entra logo depois da telinha estática do aparelho — logado
+  // (cai no feed) ou deslogado (cai no login), inclusive se o ícone
+  // passar por /instalar ou /login antes de redirecionar. No
+  // navegador, a página de baixar abre direto, sem abertura prendendo.
   var fromInstalledApp = false;
   try {
     fromInstalledApp =
@@ -307,12 +305,12 @@ export default function SplashIntro() {
       new URLSearchParams(window.location.search).get("origem") === "app";
   } catch (e) {}
   var openingPath = window.location.pathname === "/" ||
-    (fromInstalledApp && (window.location.pathname === "/instalar" ||
-      window.location.pathname === "/login"));
-  var isOpening = openingPath && navType !== "reload" &&
-    navType !== "back_forward" && !sessionSeen && (closedAWhile || !wasJustAlive);
-  var isRefresh = !isOpening && (navType === "reload" ||
-    (wasJustAlive && !sessionSeen && hiddenAge === Infinity && navType !== "back_forward"));
+    window.location.pathname === "/instalar" ||
+    window.location.pathname === "/login";
+  var isOpening = fromInstalledApp && openingPath &&
+    navType !== "reload" && navType !== "back_forward" && !sessionSeen;
+  // Atualizar/recarregar nunca é abertura: só o carregamento do M.
+  var isRefresh = !isOpening && navType === "reload";
 
   try { window.localStorage.removeItem("movah-hidden-at"); } catch (e) {}
   if (isRefresh) {

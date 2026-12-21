@@ -7,7 +7,7 @@ import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { DownloadAppButton } from "@/components/InstallApp";
 import { PasswordField } from "@/components/ui";
-import { authErrorMessage, cadastroUrlWithNext, safeNextPath } from "@/lib/auth";
+import { authErrorMessage, cadastroUrlWithNext, destinationAfterAuth, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function LoginPage() {
@@ -24,14 +24,15 @@ export default function LoginPage() {
     new URLSearchParams(window.location.search).get("conta-excluida") === "1");
   const [next] = useState(() =>
     typeof window === "undefined" ? "/" : safeNextPath(new URLSearchParams(window.location.search).get("next")));
-  // Já logado não fica no login: vai direto pro aplicativo. É o que
-  // faz o ícone instalado abrir no feed mantendo a sessão.
+  // Já logado não fica no login: vai direto pro aplicativo (feed).
+  // É o Entrar da página de baixar e o ícone instalado sem sessão
+  // caindo aqui já com a conta salva.
   useEffect(() => {
     if (!isSupabaseConfigured || deletedNotice) return;
     let cancelled = false;
     getSupabase().auth.getSession()
       .then(({ data }) => {
-        if (!cancelled && data.session?.user) router.replace(next);
+        if (!cancelled && data.session?.user) router.replace(destinationAfterAuth(next));
       })
       .catch(() => undefined);
     return () => {
@@ -48,7 +49,7 @@ export default function LoginPage() {
       setNeedsConfirmation(/email not confirmed|email_not_confirmed/i.test(`${authError.code ?? ""} ${authError.message}`));
       return;
     }
-    router.push(next); router.refresh();
+    router.push(destinationAfterAuth(next)); router.refresh();
   }
   async function resendConfirmation() {
     if (!email.trim()) { setError("Digite seu e-mail acima para reenviar a confirmação."); return; }

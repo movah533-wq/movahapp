@@ -75,7 +75,7 @@ export default function RedefinirSenhaPage() {
     await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
     setLoading(false);
     setDone(true);
-    window.setTimeout(() => router.push("/"), 900);
+    window.setTimeout(() => router.push("/#/inicio"), 900);
   }
 
   return (

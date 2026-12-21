@@ -40,6 +40,34 @@ export function currentSharedNext(): string {
   return window.location.pathname === "/admin" ? "/admin" : "/";
 }
 
+/**
+ * Entrada do aplicativo (feed). A raiz "/" no navegador é sempre a
+ * página de baixar, mesmo pra quem já está logado; entrar na conta
+ * é pelo endereço do app, com a tela no hash. Atualizar dentro do
+ * app mantém o hash, então continua no app.
+ */
+export const APP_HOME = "/#/inicio";
+
+/** Depois de entrar/cadastrar/confirmar: destino guardado ou o feed. */
+export function destinationAfterAuth(next: string): string {
+  const safe = safeNextPath(next);
+  return safe === "/" ? APP_HOME : safe;
+}
+
+/**
+ * Pra onde vai ao sair da conta: no navegador, volta pra página de
+ * baixar (raiz); no aplicativo instalado, volta pra tela de login.
+ */
+export function signOutDestination(): string {
+  if (typeof window === "undefined") return "/";
+  const installed =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.matchMedia("(display-mode: fullscreen)").matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    new URLSearchParams(window.location.search).get("origem") === "app";
+  return installed ? "/login" : "/";
+}
+
 export function loginUrlWithNext(next: string): string {
   const safe = safeNextPath(next);
   return safe === "/" ? "/login" : `/login?next=${encodeURIComponent(safe)}`;

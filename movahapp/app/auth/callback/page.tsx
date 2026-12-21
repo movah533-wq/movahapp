@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import SetupNotice from "@/components/SetupNotice";
-import { authErrorMessage, loginUrlWithNext, safeNextPath } from "@/lib/auth";
+import { authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function AuthCallbackPage() {
@@ -37,21 +37,21 @@ export default function AuthCallbackPage() {
           // Código já trocado (recarregar a página) com sessão ativa não é erro.
           const { data } = await supabase.auth.getSession();
           if (data.session) {
-            router.replace(destination);
+            router.replace(destinationAfterAuth(destination));
             router.refresh();
             return;
           }
           setError(authErrorMessage(exchangeError));
           return;
         }
-        router.replace(destination);
+        router.replace(destinationAfterAuth(destination));
         router.refresh();
         return;
       }
       const { data, error: authError } = await supabase.auth.getSession();
       if (authError) setError(authErrorMessage(authError));
       else if (data.session) {
-        router.replace(destination);
+        router.replace(destinationAfterAuth(destination));
         router.refresh();
       } else {
         setError("Não encontramos uma sessão ativa. Entre de novo para continuar.");

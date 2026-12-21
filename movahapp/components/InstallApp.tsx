@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import { Icon } from "@/components/icons";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -306,6 +305,10 @@ export function DownloadAppButton() {
   // navegador oferece; senão abre a página de instalar já com o passo a
   // passo do aparelho na tela.
   async function onClick() {
+    if (alreadyApp) {
+      router.push("/#/inicio");
+      return;
+    }
     if (!canInstall) {
       router.push("/instalar?baixar=1");
       return;
@@ -344,7 +347,7 @@ export function DownloadAppButton() {
       </button>
       {alreadyApp && (
         <p className="auth-download-message">
-          Você já está com o app. <Link href="/">Abrir a Movah</Link>
+          Você já está com o app. <Link href="/#/inicio">Abrir a Movah</Link>
         </p>
       )}
       {message && <p className="auth-download-message" role="status">{message}</p>}
@@ -504,30 +507,19 @@ function ShowcaseMotif({ motif }: { motif: string }) {
 
 export default function InstallApp() {
   const router = useRouter();
-  // Página de baixar é só pra quem chega deslogado pelo navegador/link.
-  // Se o ícone instalado cair aqui (atalho criado a partir desta página)
-  // ou a pessoa já estiver logada, vai direto pro aplicativo — nunca
-  // fica presa na página de venda.
+  // No navegador, a página de baixar é a primeira tela sempre — mesmo
+  // pra quem já está logado (Entrar leva pra conta). Só dentro do
+  // aplicativo instalado ela não aparece: se o ícone cair aqui
+  // (atalho criado a partir desta página), vai pra entrada do app,
+  // que decide feed (logado) ou login (sem sessão).
   useEffect(() => {
     if (window.location.pathname !== "/instalar") return;
-    let cancelled = false;
-    async function leaveLanding() {
-      if (isStandaloneDisplay()) {
-        router.replace("/");
-        return;
-      }
-      if (!isSupabaseConfigured) return;
-      try {
-        const { data } = await getSupabase().auth.getSession();
-        if (!cancelled && data.session?.user) router.replace("/");
-      } catch {
-        // Sem sessão legível: fica na página de apresentação.
-      }
+    if (
+      isStandaloneDisplay() ||
+      new URLSearchParams(window.location.search).get("origem") === "app"
+    ) {
+      router.replace("/?origem=app");
     }
-    void leaveLanding();
-    return () => {
-      cancelled = true;
-    };
   }, [router]);
   const {
     platform,
@@ -639,7 +631,7 @@ export default function InstallApp() {
             {alreadyApp ? (
               <p className="install-ready" role="status">
                 <Icon name="checkCircle" size={20} /> Você já está com o app.{" "}
-                <Link className="install-online-link" href="/">Abrir a Movah</Link>
+                <Link className="install-online-link" href="/#/inicio">Abrir a Movah</Link>
               </p>
             ) : (
               <Link className="install-online-link" href="/login">

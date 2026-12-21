@@ -5,7 +5,7 @@ import InstallApp from "@/components/InstallApp";
 import ConsentGate from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import Onboarding from "@/components/Onboarding";
-import { authErrorMessage, currentSharedNext, friendlyErrorMessage, loginUrlWithNext } from "@/lib/auth";
+import { authErrorMessage, currentSharedNext, friendlyErrorMessage, loginUrlWithNext, signOutDestination } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
@@ -443,6 +443,26 @@ export default function SocialApp() {
     let cancelled = false;
     async function init() {
       try {
+        // Regra de entrada do dono:
+        // - Navegador, raiz limpa: sempre a página de baixar, mesmo
+        //   logado (Entrar/Cadastrar ficam em cima dela).
+        // - Aplicativo instalado (ícone/tela cheia), link
+        //   compartilhado ou já dentro do app (tela no hash, ex.:
+        //   atualizar): nunca a página de baixar — logado entra no
+        //   feed, sem sessão vai pro login.
+        const fromInstalledApp =
+          new URLSearchParams(window.location.search).get("origem") === "app" ||
+          window.matchMedia("(display-mode: standalone)").matches ||
+          window.matchMedia("(display-mode: fullscreen)").matches ||
+          (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+        const inApp =
+          fromInstalledApp ||
+          currentSharedNext() !== "/" ||
+          viewFromHash(window.location.hash) !== null;
+        if (!inApp) {
+          if (!cancelled) setShowLanding(true);
+          return;
+        }
         const supabase = getSupabase();
         const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;
@@ -464,28 +484,11 @@ export default function SocialApp() {
           }
         }
         if (!user) {
-          // Link compartilhado preservado: entra e cai no destino.
-          if (currentSharedNext() !== "/") {
-            router.replace(loginUrlWithNext(currentSharedNext()));
-            return;
-          }
-          // Veio do ícone instalado (tela cheia ou origem=app): abre
-          // direto no aplicativo — sem sessão, vai pro login, nunca
-          // pra página de baixar. A página de apresentação é só pra
-          // quem chega deslogado pelo navegador/link.
-          const fromInstalledApp =
-            new URLSearchParams(window.location.search).get("origem") === "app" ||
-            window.matchMedia("(display-mode: standalone)").matches ||
-            window.matchMedia("(display-mode: fullscreen)").matches ||
-            (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
-          if (fromInstalledApp) {
-            router.replace("/login");
-            return;
-          }
-          if (!cancelled) {
-            setShowLanding(true);
-            setLoading(false);
-          }
+          // Sem sessão dentro do app (ícone instalado, link
+          // compartilhado ou tela do app no hash): tela de entrar,
+          // preservando o destino compartilhado. Nunca a página
+          // de baixar aqui dentro.
+          router.replace(loginUrlWithNext(currentSharedNext()));
           return;
         }
         let profile = await getProfile(user.id);
@@ -903,11 +906,11 @@ export default function SocialApp() {
 
   async function signOut() {
     await getSupabase().auth.signOut();
-    router.replace("/login");
+    router.replace(signOutDestination());
   }
 
   if (loading) return <main className="auth-wrap"><Loading text="Carregando a Movah..." /></main>;
-  if (showLanding && !me) return <InstallApp />;
+  if (showLanding) return <InstallApp />;
   if (!me) {
     return (
       <main className="auth-wrap">

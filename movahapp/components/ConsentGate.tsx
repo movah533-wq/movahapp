@@ -11,6 +11,7 @@ import {
   recordLegalConsent,
   type ConsentStatus,
 } from "@/lib/legal";
+import { signOutDestination } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import type { Profile } from "@/lib/types";
 
@@ -82,7 +83,7 @@ export default function ConsentGate({
 
   async function signOut() {
     await getSupabase().auth.signOut();
-    router.replace("/login");
+    router.replace(signOutDestination());
   }
 
   return (
