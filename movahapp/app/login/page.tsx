@@ -2,7 +2,7 @@
 import MovahLogo from "@/components/MovahLogo";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { DownloadAppButton } from "@/components/InstallApp";
@@ -24,6 +24,20 @@ export default function LoginPage() {
     new URLSearchParams(window.location.search).get("conta-excluida") === "1");
   const [next] = useState(() =>
     typeof window === "undefined" ? "/" : safeNextPath(new URLSearchParams(window.location.search).get("next")));
+  // Já logado não fica no login: vai direto pro aplicativo. É o que
+  // faz o ícone instalado abrir no feed mantendo a sessão.
+  useEffect(() => {
+    if (!isSupabaseConfigured || deletedNotice) return;
+    let cancelled = false;
+    getSupabase().auth.getSession()
+      .then(({ data }) => {
+        if (!cancelled && data.session?.user) router.replace(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [deletedNotice, next, router]);
   if (!isSupabaseConfigured) return <SetupNotice />;
   async function submit(event: FormEvent) {
     event.preventDefault(); setLoading(true); setError(""); setMessage("");

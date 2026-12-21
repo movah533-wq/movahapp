@@ -10,8 +10,14 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Movah — fitness, saúde e bem-estar",
     short_name: "Movah",
     description: "Rede social de fitness, saúde e bem-estar com evolução, programas de treinamento e loja fitness.",
-    start_url: "/",
+    // O ícone instalado abre direto no aplicativo (feed), nunca na
+    // página de baixar: start_url é a raiz do app, marcada como
+    // origem=app pra tela inicial saber que veio do ícone mesmo se
+    // o aparelho não reportar o modo tela cheia.
+    id: "/",
+    start_url: "/?origem=app",
     scope: "/",
+    launch_handler: { client_mode: "focus-existing" },
     display: "fullscreen",
     display_override: ["fullscreen", "standalone", "minimal-ui"],
     orientation: "portrait",

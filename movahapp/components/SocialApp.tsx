@@ -446,13 +446,40 @@ export default function SocialApp() {
         const supabase = getSupabase();
         const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;
-        const user = sessionData.session?.user;
+        let user = sessionData.session?.user;
+        if (!user) {
+          // Segunda chance pra sessão guardada no aparelho: se existe
+          // login salvo mas a leitura inicial voltou vazia (token
+          // vencendo, rede oscilando), renova antes de desistir e
+          // mandar a pessoa pra página de baixar/login.
+          try {
+            const hasStoredLogin = Object.keys(window.localStorage)
+              .some((key) => key.startsWith("sb-") && key.endsWith("-auth-token"));
+            if (hasStoredLogin) {
+              const { data: refreshed } = await supabase.auth.refreshSession();
+              user = refreshed.session?.user;
+            }
+          } catch {
+            // Segue sem sessão; o fluxo abaixo decide a tela.
+          }
+        }
         if (!user) {
           // Link compartilhado preservado: entra e cai no destino.
-          // Sem destino, quem abre sem estar logado vê a página de
-          // apresentação da Movah, com baixar, entrar e cadastrar.
           if (currentSharedNext() !== "/") {
             router.replace(loginUrlWithNext(currentSharedNext()));
+            return;
+          }
+          // Veio do ícone instalado (tela cheia ou origem=app): abre
+          // direto no aplicativo — sem sessão, vai pro login, nunca
+          // pra página de baixar. A página de apresentação é só pra
+          // quem chega deslogado pelo navegador/link.
+          const fromInstalledApp =
+            new URLSearchParams(window.location.search).get("origem") === "app" ||
+            window.matchMedia("(display-mode: standalone)").matches ||
+            window.matchMedia("(display-mode: fullscreen)").matches ||
+            (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+          if (fromInstalledApp) {
+            router.replace("/login");
             return;
           }
           if (!cancelled) {

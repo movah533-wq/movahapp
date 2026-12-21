@@ -285,7 +285,21 @@ export default function SplashIntro() {
 
   var closedAWhile = hiddenAge > 3000 && hiddenAge !== Infinity;
   var wasJustAlive = aliveAge < 20000;
-  var isOpening = window.location.pathname === "/" && navType !== "reload" &&
+  // Abrindo pelo ícone instalado, a abertura animada entra logo depois
+  // da telinha estática do aparelho — inclusive se o ícone cair em
+  // /instalar ou /login antes de redirecionar pro aplicativo.
+  var fromInstalledApp = false;
+  try {
+    fromInstalledApp =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: fullscreen)").matches ||
+      window.navigator.standalone === true ||
+      new URLSearchParams(window.location.search).get("origem") === "app";
+  } catch (e) {}
+  var openingPath = window.location.pathname === "/" ||
+    (fromInstalledApp && (window.location.pathname === "/instalar" ||
+      window.location.pathname === "/login"));
+  var isOpening = openingPath && navType !== "reload" &&
     navType !== "back_forward" && !sessionSeen && (closedAWhile || !wasJustAlive);
   var isRefresh = !isOpening && (navType === "reload" ||
     (wasJustAlive && !sessionSeen && hiddenAge === Infinity && navType !== "back_forward"));

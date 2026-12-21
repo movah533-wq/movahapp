@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import { Icon } from "@/components/icons";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -502,6 +503,32 @@ function ShowcaseMotif({ motif }: { motif: string }) {
 }
 
 export default function InstallApp() {
+  const router = useRouter();
+  // Página de baixar é só pra quem chega deslogado pelo navegador/link.
+  // Se o ícone instalado cair aqui (atalho criado a partir desta página)
+  // ou a pessoa já estiver logada, vai direto pro aplicativo — nunca
+  // fica presa na página de venda.
+  useEffect(() => {
+    if (window.location.pathname !== "/instalar") return;
+    let cancelled = false;
+    async function leaveLanding() {
+      if (isStandaloneDisplay()) {
+        router.replace("/");
+        return;
+      }
+      if (!isSupabaseConfigured) return;
+      try {
+        const { data } = await getSupabase().auth.getSession();
+        if (!cancelled && data.session?.user) router.replace("/");
+      } catch {
+        // Sem sessão legível: fica na página de apresentação.
+      }
+    }
+    void leaveLanding();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
   const {
     platform,
     standalone,
