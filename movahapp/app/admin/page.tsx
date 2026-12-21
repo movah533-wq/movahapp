@@ -9,10 +9,10 @@ import ConsentGate from "@/components/ConsentGate";
 import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
-import { getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { friendlyErrorMessage, hardNavigate, signOutDestination, signOutMovah } from "@/lib/auth";
 import { lockScroll } from "@/lib/scrollLock";
-import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
+import type { Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
   id: AdminSection;
@@ -144,6 +144,21 @@ const SHORTCUTS: Array<{ section: AdminSection; label: string }> = [
   { section: "marketing", label: "+ Novo anúncio" },
 ];
 
+// Busca da própria tela: cada seção procura só dentro dela.
+const SEARCH_PLACEHOLDERS: Partial<Record<AdminSection, string>> = {
+  crm: "Buscar venda ou cliente...",
+  orders: "Buscar pedido, código ou @usuário...",
+  marketing: "Buscar anúncio ou pessoa interessada...",
+  challenges: "Buscar desafio...",
+  programs: "Buscar programa...",
+  products: "Buscar produto...",
+  official: "Buscar publicação oficial...",
+  users: "Buscar nome ou @usuário...",
+  content: "Buscar texto ou @usuário...",
+  reports: "Buscar denúncia...",
+  audit: "Buscar no histórico...",
+};
+
 // Busca só onde ela ajuda a achar algo na lista da seção.
 const SEARCH_SECTIONS = new Set<AdminSection>([
   "orders", "crm", "marketing", "challenges", "programs", "products",
@@ -180,10 +195,6 @@ export default function AdminPage() {
   const [section, setSection] = useState<AdminSection>("dashboard");
   const [ordersSubmenu, setOrdersSubmenu] = useState<OrdersSubmenu>("pedidos");
   const [globalQuery, setGlobalQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<AdminGlobalSearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [shortcutNonce, setShortcutNonce] = useState(0);
@@ -201,7 +212,6 @@ export default function AdminPage() {
   }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const isAdmin = me?.role === "admin";
@@ -226,7 +236,7 @@ export default function AdminPage() {
   const changeSection = useCallback((next: AdminSection, submenu: OrdersSubmenu = "pedidos") => {
     setSection(next);
     if (next === "orders") setOrdersSubmenu(submenu);
-    setSearchOpen(false);
+    setGlobalQuery("");
     setMenuOpen(false);
     setMobileSearchOpen(false);
     if (typeof window !== "undefined") {
@@ -245,7 +255,7 @@ export default function AdminPage() {
   const openNew = useCallback((next: AdminSection) => {
     setSection(next);
     setShortcutNonce((nonce) => nonce + 1);
-    setSearchOpen(false);
+    setGlobalQuery("");
     setMenuOpen(false);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
@@ -324,39 +334,6 @@ export default function AdminPage() {
     url.searchParams.set("section", effectiveSection);
     window.history.replaceState(null, "", url);
   }, [effectiveSection, section]);
-
-  useEffect(() => {
-    if (!me || denied) return;
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    const query = globalQuery.trim();
-    if (query.length < 2) return;
-    searchTimer.current = setTimeout(() => {
-      setSearching(true);
-      void (async () => {
-        try {
-          const { data, error: rpcError } = await getSupabase().rpc("admin_global_search", {
-            p_query: query,
-            p_limit: 20,
-          });
-          if (rpcError) throw rpcError;
-          setSearchResults((data ?? []) as AdminGlobalSearchResult[]);
-          setSearchError("");
-          setSearchOpen(true);
-        } catch (err) {
-          setSearchResults([]);
-          setSearchError(
-`${errorMessage(err)} A busca ficou indisponível agora; você ainda pode procurar dentro de cada seção.`,
-          );
-          setSearchOpen(true);
-        } finally {
-          setSearching(false);
-        }
-      })();
-    }, 300);
-    return () => {
-      if (searchTimer.current) clearTimeout(searchTimer.current);
-    };
-  }, [denied, globalQuery, me]);
 
   // Badge de pendências: Pix aguardando confirmação e denúncias abertas.
   useEffect(() => {
@@ -459,24 +436,17 @@ export default function AdminPage() {
 
   const showSearch = SEARCH_SECTIONS.has(effectiveSection);
   const searchBox = (
-    <div className="admin-global-search">
-      <label className="sr-only" htmlFor="admin-global-search">Buscar na administração</label>
+    <div className="admin-global-search admin-toolbar-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
+      <label className="sr-only" htmlFor="admin-global-search">
+        Buscar em {currentSection?.label ?? "Admin"}
+      </label>
       <input
         id="admin-global-search"
         value={globalQuery}
         autoFocus={isMobile && mobileSearchOpen}
-        onChange={(event) => {
-          const value = event.target.value;
-          setGlobalQuery(value);
-          setSearchOpen(true);
-          if (value.trim().length < 2) {
-            setSearchResults([]);
-            setSearching(false);
-            setSearchError("");
-          }
-        }}
-        onFocus={() => setSearchOpen(true)}
-        placeholder={isAdmin ? "Buscar pessoa, pedido, programa ou produto..." : "Buscar publicação ou denúncia..."}
+        onChange={(event) => setGlobalQuery(event.target.value)}
+        placeholder={SEARCH_PLACEHOLDERS[effectiveSection] ?? "Buscar nesta tela..."}
         autoComplete="off"
       />
       {globalQuery && (
@@ -484,38 +454,11 @@ export default function AdminPage() {
           type="button"
           className="admin-search-clear"
           aria-label="Limpar busca"
-          onClick={() => {
-            setGlobalQuery("");
-            setSearchResults([]);
-            setSearchOpen(false);
-          }}
+          title="Limpar busca"
+          onClick={() => setGlobalQuery("")}
         >
           ×
         </button>
-      )}
-      {searchOpen && globalQuery.trim().length >= 2 && (
-        <div className="admin-search-results" role="listbox" aria-label="Resultados da busca">
-          {searching && <p className="muted small">Buscando na plataforma...</p>}
-          {!searching && searchError && <p className="error small">{searchError}</p>}
-          {!searching && !searchError && searchResults.length === 0 && (
-            <p className="muted small">Nenhum resultado para “{globalQuery.trim()}”. O termo continua aplicado como filtro da seção atual.</p>
-          )}
-          {!searching && searchResults.map((result) => (
-            <button
-              key={`${result.kind}-${result.id}`}
-              type="button"
-              role="option"
-              aria-selected="false"
-              onClick={() => changeSection(result.section)}
-            >
-              <span className="badge">{result.kind}</span>
-              <span className="grow">
-                <strong>{result.title}</strong>
-                <small>{result.subtitle}{result.created_at ? ` · ${timeAgo(result.created_at)}` : ""}</small>
-              </span>
-            </button>
-          ))}
-        </div>
       )}
     </div>
   );
@@ -567,18 +510,6 @@ export default function AdminPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          className="admin-sidebar-toggle"
-          aria-expanded="true"
-          aria-label="Recolher menu lateral"
-          title="Recolher menu pra tela ficar inteira"
-          onClick={toggleSidebar}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5M19 5.5l-6 6.5 6 6.5" /></svg>
-          <span>Recolher menu</span>
-        </button>
-
         <nav className="admin-nav">
           {visibleSections.map((item, index) => (
             <div key={item.id} className="admin-nav-group">
@@ -608,8 +539,14 @@ export default function AdminPage() {
               <span className="muted small">{me.display_name} · {isAdmin ? "Admin" : "Moderador"}</span>
             </div>
           </div>
-          <Link className="btn admin-back-btn" href="/#/inicio">← Voltar pra Movah</Link>
-          <button className="btn secondary small" onClick={() => void signOut()}>Sair</button>
+          <div className="admin-sidebar-footer-actions">
+            <Link className="admin-tool-btn" href="/#/inicio" aria-label="Voltar pra Movah" title="Voltar pra Movah">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 11 8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z" /></svg>
+            </Link>
+            <button type="button" className="admin-tool-btn" aria-label="Sair da conta" title="Sair da conta" onClick={() => void signOut()}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3" /></svg>
+            </button>
+          </div>
         </div>
       </aside>
       )}
@@ -621,6 +558,7 @@ export default function AdminPage() {
               type="button"
               className="admin-mobile-icon-btn"
               aria-label="Abrir menu do Admin"
+              title="Menu"
               aria-expanded={menuOpen}
               aria-controls="admin-menu"
               onClick={() => setMenuOpen(true)}
@@ -647,73 +585,109 @@ export default function AdminPage() {
               <button
                 type="button"
                 className={`admin-mobile-icon-btn${mobileSearchOpen ? " active" : ""}`}
-                aria-label={mobileSearchOpen ? "Fechar busca" : "Buscar"}
+                aria-label={mobileSearchOpen ? "Fechar busca" : "Buscar nesta tela"}
+                title="Buscar nesta tela"
                 aria-expanded={mobileSearchOpen}
                 onClick={() => {
                   setMobileSearchOpen((open) => !open);
-                  if (mobileSearchOpen) { setGlobalQuery(""); setSearchOpen(false); }
+                  if (mobileSearchOpen) setGlobalQuery("");
                 }}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
               </button>
             )}
+            {isAdmin && (
+              <details className="admin-more-actions admin-create-menu">
+                <summary className="admin-mobile-icon-btn" aria-haspopup="menu" aria-label="Criar novo" title="Criar novo">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                </summary>
+                <div
+                  className="admin-more-actions-menu"
+                  role="menu"
+                  onClick={(event) => {
+                    const details = event.currentTarget.closest("details");
+                    if (details) details.open = false;
+                  }}
+                >
+                  {SHORTCUTS.map((shortcut) => (
+                    <button
+                      key={shortcut.section}
+                      type="button"
+                      className="btn secondary small"
+                      onClick={() => openNew(shortcut.section)}
+                    >
+                      {shortcut.label.replace("+ ", "")}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
           </header>
         ) : (
-          <header className="admin-topbar">
-            {sidebarCollapsed && (
-              <button
-                type="button"
-                className="admin-sidebar-expand"
-                aria-expanded="false"
-                aria-label="Mostrar menu lateral"
-                title="Mostrar menu lateral"
-                onClick={toggleSidebar}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-                <span>Menu</span>
-              </button>
-            )}
+          <header className="admin-topbar admin-toolbar">
+            <button
+              type="button"
+              className="admin-tool-btn"
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Mostrar menu lateral" : "Recolher menu lateral"}
+              title={sidebarCollapsed ? "Mostrar menu" : "Recolher menu pra tela ficar inteira"}
+              onClick={toggleSidebar}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
             <div className="admin-title-block">
               <nav className="admin-ux-breadcrumb" aria-label="Você está aqui">
                 <span>Admin</span>
                 <span aria-hidden="true">›</span>
                 <span>{currentSection?.group}</span>
-                <span aria-hidden="true">›</span>
-                <span>{currentSection?.label ?? "Admin"}</span>
                 {currentSubmenu && ordersSubmenu !== "pedidos" && (
                   <>
                     <span aria-hidden="true">›</span>
-                    <span aria-current="page">{currentSubmenu.label}</span>
+                    <span>{currentSection?.label}</span>
                   </>
                 )}
               </nav>
-              <h1>{currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.label : currentSection?.label ?? "Admin"}</h1>
-              <p className="muted">{currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.description : currentSection?.description}</p>
+              <h1 title={currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.description : currentSection?.description}>
+                {currentSubmenu && ordersSubmenu !== "pedidos" ? currentSubmenu.label : currentSection?.label ?? "Admin"}
+              </h1>
             </div>
             {showSearch && <div className="admin-top-actions">{searchBox}</div>}
+            <div className="admin-toolbar-actions">
+              {isAdmin && (
+                <details className="admin-more-actions admin-create-menu">
+                  <summary className="admin-tool-btn" aria-haspopup="menu" aria-label="Criar novo" title="Criar novo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  </summary>
+                  <div
+                    className="admin-more-actions-menu"
+                    role="menu"
+                    onClick={(event) => {
+                      const details = event.currentTarget.closest("details");
+                      if (details) details.open = false;
+                    }}
+                  >
+                    {SHORTCUTS.map((shortcut) => (
+                      <button
+                        key={shortcut.section}
+                        type="button"
+                        className="btn secondary small"
+                        onClick={() => openNew(shortcut.section)}
+                      >
+                        {shortcut.label.replace("+ ", "")}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <Link className="admin-tool-btn" href="/#/inicio" aria-label="Voltar pra Movah" title="Voltar pra Movah">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 11 8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z" /></svg>
+              </Link>
+            </div>
           </header>
         )}
 
         {isMobile && showSearch && mobileSearchOpen && (
           <div className="admin-mobile-search">{searchBox}</div>
-        )}
-
-        {isAdmin && effectiveSection === "dashboard" && (
-          <section className="admin-create-shortcuts" aria-label="Criar novo">
-            <h2>Criar novo</h2>
-            <div className="admin-ux-shortcuts">
-              {SHORTCUTS.map((shortcut) => (
-                <button
-                  key={shortcut.section}
-                  type="button"
-                  className="btn secondary small admin-ux-shortcut"
-                  onClick={() => openNew(shortcut.section)}
-                >
-                  {shortcut.label}
-                </button>
-              ))}
-            </div>
-          </section>
         )}
 
         {(notice || error) && (

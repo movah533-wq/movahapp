@@ -381,3 +381,310 @@ button.admin-ux-step { cursor: pointer; }
   .admin-orders-subnav::-webkit-scrollbar { display: none; }
   .admin-orders-subnav button { flex: 0 0 auto; }
 }
+
+/* ===== Tabelas e listas responsivas pelo conteúdo =====
+   Selos e botões nunca quebram letra por letra nem são espremidos:
+   a coluna/lista ganha a largura que o conteúdo pede e, só quando
+   a tela realmente não comporta, a rolagem horizontal fica contida
+   dentro da própria tabela, sem cortar nem estourar a página. */
+.admin-shell .badge,
+.admin-shell .admin-ux-badge {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: 100%;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.admin-shell .btn { white-space: nowrap; }
+
+/* Tabela de usuários/clientes: cada coluna com a largura do que mostra */
+.admin-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217,70,239,.55) transparent;
+}
+.admin-table { width: 100%; min-width: max(1040px, 100%); }
+.admin-crm-table { min-width: max(1660px, 100%); }
+.admin-crm-table th, .admin-crm-table td { overflow-wrap: normal; word-break: normal; }
+.admin-crm-table th:nth-child(1), .admin-crm-table td:nth-child(1) { min-width: 252px; }
+.admin-crm-table th:nth-child(2), .admin-crm-table td:nth-child(2) { min-width: 128px; }
+.admin-crm-table th:nth-child(3), .admin-crm-table td:nth-child(3) { min-width: 168px; }
+.admin-crm-table th:nth-child(4), .admin-crm-table td:nth-child(4) { min-width: 188px; }
+.admin-crm-table th:nth-child(5), .admin-crm-table td:nth-child(5) { min-width: 188px; }
+.admin-crm-table th:nth-child(6), .admin-crm-table td:nth-child(6) { min-width: 164px; }
+.admin-crm-table th:nth-child(7), .admin-crm-table td:nth-child(7) { min-width: 156px; }
+.admin-crm-table th:nth-child(8), .admin-crm-table td:nth-child(8) { min-width: 196px; }
+.admin-crm-table th:nth-child(9), .admin-crm-table td:nth-child(9) { min-width: 300px; }
+.admin-crm-table td:nth-child(1) strong,
+.admin-crm-table td:nth-child(1) .muted { overflow-wrap: anywhere; }
+.admin-crm-table td:nth-child(8) .badge { white-space: nowrap; }
+.admin-crm-table td:nth-child(8) .muted { margin: .45rem 0; white-space: nowrap; }
+
+/* Ações organizadas em grade: nada espremido, alinhado em colunas */
+.admin-table-actions {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: start;
+  align-items: stretch;
+  gap: .45rem;
+  min-width: 0;
+}
+.admin-table-actions .btn,
+.admin-table-actions select {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+}
+.admin-table-actions select { min-width: 118px; }
+
+/* Demais listas do Admin (pedidos, produtos, programas, desafios,
+   conteúdo, denúncias, auditoria): conteúdo respira, ações descem
+   pra linha de baixo quando falta espaço em vez de espremer. */
+.admin-shell .list-item { flex-wrap: wrap; }
+.admin-shell .list-item > .grow { flex: 1 1 240px; min-width: 0; }
+.admin-shell .list-item > .btn,
+.admin-shell .list-item > select { flex: 0 0 auto; }
+.admin-ux-list-actions,
+.admin-row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.admin-ux-list-actions .btn,
+.admin-row-actions .btn { flex: 0 0 auto; }
+.admin-rank-row > .grow, .admin-alert-row > .grow { min-width: 0; }
+.admin-rank-row .badge, .admin-alert-row .badge { margin-left: auto; white-space: nowrap; }
+.admin-timeline-title { flex-wrap: wrap; }
+.admin-timeline-title .badge { white-space: nowrap; }
+.admin-kanban-card-top { flex-wrap: wrap; }
+.admin-kanban-card-top .badge { white-space: nowrap; }
+.admin-content-card > div { min-width: 0; }
+
+@media (max-width: 900px) {
+  /* No celular a tabela rola dentro do card, com as colunas íntegras */
+  .admin-crm-table { min-width: 1660px; }
+  .admin-shell .list-item > .grow { flex-basis: 180px; }
+  .admin-ux-list-actions, .admin-row-actions {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
+
+/* ===== Dropdowns em vez de monte de botão =====
+   Filtros viram seleção (select) e ações secundárias moram no
+   menu "Mais ações", com fundo sólido e nada cortado. */
+.admin-more-actions { position: relative; flex: 0 0 auto; }
+.admin-more-actions > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  white-space: nowrap;
+}
+.admin-more-actions > summary::-webkit-details-marker { display: none; }
+.admin-more-actions-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + .45rem);
+  z-index: 40;
+  display: grid;
+  gap: .35rem;
+  min-width: 220px;
+  max-width: min(300px, calc(100vw - 2rem));
+  padding: .55rem;
+  border: 1px solid rgba(216,180,254,.3);
+  border-radius: 16px;
+  background: #170a2b;
+  box-shadow: 0 24px 60px rgba(0,0,0,.55);
+}
+.admin-more-actions-menu .btn,
+.admin-more-actions-menu .icon-btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: nowrap;
+}
+.admin-shell .list-item:has(.admin-more-actions[open]),
+.admin-shell .admin-content-card:has(.admin-more-actions[open]) {
+  position: relative;
+  z-index: 5;
+}
+.admin-filter-select {
+  display: grid;
+  gap: .35rem;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.admin-filter-select select { min-height: 48px; }
+.admin-dashboard-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .7rem;
+}
+.admin-users-filter-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+}
+@media (max-width: 900px) {
+  .admin-more-actions-menu { right: auto; left: 0; }
+  .admin-dashboard-period .admin-filter-select { flex: 1 1 160px; }
+}
+
+/* ===== Visual minimalista do Admin =====
+   Fontes proporcionais, blocos menores e cantos mais quadradinhos,
+   sem tirar informação: o que sobra mora nos dropdowns. */
+.admin-shell { font-size: .95rem; line-height: 1.45; }
+.admin-shell h1 { font-size: clamp(1.45rem, 2.2vw, 1.8rem); letter-spacing: -.02em; }
+.admin-shell h2 { font-size: 1.12rem; letter-spacing: -.01em; }
+.admin-shell h3 { font-size: 1rem; }
+.admin-shell .panel,
+.admin-shell .card.panel { padding: .95rem 1rem; border-radius: 12px; }
+.admin-shell .list { gap: .6rem; }
+.admin-shell .list-item { padding: .75rem .85rem; border-radius: 10px; gap: .75rem; }
+.admin-shell .btn {
+  min-height: 40px;
+  padding: .5rem .85rem;
+  border-radius: 9px;
+  font-size: .92rem;
+  font-weight: 800;
+}
+.admin-shell .btn.small { min-height: 38px; padding: .42rem .75rem; font-size: .88rem; }
+.admin-shell input,
+.admin-shell select,
+.admin-shell textarea {
+  min-height: 44px;
+  padding: .55rem .75rem;
+  border-radius: 9px;
+  font-size: .95rem;
+}
+.admin-shell .badge,
+.admin-shell .admin-ux-badge {
+  padding: .2rem .55rem;
+  border-radius: 7px;
+  font-size: .76rem;
+  font-weight: 800;
+}
+.admin-shell .admin-table th { font-size: .72rem; padding: .65rem .75rem; }
+.admin-shell .admin-table td { padding: .7rem .75rem; font-size: .92rem; }
+.admin-table-wrap { border-radius: 12px; }
+.admin-table-actions { grid-template-columns: repeat(2, max-content); }
+.admin-role-select {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  font-weight: 800;
+  font-size: .88rem;
+}
+.admin-role-select select { flex: 1; }
+.admin-shell .admin-kpi,
+.admin-shell .admin-mobile-stat { padding: .85rem; border-radius: 12px; min-height: 0; }
+.admin-shell .admin-kpi strong,
+.admin-shell .admin-mobile-stat strong { font-size: 1.55rem; }
+.admin-shell .admin-funnel-grid strong { font-size: 1.45rem; }
+.admin-shell .admin-topbar { padding: .8rem 1rem; border-radius: 12px; }
+.admin-shell .admin-nav button { border-radius: 9px; padding: .55rem .7rem; font-size: .93rem; }
+.admin-shell .admin-submenu button { border-radius: 8px; min-height: 40px; }
+.admin-shell .admin-orders-subnav button { min-height: 42px; padding: .5rem .9rem; border-radius: 9px; }
+.admin-ux-list-card { padding: .8rem; border-radius: 12px; gap: .8rem; }
+.admin-ux-list-card img, .admin-ux-list-card video,
+.admin-ux-thumb, .admin-ux-list-thumb { width: 64px; height: 64px; border-radius: 9px; }
+.admin-ux-module, .admin-ux-summary, .admin-ux-empty { border-radius: 12px; padding: .9rem; }
+.admin-ux-lesson { border-radius: 10px; padding: .65rem .75rem; }
+.admin-ux-preview-cover, .admin-ux-preview-empty { border-radius: 10px; }
+.admin-more-actions-menu { border-radius: 11px; padding: .45rem; }
+.admin-shell .admin-content-card { gap: .85rem; }
+.admin-shell .admin-thumb { border-radius: 10px; }
+.admin-shell .admin-kanban-column,
+.admin-shell .admin-kanban-card { border-radius: 12px; }
+.admin-shell .admin-rank-row,
+.admin-shell .admin-alert-row { padding: .7rem .8rem; border-radius: 10px; }
+.admin-shell .admin-drawer { border-radius: 0; }
+.admin-shell .modal { border-radius: 14px; }
+.admin-shell .notice, .admin-shell .success { border-radius: 10px; padding: .7rem .9rem; }
+.admin-create-shortcuts { border-radius: 12px; padding: .9rem; }
+.admin-ux-shortcut { border-radius: 10px; min-height: 44px; }
+
+@media (max-width: 900px) {
+  .admin-shell { font-size: .96rem; }
+  .admin-shell h1 { font-size: 1.4rem; }
+  .admin-shell .panel, .admin-shell .card.panel { padding: .9rem; }
+  /* Toque continua confortável no celular */
+  .admin-shell .btn, .admin-shell .btn.small { min-height: 44px; }
+  .admin-shell input, .admin-shell select, .admin-shell textarea { min-height: 48px; }
+  .admin-ux-list-card img, .admin-ux-list-card video,
+  .admin-ux-thumb, .admin-ux-list-thumb { width: 56px; height: 56px; }
+}
+
+/* ===== Toolbar do Admin: ícones, título e busca da tela ===== */
+.admin-toolbar {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  flex-wrap: nowrap;
+}
+.admin-toolbar .admin-title-block { min-width: 0; flex: 0 1 auto; }
+.admin-toolbar .admin-title-block h1 { margin: 0; white-space: nowrap; }
+.admin-toolbar .admin-ux-breadcrumb { white-space: nowrap; font-size: .78rem; }
+.admin-toolbar .admin-top-actions { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-end; }
+.admin-toolbar-actions { display: flex; align-items: center; gap: .45rem; flex: 0 0 auto; }
+.admin-tool-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(216,180,254,.25);
+  border-radius: 9px;
+  background: #150826;
+  color: var(--text, #f3e8ff);
+  cursor: pointer;
+  list-style: none;
+}
+.admin-tool-btn::-webkit-details-marker { display: none; }
+.admin-tool-btn svg { width: 21px; height: 21px; }
+.admin-tool-btn:hover { background: rgba(168,85,247,.18); }
+.admin-toolbar-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(420px, 100%);
+}
+.admin-toolbar-search > svg {
+  position: absolute;
+  left: .75rem;
+  width: 18px;
+  height: 18px;
+  color: var(--muted, #b8a9cc);
+  pointer-events: none;
+}
+.admin-toolbar-search input { width: 100%; padding-left: 2.4rem; padding-right: 2.4rem; }
+.admin-toolbar-search .admin-search-clear {
+  position: absolute;
+  right: .35rem;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted, #b8a9cc);
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+.admin-sidebar-footer-actions { display: flex; gap: .45rem; }
+.admin-create-menu .admin-more-actions-menu { min-width: 210px; }
+.admin-mobile-top .admin-create-menu .admin-more-actions-menu { right: 0; left: auto; }
+@media (max-width: 900px) {
+  .admin-tool-btn { width: 44px; height: 44px; }
+  .admin-toolbar-search { width: 100%; }
+}

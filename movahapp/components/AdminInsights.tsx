@@ -222,18 +222,19 @@ export function AdminDashboard({
             Atualizado {timeAgo(data.generated_at)}.
           </p>
         </div>
-        <div className="tabs" role="tablist" aria-label="Período do dashboard">
-          {([7, 30, 90] as const).map((days) => (
-            <button
-              key={days}
-              type="button"
-              className={period === days ? "active" : ""}
-              onClick={() => setPeriod(days)}
+        <div className="admin-dashboard-period">
+          <label className="admin-filter-select">
+            Período
+            <select
+              value={period}
+              onChange={(event) => setPeriod(Number(event.target.value) as 7 | 30 | 90)}
             >
-              {days} dias
-            </button>
-          ))}
-          <button type="button" onClick={() => void load()} disabled={loading}>
+              <option value={7}>Últimos 7 dias</option>
+              <option value={30}>Últimos 30 dias</option>
+              <option value={90}>Últimos 90 dias</option>
+            </select>
+          </label>
+          <button type="button" className="btn secondary" onClick={() => void load()} disabled={loading}>
             {loading ? "Atualizando..." : "Atualizar"}
           </button>
         </div>
@@ -790,20 +791,6 @@ export function AdminUserDirectory({
         <button className="btn secondary small" onClick={() => void exportCsv()}>Exportar CSV</button>
       </div>
 
-      <div className="admin-segment-row" role="tablist" aria-label="Segmentos rápidos de clientes">
-        {segmentOptions.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={segment === value}
-            className={segment === value ? "btn small" : "btn secondary small"}
-            onClick={() => { setSegment(value); setPage(0); }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
       {!crmAvailable && (
         <div className="notice">
 Alguns campos comerciais estão indisponíveis no momento e aparecem como “—”. O restante da lista continua valendo.
@@ -811,7 +798,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
       )}
 
       <form
-        className="admin-filter-grid"
+        className="admin-filter-grid admin-users-filter-grid"
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
           setPage(0);
@@ -819,8 +806,15 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
         }}
       >
         <label>
-          Buscar
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nome ou @usuário" />
+          Mostrar
+          <select
+            value={segment}
+            onChange={(event) => { setSegment(event.target.value); setPage(0); }}
+          >
+            {segmentOptions.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
         </label>
         <label>
           Papel
@@ -997,10 +991,36 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                       <button className="btn secondary small" disabled={detailLoading} onClick={() => void openDetail(user)}>
                         Detalhe
                       </button>
-                      <button className="btn secondary small" onClick={() => onOpenProfile(user.id)}>Perfil</button>
-                      <button className="btn secondary small" disabled={busy} onClick={() => onEditUser(user)}>Editar</button>
+                      <select
+                        aria-label={`Ações para ${user.username}`}
+                        value=""
+                        disabled={busy}
+                        onChange={(event) => {
+                          const action = event.target.value;
+                          if (action === "profile") onOpenProfile(user.id);
+                          if (action === "edit") onEditUser(user);
+                          if (action === "suspend") {
+                            if (!user.is_suspended && !window.confirm(`Suspender @${user.username}?`)) return;
+                            void onUpdateUser(
+                              user,
+                              { is_suspended: !user.is_suspended },
+                              user.is_suspended ? "reactivate_user" : "suspend_user",
+                            ).then(load);
+                          }
+                          if (action === "delete") onDeleteUser(user);
+                        }}
+                      >
+                        <option value="" disabled>Ações ▾</option>
+                        <option value="profile">Ver perfil</option>
+                        <option value="edit">Editar</option>
+                        {user.id !== me.id && (
+                          <option value="suspend">{user.is_suspended ? "Reativar conta" : "Suspender conta"}</option>
+                        )}
+                        {user.id !== me.id && <option value="delete">Excluir conta</option>}
+                      </select>
                       {user.id !== me.id && (
-                        <>
+                        <label className="admin-role-select">
+                          Papel
                           <select
                             aria-label={`Papel de ${user.username}`}
                             value={user.role}
@@ -1015,24 +1035,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                             <option value="moderator">Moderador</option>
                             <option value="admin">Admin</option>
                           </select>
-                          <button
-                            className={`btn small ${user.is_suspended ? "" : "danger"}`}
-                            disabled={busy}
-                            onClick={() => {
-                              if (!user.is_suspended && !window.confirm(`Suspender @${user.username}?`)) return;
-                              void onUpdateUser(
-                                user,
-                                { is_suspended: !user.is_suspended },
-                                user.is_suspended ? "reactivate_user" : "suspend_user",
-                              ).then(load);
-                            }}
-                          >
-                            {user.is_suspended ? "Reativar" : "Suspender"}
-                          </button>
-                          <button className="btn danger small" disabled={busy} onClick={() => onDeleteUser(user)}>
-                            Excluir
-                          </button>
-                        </>
+                        </label>
                       )}
                     </div>
                   </td>
@@ -1444,14 +1447,6 @@ export function AdminActivityFeed({
               </option>
             ))}
           </select>
-        </label>
-        <label>
-          Buscar
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Texto, código do pedido, @usuário..."
-          />
         </label>
         <label>
           Usuário envolvido

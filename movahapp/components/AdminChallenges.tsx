@@ -2,6 +2,7 @@
 
 import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
+import AdminMoreActions from "@/components/AdminMoreActions";
 import { Icon } from "@/components/icons";
 import { Empty, Loading, Modal } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
@@ -512,6 +513,7 @@ export default function AdminChallenges({
                 startEdit(challenge);
                 formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
               }}>Editar</button>
+              <AdminMoreActions>
               <button className="btn secondary small" disabled={busy}
                 onClick={() => void duplicate(challenge)}>Duplicar</button>
               {challenge.status === "archived" ? (
@@ -524,6 +526,7 @@ export default function AdminChallenges({
                 </button>
               )}
               <button className="btn danger small" onClick={() => void remove(challenge)}>Excluir</button>
+              </AdminMoreActions>
             </article>
           ))}
         </section>

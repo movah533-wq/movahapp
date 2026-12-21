@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
+import AdminMoreActions from "@/components/AdminMoreActions";
 import { Icon } from "@/components/icons";
 import { Avatar, Empty, Loading } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
@@ -622,9 +623,11 @@ function AdminCreatives({
                   startEdit(creative);
                   formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}>Editar</button>
+                <AdminMoreActions>
                 <button type="button" className="btn secondary small" disabled={busy}
                   onClick={() => void duplicate(creative)}>Duplicar</button>
                 <button type="button" className="btn danger small" onClick={() => void remove(creative)}>Excluir</button>
+                </AdminMoreActions>
               </article>
             );
           })}
@@ -743,21 +746,22 @@ export function AdminLeads({
         Quem clicou num anúncio ou abriu a página de um desafio, programa ou produto e
         ainda não comprou. De cada pessoa você chama no chat da Movah, manda um aviso ou
         gera um cupom de desconto. Quando a pessoa compra, ela passa para “Comprou” sozinha.
-        Use os botões abaixo para ver só quem está em cada situação.
+        Use a seleção abaixo para ver só quem está em cada situação.
       </p>
-      <div className="row" style={{ flexWrap: "wrap" }}>
-        <button type="button" className={`btn small ${stageFilter === "all" ? "" : "secondary"}`}
-          onClick={() => setStageFilter("all")}>
-          Todos ({leads.length})
-        </button>
-        {STAGES.map((stage) => (
-          <button key={stage.id} type="button"
-            className={`btn small ${stageFilter === stage.id ? "" : "secondary"}`}
-            onClick={() => setStageFilter(stage.id)}>
-            {stage.label} ({leads.filter((lead) => lead.stage === stage.id).length})
-          </button>
-        ))}
-      </div>
+      <label className="admin-filter-select" style={{ maxWidth: 340 }}>
+        Mostrar
+        <select
+          value={stageFilter}
+          onChange={(event) => setStageFilter(event.target.value as typeof stageFilter)}
+        >
+          <option value="all">Todos ({leads.length})</option>
+          {STAGES.map((stage) => (
+            <option key={stage.id} value={stage.id}>
+              {stage.label} ({leads.filter((lead) => lead.stage === stage.id).length})
+            </option>
+          ))}
+        </select>
+      </label>
       {loading ? <Loading inline /> : visible.length === 0 ? (
         <Empty title="Nenhuma pessoa interessada aqui ainda">
           <p>Quando alguém clicar num anúncio ou abrir a página de um desafio, a pessoa aparece aqui para você chamar no chat.</p>

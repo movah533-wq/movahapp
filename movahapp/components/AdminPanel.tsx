@@ -7,6 +7,7 @@ import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, 
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
+import AdminMoreActions from "@/components/AdminMoreActions";
 import { AdminAdsAndLeads } from "@/components/AdminSales";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
@@ -717,26 +718,17 @@ export default function AdminPanel({
       {!loading && tab === "reports" && (
         <div className="list">
           {!isMobile && (
-          <div className="row admin-view-toggle" role="tablist" aria-label="Visualização das denúncias">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={reportsView === "kanban"}
-              className={reportsView === "kanban" ? "btn small" : "btn secondary small"}
-              onClick={() => setReportsView("kanban")}
-            >
-              Kanban
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={reportsView === "list"}
-              className={reportsView === "list" ? "btn small" : "btn secondary small"}
-              onClick={() => setReportsView("list")}
-            >
-              Lista
-            </button>
-            <span className="muted small">No computador, arraste os cards. No celular, use “Mover para”.</span>
+          <div className="row admin-view-toggle">
+            <label className="admin-filter-select">
+              Visualização
+              <select
+                value={reportsView}
+                onChange={(event) => setReportsView(event.target.value as "kanban" | "list")}
+              >
+                <option value="kanban">Quadros (arrastar os cards)</option>
+                <option value="list">Lista</option>
+              </select>
+            </label>
           </div>
           )}
 
@@ -764,18 +756,20 @@ export default function AdminPanel({
                   <p className="muted small">Alvo: {report.target_id}</p>
                   {report.details && <p>{report.details}</p>}
                   <div className="row" style={{ flexWrap: "wrap" }}>
-                    <button className="btn secondary small" disabled={busy} onClick={() => void updateReport(report, "reviewing")}>Em análise</button>
                     <button className="btn small" disabled={busy} onClick={() => void updateReport(report, "resolved")}>Resolver</button>
-                    <button className="btn secondary small" disabled={busy} onClick={() => void updateReport(report, "dismissed")}>Descartar</button>
-                    {["post", "comment", "story", "message"].includes(report.target_type) && (
-                      <button className="btn danger small" disabled={busy} onClick={() => void deleteReportedContent(report)}>Excluir conteúdo</button>
-                    )}
-                    {report.target_type === "profile" && (
-                      <button className="icon-btn" onClick={() => onOpenProfile(report.target_id)}>Ver perfil</button>
-                    )}
-                    {["post", "comment", "story"].includes(report.target_type) && (
-                      <button className="icon-btn" onClick={() => setTab("content")}>Abrir em Conteúdo</button>
-                    )}
+                    <AdminMoreActions>
+                      <button className="btn secondary small" disabled={busy} onClick={() => void updateReport(report, "reviewing")}>Marcar em análise</button>
+                      <button className="btn secondary small" disabled={busy} onClick={() => void updateReport(report, "dismissed")}>Descartar denúncia</button>
+                      {["post", "comment", "story", "message"].includes(report.target_type) && (
+                        <button className="btn danger small" disabled={busy} onClick={() => void deleteReportedContent(report)}>Excluir conteúdo</button>
+                      )}
+                      {report.target_type === "profile" && (
+                        <button className="btn secondary small" onClick={() => onOpenProfile(report.target_id)}>Ver perfil</button>
+                      )}
+                      {["post", "comment", "story"].includes(report.target_type) && (
+                        <button className="btn secondary small" onClick={() => setTab("content")}>Abrir em Conteúdo</button>
+                      )}
+                    </AdminMoreActions>
                   </div>
                 </article>
               ))}
@@ -1408,24 +1402,17 @@ function AdminOfficialPosts({
           Vídeos curtos oficiais também são priorizados na aba de vídeos. Use o CTA para divulgar um programa ou produto real.
         </p>
         <form className="form" onSubmit={save}>
-          <div className="tabs" role="tablist" aria-label="Tipo da publicação oficial">
-            <button
-              type="button"
-              className={form.post_type === "feed" ? "active" : ""}
+          <label className="admin-filter-select">
+            Tipo da publicação
+            <select
+              value={form.post_type}
               disabled={Boolean(editing)}
-              onClick={() => setForm({ ...form, post_type: "feed" })}
+              onChange={(event) => setForm({ ...form, post_type: event.target.value as "feed" | "reel" })}
             >
-              Foto / carrossel
-            </button>
-            <button
-              type="button"
-              className={form.post_type === "reel" ? "active" : ""}
-              disabled={Boolean(editing)}
-              onClick={() => setForm({ ...form, post_type: "reel" })}
-            >
-              Vídeo curto
-            </button>
-          </div>
+              <option value="feed">Foto / carrossel</option>
+              <option value="reel">Vídeo curto</option>
+            </select>
+          </label>
           <label>
             {editing ? "Adicionar mídia (opcional)" : form.post_type === "reel" ? "Vídeo" : "Fotos e vídeos"}
             <input
@@ -1518,13 +1505,12 @@ function AdminOfficialPosts({
 
       <section className="card panel">
         <div className="form-row">
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar publicação oficial" />
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
+          <label className="admin-filter-select">Mostrar<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
             <option value="all">Todas</option>
             <option value="active">Ativas</option>
             <option value="scheduled">Agendadas</option>
             <option value="ended">Encerradas</option>
-          </select>
+          </select></label>
         </div>
       </section>
 
@@ -1581,6 +1567,7 @@ function AdminOfficialPosts({
                 )}
                 <div className="row admin-row-actions" style={{ flexWrap: "wrap", marginTop: ".7rem" }}>
                   <button className="btn secondary small" disabled={busy} onClick={() => startEdit(post)}>Editar</button>
+                  <AdminMoreActions>
                   <button
                     className="btn secondary small"
                     disabled={busy}
@@ -1622,6 +1609,7 @@ function AdminOfficialPosts({
                     </button>
                   )}
                   <button className="btn danger small" disabled={busy} onClick={() => void remove(post)}>Excluir</button>
+                  </AdminMoreActions>
                 </div>
               </div>
             </article>
@@ -1730,15 +1718,14 @@ function AdminContent({
       <section className="card panel">
         <p className="muted">Publicações, vídeos curtos, stories e comentários recentes, com autor, edição e exclusão auditadas.</p>
         <div className="form-row">
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar texto ou @usuário" />
-          <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+          <label className="admin-filter-select">Mostrar<select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
             <option value="all">Tudo</option>
             <option value="feed">Publicações do feed</option>
             <option value="reel">Vídeos curtos</option>
             <option value="official">Oficiais</option>
             <option value="story">Stories</option>
             <option value="comment">Comentários</option>
-          </select>
+          </select></label>
         </div>
       </section>
 
@@ -2760,18 +2747,18 @@ function AdminOrders({
           programa é liberado ou pedido entra em operação com baixa de estoque.
           Tudo fica registrado com seu usuário, data, valor e código.
         </div>
-        <div className="tabs" style={{ marginTop: "1rem" }} role="tablist" aria-label="Filtrar solicitações Pix manual">
-          {([
-            ["pending", `Aguardando (${manualPayments.filter((p) => isPaymentPending(p)).length})`],
-            ["approved", "Confirmados"],
-            ["closed", "Cancelados/expirados"],
-            ["all", "Todos"],
-          ] as const).map(([value, label]) => (
-            <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <label className="admin-filter-select" style={{ marginTop: "1rem", maxWidth: 340 }}>
+          Mostrar
+          <select
+            value={filter}
+            onChange={(event) => setFilter(event.target.value as typeof filter)}
+          >
+            <option value="pending">Aguardando ({manualPayments.filter((p) => isPaymentPending(p)).length})</option>
+            <option value="approved">Confirmados</option>
+            <option value="closed">Cancelados/expirados</option>
+            <option value="all">Todos</option>
+          </select>
+        </label>
         <div className="list" style={{ marginTop: "1rem" }}>
           {visiblePayments.length === 0 && <p className="muted">Nenhuma solicitação neste filtro.</p>}
           {visiblePayments.map((payment) => {
@@ -3230,11 +3217,13 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
             </div>
             <button className="btn secondary small" disabled={busy} onClick={() => setContentProgram(program)}>Aulas e módulos</button>
             <button className="btn secondary small" disabled={busy} onClick={() => startEdit(program)}>Editar</button>
+            <AdminMoreActions>
             <button className="btn secondary small" disabled={busy} onClick={() => void duplicateProgram(program)}>Duplicar</button>
             {program.status === "archived"
               ? <button className="btn secondary small" disabled={busy} onClick={() => void setProgramStatus(program, "draft")}>Voltar a rascunho</button>
               : <button className="btn secondary small" disabled={busy} onClick={() => void setProgramStatus(program, "archived")}>Arquivar</button>}
             <button className="btn danger small" disabled={busy} onClick={() => void remove(program)}>Excluir</button>
+            </AdminMoreActions>
           </article>
         ))}
       </section>
@@ -4376,6 +4365,7 @@ function AdminProducts({
               </div>
             </div>
             <button className="btn secondary small" disabled={busy} onClick={() => startEdit(product)}>Editar</button>
+            <AdminMoreActions>
             <button className="btn secondary small" disabled={busy} onClick={() => { setImageProduct(product); setImageAltDrafts(Object.fromEntries((product.images ?? []).map((item) => [item.id, item.alt_text]))); }}>Fotos</button>
             <button className="btn secondary small" disabled={busy} onClick={() => { setVariantProduct(product); startEditVariant(undefined); }}>Variações</button>
             <button className="btn secondary small" disabled={busy} onClick={() => void duplicateProduct(product)}>Duplicar</button>
@@ -4383,6 +4373,7 @@ function AdminProducts({
               ? <button className="btn secondary small" disabled={busy} onClick={() => void setProductStatus(product, "draft")}>Voltar a rascunho</button>
               : <button className="btn secondary small" disabled={busy} onClick={() => void setProductStatus(product, "archived")}>Arquivar</button>}
             <button className="btn danger small" disabled={busy} onClick={() => void remove(product)}>Excluir</button>
+            </AdminMoreActions>
           </article>
           );
         })}
