@@ -4585,3 +4585,54 @@ button.health-tool-card:active { transform: scale(.99); }
 .message-action.danger { color: #fda4af; }
 .forward-search { margin: 0 0 .8rem; }
 .forward-list { max-height: 52vh; overflow-y: auto; }
+
+/* ===== Mídia inteira, sem corte (pedido do dono) =====
+   Foto/vídeo aparece inteiro na proporção original, redimensionado pra
+   caber. Quando sobra espaço (mídia muito alta ou tela cheia), o resto é
+   preenchido com fundo discreto da identidade — nunca cortando a mídia.
+   Grade de perfil/explorar e miniaturas pequenas seguem como vitrine
+   quadrada; ao abrir, a mídia aparece inteira. */
+:root {
+  --media-fill:
+    radial-gradient(circle at 18% 8%, rgba(217, 70, 239, .16), transparent 18rem),
+    radial-gradient(circle at 92% 92%, rgba(249, 115, 22, .14), transparent 16rem),
+    #07030d;
+}
+/* Feed: mídia única e carrossel */
+.media-box { background: var(--media-fill); }
+.media-box > img, .media-box > video {
+  object-fit: contain; background: transparent;
+}
+.media-box.carousel { background: var(--media-fill); }
+.carousel-slide img, .carousel-slide video {
+  object-fit: contain; background: transparent;
+}
+/* Miniatura de vídeo curto no feed */
+.reel-thumb { background: var(--media-fill); }
+.reel-thumb video { object-fit: contain; background: transparent; }
+/* Story em tela cheia */
+.story-fullscreen, .story-stage { background: var(--media-fill); }
+.story-media { object-fit: contain; background: transparent; }
+/* Vídeos curtos imersivos (fundo em degradê já existe no item) */
+.reel-video { object-fit: contain; background: transparent; }
+/* Mensagens */
+.bubble > img, .bubble > video, .bubble-media video {
+  object-fit: contain; background: var(--media-fill);
+  width: auto; max-width: min(78vw, 380px); height: auto; max-height: 460px;
+}
+.bubble-media video { width: min(78vw, 380px); }
+/* Evolução */
+.timeline-item img {
+  object-fit: contain; background: var(--media-fill);
+  width: 150px; height: auto; max-height: 240px;
+}
+.timelapse img { background: var(--media-fill); }
+/* Programas e loja (capas e detalhe do produto) */
+.cover { background: var(--media-fill); }
+.cover img, .product-cover img { object-fit: contain; background: transparent; }
+/* Prévia ao publicar e câmera */
+.create-preview-main { background: var(--media-fill); }
+.create-preview-main img, .create-preview-main video {
+  object-fit: contain; background: transparent;
+}
+.camera-stage > video, .camera-stage > img { object-fit: contain; }
