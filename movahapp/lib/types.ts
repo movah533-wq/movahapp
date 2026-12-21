@@ -114,6 +114,8 @@ export interface Conversation {
   updated_at: string;
   participants?: Profile[];
   participant_reads?: Record<string, string | null>;
+  /** Quando apaguei esta conversa pra mim (histórico até aqui não volta). */
+  cleared_at?: string | null;
   unread_count?: number;
   last_message?: MessageRow | null;
 }
@@ -128,6 +130,14 @@ export interface MessageRow {
   created_at: string;
   sender?: Profile;
   media_url?: string | null;
+  /** Mensagem citada nesta resposta (mesma conversa). */
+  reply_to_id?: string | null;
+  reply_to?: MessageRow | null;
+  /** Cópia encaminhada de outra conversa. */
+  forwarded?: boolean;
+  /** Apagada pra todos: conteúdo zerado, vira "Mensagem apagada". */
+  deleted_at?: string | null;
+  deleted_by?: string | null;
   /** Id gerado no aparelho: tentar de novo não duplica a mensagem. */
   client_id?: string | null;
   /** Só no aparelho: enviando agora (otimista) ou falhou e pode reenviar. */

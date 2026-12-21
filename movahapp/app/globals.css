@@ -4536,3 +4536,52 @@ button.health-tool-card:active { transform: scale(.99); }
   .shell-messages { grid-template-columns: 240px minmax(0, 1fr); }
   .shell-messages .rightbar { display: none; }
 }
+
+/* Ações de mensagem/conversa: responder, encaminhar, apagar. */
+.conversation-item-wrap { position: relative; display: flex; align-items: stretch; }
+.conversation-item-wrap .conversation-item { flex: 1 1 auto; min-width: 0; }
+.conversation-item-menu { align-self: center; flex: 0 0 auto; }
+.bubble { touch-action: pan-y; -webkit-touch-callout: none; }
+.bubble.highlight { outline: 2px solid rgba(249,115,22,.9); outline-offset: 2px; }
+.bubble.deleted { opacity: .75; }
+.bubble-forwarded {
+  display: flex; align-items: center; gap: .3rem;
+  font-size: .74rem; font-style: italic; opacity: .8; margin-bottom: .3rem;
+}
+.bubble-quote {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: rgba(0,0,0,.28); border: 0; border-left: 3px solid #f97316;
+  border-radius: 10px; padding: .45rem .6rem; margin-bottom: .45rem; color: inherit;
+}
+.bubble-quote strong { display: block; font-size: .78rem; color: #fdba74; }
+.bubble-quote span {
+  display: block; font-size: .85rem; opacity: .9;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px;
+}
+.bubble-deleted { display: flex; align-items: center; gap: .4rem; font-style: italic; opacity: .85; }
+.bubble-menu-button {
+  background: none; border: 0; color: inherit; cursor: pointer;
+  padding: .1rem; margin-left: .15rem; opacity: .75; display: inline-grid; place-items: center;
+}
+.bubble-menu-button:hover { opacity: 1; }
+.chat-reply-bar {
+  display: flex; align-items: center; gap: .6rem;
+  background: #1d1030; border-left: 3px solid #f97316; border-radius: 12px;
+  padding: .5rem .7rem; margin-bottom: .55rem;
+}
+.chat-reply-copy { flex: 1 1 auto; min-width: 0; display: grid; }
+.chat-reply-copy strong { font-size: .82rem; color: #fdba74; }
+.chat-reply-copy span {
+  font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.message-actions { display: grid; gap: .45rem; }
+.message-action {
+  display: flex; align-items: center; gap: .75rem; width: 100%;
+  background: #241243; color: #fff; border: 1px solid rgba(255,255,255,.14);
+  border-radius: 14px; padding: .8rem .9rem; font-size: 1rem; font-weight: 700;
+  cursor: pointer; text-align: left; min-height: 54px;
+}
+.message-action:hover { background: #2e1854; }
+.message-action.danger { color: #fda4af; }
+.forward-search { margin: 0 0 .8rem; }
+.forward-list { max-height: 52vh; overflow-y: auto; }

@@ -269,11 +269,12 @@ Deno.serve(async (request: Request) => {
     const messageResponse = await rest(
       `messages?conversation_id=eq.${encodeURIComponent(notification.entity_id)}` +
         `&sender_id=eq.${encodeURIComponent(notification.actor_id ?? "")}` +
-        `&select=body,media_type&order=created_at.desc&limit=1`,
+        `&select=body,media_type,deleted_at&order=created_at.desc&limit=1`,
     );
     if (messageResponse.ok) {
-      const rows = (await messageResponse.json()) as Array<{ body?: string | null; media_type?: string | null }>;
-      const text = rows[0]?.body?.trim();
+      const rows = (await messageResponse.json()) as Array<{ body?: string | null; media_type?: string | null; deleted_at?: string | null }>;
+      if (rows[0]?.deleted_at) body = "Mensagem apagada.";
+      const text = rows[0]?.deleted_at ? null : rows[0]?.body?.trim();
       if (text) body = text.length > 120 ? `${text.slice(0, 117)}…` : text;
       else if (rows[0]?.media_type === "image") body = "Enviou uma foto.";
       else if (rows[0]?.media_type === "video") body = "Enviou um vídeo.";

@@ -9,7 +9,7 @@ import { SellerIdentityBlock } from "@/components/LegalDocument";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
 import { legalIdentityFromSettings } from "@/lib/legal";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
 import PwaSetup, { PushInvite, PushSetup } from "@/components/PwaSetup";
@@ -4000,7 +4000,8 @@ function messagePreview(conversation: Conversation, meId: string) {
     : conversation.type === "group" && sender
       ? `${sender.display_name.split(/\s+/)[0]}: `
       : "";
-  if (message.body) return `${prefix}${message.body}`;
+  if (message.deleted_at) return `${prefix}Mensagem apagada`;
+  if (message.body) return `${prefix}${message.forwarded ? "Encaminhada: " : ""}${message.body}`;
   if (message.media_type === "image") return `${prefix}Foto`;
   if (message.media_type === "video") return `${prefix}Vídeo`;
   if (message.media_type === "file") return `${prefix}Arquivo`;
@@ -4079,6 +4080,7 @@ function ChatVideo({ src }: { src: string }) {
 interface ChatDraft {
   body: string;
   file: File | null;
+  replyTo?: MessageRow | null;
 }
 
 interface PendingSend {
@@ -4086,6 +4088,7 @@ interface PendingSend {
   text: string;
   file: File | null;
   mediaPath: string | null;
+  replyToId?: string | null;
 }
 
 function MessagesView({
@@ -4125,7 +4128,7 @@ function MessagesView({
     const conversationId = selectedIdRef.current;
     if (!conversationId) return;
     setDrafts((current) => {
-      const updated = { ...current, [conversationId]: { body: next, file: current[conversationId]?.file ?? null } };
+      const updated = { ...current, [conversationId]: { body: next, file: current[conversationId]?.file ?? null, replyTo: current[conversationId]?.replyTo ?? null } };
       try {
         sessionStorage.setItem(
           "movah-drafts",
@@ -4140,7 +4143,7 @@ function MessagesView({
     if (!conversationId) return;
     setDrafts((current) => ({
       ...current,
-      [conversationId]: { body: current[conversationId]?.body ?? "", file: next },
+      [conversationId]: { body: current[conversationId]?.body ?? "", file: next, replyTo: current[conversationId]?.replyTo ?? null },
     }));
   }, []);
   const pendingSendsRef = useRef(new Map<string, PendingSend>());
@@ -4153,6 +4156,14 @@ function MessagesView({
   const [loadingChat, setLoadingChat] = useState(false);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState("");
+  const [actionMessage, setActionMessage] = useState<MessageRow | null>(null);
+  const [forwardMessage, setForwardMessage] = useState<MessageRow | null>(null);
+  const [forwardSearch, setForwardSearch] = useState("");
+  const [forwardPeople, setForwardPeople] = useState<Profile[]>([]);
+  const [forwardBusy, setForwardBusy] = useState(false);
+  const [highlightId, setHighlightId] = useState("");
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [showGroup, setShowGroup] = useState(false);
   const [groupTitle, setGroupTitle] = useState("");
   const [groupSearch, setGroupSearch] = useState("");
@@ -4361,13 +4372,41 @@ function MessagesView({
           setMessages((current) => current.filter((message) => message.id !== row.id));
           return;
         }
+        if (payload.eventType === "UPDATE" && row.id) {
+          // Apagada pra todos (ou outra edição): atualiza a bolha e
+          // qualquer citação dela, sem recarregar a conversa.
+          const updated = row as MessageRow;
+          setMessages((current) => current.map((message) => {
+            if (message.id === updated.id) {
+              return {
+                ...message,
+                ...updated,
+                sender: message.sender,
+                media_url: updated.deleted_at ? null : message.media_url,
+                reply_to: message.reply_to,
+              };
+            }
+            if (message.reply_to?.id === updated.id) {
+              return { ...message, reply_to: { ...message.reply_to, ...updated, sender: message.reply_to.sender } };
+            }
+            return message;
+          }));
+          return;
+        }
         if (payload.eventType === "INSERT" && row.id && row.sender_id && row.created_at) {
           const incoming = row as MessageRow;
           void (async () => {
+            let replyTo: MessageRow | null = null;
+            if (incoming.reply_to_id) {
+              const { data: replyData } = await getSupabase()
+                .from("messages").select("*").eq("id", incoming.reply_to_id).maybeSingle();
+              replyTo = (replyData as MessageRow | null) ?? null;
+            }
             const [senders, mediaUrl] = await Promise.all([
-              getProfiles([incoming.sender_id]),
+              getProfiles([incoming.sender_id, ...(replyTo ? [replyTo.sender_id] : [])]),
               incoming.media_path ? signedUrl("message-media", incoming.media_path) : Promise.resolve(null),
             ]);
+            if (replyTo) replyTo = { ...replyTo, sender: senders.get(replyTo.sender_id) };
             if (selectedIdRef.current !== incoming.conversation_id) return;
             setMessages((current) => {
               if (current.some((message) => message.id === incoming.id)) return current;
@@ -4378,6 +4417,7 @@ function MessagesView({
                 ...incoming,
                 sender: senders.get(incoming.sender_id),
                 media_url: mediaUrl,
+                reply_to: replyTo,
               }].sort((a, b) => a.created_at.localeCompare(b.created_at));
               const cached = chatCacheRef.current.get(incoming.conversation_id);
               if (cached) chatCacheRef.current.set(incoming.conversation_id, { ...cached, messages: next });
@@ -4596,6 +4636,7 @@ function MessagesView({
       media_path: payload.mediaPath,
       media_type: mediaType,
       client_id: clientId,
+      reply_to_id: payload.replyToId ?? null,
     }).select("*").single();
     let row = data as MessageRow | null;
     if (error) {
@@ -4671,11 +4712,13 @@ function MessagesView({
     const text = body.trim();
     const selectedFile = file;
     const clientId = crypto.randomUUID();
+    const replyTo = draft.replyTo ?? null;
     pendingSendsRef.current.set(clientId, {
       conversationId,
       text,
       file: selectedFile,
       mediaPath: null,
+      replyToId: replyTo?.id ?? null,
     });
     // Aparece na hora (otimista) e o rascunho desta conversa limpa.
     forceScrollRef.current = true;
@@ -4700,25 +4743,250 @@ function MessagesView({
       sender: me,
       client_id: clientId,
       pending: true,
+      reply_to_id: replyTo?.id ?? null,
+      reply_to: replyTo,
     }]);
     setBody("");
     setFile(null);
+    setDrafts((current) => ({
+      ...current,
+      [conversationId]: { body: "", file: null, replyTo: null },
+    }));
     setLocalError("");
     textareaRef.current?.focus();
     await attemptSend(clientId);
   }
 
-  async function deleteMessage(message: MessageRow) {
-    if (!window.confirm("Excluir esta mensagem?")) return;
+  function startReply(message: MessageRow) {
+    if (message.deleted_at || message.pending || message.failed) return;
+    const conversationId = selectedIdRef.current;
+    if (!conversationId) return;
+    setDrafts((current) => ({
+      ...current,
+      [conversationId]: {
+        body: current[conversationId]?.body ?? "",
+        file: current[conversationId]?.file ?? null,
+        replyTo: message,
+      },
+    }));
+    setActionMessage(null);
+    window.setTimeout(() => textareaRef.current?.focus(), 60);
+  }
+
+  function cancelReply() {
+    const conversationId = selectedIdRef.current;
+    if (!conversationId) return;
+    setDrafts((current) => ({
+      ...current,
+      [conversationId]: {
+        body: current[conversationId]?.body ?? "",
+        file: current[conversationId]?.file ?? null,
+        replyTo: null,
+      },
+    }));
+  }
+
+  function jumpToMessage(messageId: string) {
+    const element = document.getElementById(`movah-msg-${messageId}`);
+    if (!element) {
+      setLocalError("A mensagem original está mais acima. Role a conversa pra cima pra carregar o histórico.");
+      void loadOlderMessages();
+      return;
+    }
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightId(messageId);
+    window.setTimeout(() => setHighlightId((current) => (current === messageId ? "" : current)), 1800);
+  }
+
+  async function deleteMessageForEveryone(message: MessageRow) {
+    if (!window.confirm("Apagar esta mensagem pra todos? Ela vira “Mensagem apagada” pra você e pra quem recebeu, e a mídia some.")) return;
+    setActionMessage(null);
     const supabase = getSupabase();
-    const { error } = await supabase.from("messages").delete().eq("id", message.id);
+    const { data, error } = await supabase.rpc("delete_message_for_everyone", { target_message_id: message.id });
     if (error) {
       setLocalError(errorMessage(error));
       return;
     }
-    if (message.media_path) await supabase.storage.from("message-media").remove([message.media_path]);
+    const mediaToRemove = typeof data === "string" && data ? data : null;
+    if (mediaToRemove) {
+      const { error: storageError } = await supabase.storage.from("message-media").remove([mediaToRemove]);
+      if (storageError) setLocalError("A mensagem foi apagada, mas o arquivo não saiu do armazenamento agora. Ele não aparece mais na conversa.");
+    }
+    const deletedAt = new Date().toISOString();
+    setMessages((current) => current.map((row) => {
+      if (row.id === message.id) {
+        return { ...row, body: null, media_path: null, media_type: null, media_url: null, deleted_at: deletedAt, deleted_by: me.id };
+      }
+      if (row.reply_to?.id === message.id) {
+        return { ...row, reply_to: { ...row.reply_to, body: null, media_path: null, media_type: null, deleted_at: deletedAt } };
+      }
+      return row;
+    }));
+    if (draft.replyTo?.id === message.id) cancelReply();
+    await loadConversationsList().catch(() => undefined);
+    onNotice("Mensagem apagada pra todos.");
+  }
+
+  async function deleteMessageForMe(message: MessageRow) {
+    if (!window.confirm("Apagar esta mensagem só pra você? Ela continua visível pra quem mandou e pros outros participantes.")) return;
+    setActionMessage(null);
+    const { error } = await getSupabase()
+      .from("message_deletions")
+      .insert({ message_id: message.id, user_id: me.id });
+    if (error && !/duplicate|unique/i.test(error.message)) {
+      setLocalError(errorMessage(error));
+      return;
+    }
     setMessages((current) => current.filter((row) => row.id !== message.id));
-    await loadConversationsList();
+    if (draft.replyTo?.id === message.id) cancelReply();
+    await loadConversationsList().catch(() => undefined);
+    onNotice("Mensagem apagada só pra você.");
+  }
+
+  async function clearConversation(conversation: Conversation) {
+    const isGroup = conversation.type === "group";
+    if (!window.confirm(
+      isGroup
+        ? "Apagar esta conversa pra você? O histórico some da sua tela e não volta; o grupo continua pros outros. Se chegar mensagem nova, a conversa reaparece só com o novo."
+        : "Apagar esta conversa pra você? Ela some da sua lista e o histórico não volta pra você; a outra pessoa mantém a dela. Se chegar mensagem nova, a conversa reaparece só com o novo.",
+    )) return;
+    const { error } = await getSupabase().rpc("clear_conversation_for_me", {
+      target_conversation_id: conversation.id,
+    });
+    if (error) {
+      setLocalError(errorMessage(error));
+      return;
+    }
+    chatCacheRef.current.delete(conversation.id);
+    setConversations((rows) => rows.filter((row) => row.id !== conversation.id));
+    if (selectedIdRef.current === conversation.id) {
+      selectedIdRef.current = "";
+      setSelectedId("");
+      setMessages([]);
+      setMobileChatOpen(false);
+      mobileChatOpenRef.current = false;
+      sessionStorage.removeItem("movah-conversation");
+    }
+    void onUnreadChanged();
+    await loadConversationsList().catch(() => undefined);
+    onNotice("Conversa apagada pra você.");
+  }
+
+  // Encaminhar: copia texto e mídia pra conversa escolhida. A mídia é
+  // copiada pra pasta da nova conversa (nunca referencia arquivo de
+  // conversa privada alheia) e ganha o selo "Encaminhada".
+  async function forwardToConversation(message: MessageRow, targetConversationId: string) {
+    if (forwardBusy) return;
+    setForwardBusy(true);
+    const supabase = getSupabase();
+    let copiedPath: string | null = null;
+    try {
+      if (message.media_path) {
+        const fileName = message.media_path.split("/").pop() || "arquivo";
+        copiedPath = `${targetConversationId}/${me.id}/${crypto.randomUUID()}-${fileName}`;
+        const { error: copyError } = await supabase.storage
+          .from("message-media")
+          .copy(message.media_path, copiedPath);
+        if (copyError) throw copyError;
+      }
+      const { error } = await supabase.from("messages").insert({
+        conversation_id: targetConversationId,
+        sender_id: me.id,
+        body: message.body,
+        media_path: copiedPath,
+        media_type: message.media_type,
+        forwarded: true,
+        client_id: crypto.randomUUID(),
+      });
+      if (error) throw error;
+      setForwardMessage(null);
+      setForwardSearch("");
+      setForwardPeople([]);
+      await loadConversationsList().catch(() => undefined);
+      onNotice("Mensagem encaminhada.");
+    } catch (err) {
+      if (copiedPath) await supabase.storage.from("message-media").remove([copiedPath]).catch(() => undefined);
+      setLocalError(errorMessage(err));
+    } finally {
+      setForwardBusy(false);
+    }
+  }
+
+  async function forwardToProfile(message: MessageRow, profile: Profile) {
+    try {
+      const { data, error } = await getSupabase().rpc("get_or_create_direct_conversation", {
+        other_user_id: profile.id,
+      });
+      if (error) throw error;
+      await forwardToConversation(message, String(data));
+    } catch (err) {
+      setLocalError(errorMessage(err));
+    }
+  }
+
+  // Busca de pessoas pra encaminhar (mesma busca das mensagens).
+  useEffect(() => {
+    if (!forwardMessage) return;
+    const term = forwardSearch.trim();
+    if (!term) return;
+    const timer = window.setTimeout(() => {
+      searchProfiles(term, me.id)
+        .then((rows) => setForwardPeople(rows.filter((profile) => profile.id !== me.id)))
+        .catch((err) => setLocalError(errorMessage(err)));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [forwardMessage, forwardSearch, me.id]);
+
+  // Segurar abre as ações; arrastar pra direita responde citando.
+  function bubblePointerHandlers(message: MessageRow) {
+    return {
+      onPointerDown: (event: ReactPointerEvent) => {
+        if ((event.target as HTMLElement).closest("button, a, video, textarea, input")) return;
+        touchStartRef.current = { x: event.clientX, y: event.clientY };
+        if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          if (!message.pending && !message.failed) setActionMessage(message);
+        }, 480);
+      },
+      onPointerMove: (event: ReactPointerEvent) => {
+        const start = touchStartRef.current;
+        if (!start) return;
+        if (Math.abs(event.clientX - start.x) > 14 || Math.abs(event.clientY - start.y) > 14) {
+          if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+      },
+      onPointerUp: (event: ReactPointerEvent) => {
+        if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        if (!start) return;
+        if (event.clientX - start.x > 64 && Math.abs(event.clientY - start.y) < 42) {
+          startReply(message);
+        }
+      },
+      onPointerCancel: () => {
+        if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+        touchStartRef.current = null;
+      },
+      onContextMenu: (event: ReactMouseEvent) => {
+        if ((event.target as HTMLElement).closest("button, a, video, textarea, input")) return;
+        event.preventDefault();
+        if (!message.pending && !message.failed) setActionMessage(message);
+      },
+    };
+  }
+
+  function quotePreview(message: MessageRow) {
+    if (message.deleted_at) return "Mensagem apagada";
+    if (message.body) return message.body;
+    if (message.media_type === "image") return "Foto";
+    if (message.media_type === "video") return "Vídeo";
+    if (message.media_type === "file") return "Arquivo";
+    return "Mensagem";
   }
 
   async function searchGroupCandidates(term = groupSearch) {
@@ -4838,11 +5106,30 @@ function MessagesView({
             const others = conversation.participants?.filter((profile) => profile.id !== me.id) ?? [];
             const unread = conversation.unread_count ?? 0;
             return (
+              <div className="conversation-item-wrap" key={conversation.id}>
               <button
                 type="button"
-                key={conversation.id}
                 className={`conversation-item ${conversation.id === selectedId ? "active" : ""} ${unread > 0 ? "unread" : ""}`}
                 onClick={() => void selectConversation(conversation.id)}
+                onPointerDown={() => {
+                  if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                  longPressTimerRef.current = window.setTimeout(() => {
+                    longPressTimerRef.current = null;
+                    void clearConversation(conversation);
+                  }, 560);
+                }}
+                onPointerUp={() => {
+                  if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                  longPressTimerRef.current = null;
+                }}
+                onPointerLeave={() => {
+                  if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                  longPressTimerRef.current = null;
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  void clearConversation(conversation);
+                }}
                 aria-current={conversation.id === selectedId ? "true" : undefined}
               >
                 {conversation.type === "group"
@@ -4874,6 +5161,14 @@ function MessagesView({
                   </span>
                 </span>
               </button>
+              <ActionMenu
+                label={`Opções da conversa com ${conversationTitle(conversation, me.id)}`}
+                className="conversation-item-menu"
+                items={[
+                  { icon: "trash", label: "Apagar conversa pra mim", danger: true, onClick: () => void clearConversation(conversation) },
+                ]}
+              />
+              </div>
             );
           })}
 
@@ -4957,15 +5252,16 @@ function MessagesView({
             {selected && <span>{subtitle}</span>}
           </div>
           {selected && (
-            <details className="chat-menu">
-              <summary aria-label="Opções da conversa" title="Opções da conversa"><Icon name="more" /></summary>
-              <div className="chat-menu-popover">
-                {otherParticipants[0] && selected.type === "direct" && (
-                  <button type="button" onClick={() => onOpenProfile(otherParticipants[0].id)}><Icon name="profile" size={19} />Ver perfil</button>
-                )}
-                <button type="button" onClick={() => void leaveConversation()}><Icon name="logout" size={19} />Sair da conversa</button>
-              </div>
-            </details>
+            <ActionMenu
+              label="Opções da conversa"
+              items={[
+                ...(otherParticipants[0] && selected.type === "direct"
+                  ? [{ icon: "profile" as const, label: "Ver perfil", onClick: () => onOpenProfile(otherParticipants[0].id) }]
+                  : []),
+                { icon: "trash", label: "Apagar conversa pra mim", danger: true, onClick: () => void clearConversation(selected) },
+                { icon: "logout", label: selected.type === "group" ? "Sair do grupo" : "Sair da conversa", onClick: () => void leaveConversation() },
+              ]}
+            />
           )}
         </header>
 
@@ -5007,7 +5303,11 @@ function MessagesView({
             return (
               <div className="message-block" key={message.id}>
                 {showDay && <div className="chat-day"><span>{day}</span></div>}
-                <div className={`bubble ${mine ? "mine" : ""} ${grouped ? "grouped" : ""}`}>
+                <div
+                  id={`movah-msg-${message.id}`}
+                  className={`bubble ${mine ? "mine" : ""} ${grouped ? "grouped" : ""} ${message.deleted_at ? "deleted" : ""} ${highlightId === message.id ? "highlight" : ""}`}
+                  {...bubblePointerHandlers(message)}
+                >
                   {selected?.type === "group" && !mine && !grouped && (
                     <button
                       type="button"
@@ -5017,6 +5317,30 @@ function MessagesView({
                       {message.sender?.display_name || `@${message.sender?.username ?? "usuario"}`}
                     </button>
                   )}
+                  {message.forwarded && !message.deleted_at && (
+                    <div className="bubble-forwarded"><Icon name="forward" size={14} /> Encaminhada</div>
+                  )}
+                  {message.reply_to_id && (
+                    <button
+                      type="button"
+                      className="bubble-quote"
+                      onClick={() => message.reply_to && jumpToMessage(message.reply_to.id)}
+                      aria-label="Ir para a mensagem respondida"
+                    >
+                      <strong>
+                        {message.reply_to
+                          ? message.reply_to.sender_id === me.id
+                            ? "Você"
+                            : message.reply_to.sender?.display_name || `@${message.reply_to.sender?.username ?? "usuario"}`
+                          : "Mensagem"}
+                      </strong>
+                      <span>{message.reply_to ? quotePreview(message.reply_to) : "Mensagem indisponível"}</span>
+                    </button>
+                  )}
+                  {message.deleted_at ? (
+                    <div className="bubble-deleted"><Icon name="ban" size={16} /> Mensagem apagada</div>
+                  ) : (
+                    <>
                   {message.media_url && message.media_type === "image" && (
                     message.media_path ? (
                       <SignedImage bucket="message-media" path={message.media_path} url={message.media_url} alt="Imagem enviada na conversa" transformWidth={720} width={720} height={540} />
@@ -5036,6 +5360,8 @@ function MessagesView({
                   )}
                   {message.media_path && !message.media_url && <p className="bubble-unavailable">Mídia indisponível no momento.</p>}
                   {message.body && <div className="bubble-text">{message.body}</div>}
+                    </>
+                  )}
                   {message.pending && <div className="bubble-status">Enviando...</div>}
                   {message.failed && message.client_id && (
                     <button type="button" className="bubble-status bubble-retry" onClick={() => void attemptSend(message.client_id!)}>
@@ -5045,14 +5371,17 @@ function MessagesView({
                   <div className="bubble-meta">
                     <time>{new Date(message.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>
                     {!message.pending && !message.failed && <MessageTicks conversation={selected} message={message} meId={me.id} />}
-                    <details className="bubble-menu">
-                      <summary aria-label="Opções da mensagem" title="Opções da mensagem"><Icon name="chevronDown" size={17} /></summary>
-                      <div className="bubble-menu-popover">
-                        {mine
-                          ? <button type="button" onClick={() => void deleteMessage(message)}><Icon name="trash" size={18} />Excluir mensagem</button>
-                          : <button type="button" onClick={() => onReport("message", message.id)}><Icon name="flag" size={18} />Denunciar mensagem</button>}
-                      </div>
-                    </details>
+                    {!message.pending && !message.failed && (
+                      <button
+                        type="button"
+                        className="bubble-menu-button"
+                        aria-label="Opções da mensagem"
+                        title="Opções da mensagem"
+                        onClick={() => setActionMessage(message)}
+                      >
+                        <Icon name="chevronDown" size={17} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -5078,6 +5407,17 @@ function MessagesView({
               label={optimizing.label}
               onCancel={() => optimizeAbortRef.current?.abort()}
             />
+          )}
+          {draft.replyTo && (
+            <div className="chat-reply-bar">
+              <span className="chat-reply-copy">
+                <strong>
+                  Respondendo a {draft.replyTo.sender_id === me.id ? "você" : draft.replyTo.sender?.display_name || `@${draft.replyTo.sender?.username ?? "usuario"}`}
+                </strong>
+                <span>{quotePreview(draft.replyTo)}</span>
+              </span>
+              <IconButton icon="close" label="Cancelar resposta" onClick={cancelReply} />
+            </div>
           )}
           <div className="chat-composer">
           <MediaPicker
@@ -5121,6 +5461,123 @@ function MessagesView({
           </div>
         </form>
       </div>
+
+      {actionMessage && (
+        <Modal title="Mensagem" onClose={() => setActionMessage(null)}>
+          <div className="message-actions">
+            {!actionMessage.deleted_at && (
+              <>
+                <button type="button" className="message-action" onClick={() => startReply(actionMessage)}>
+                  <span className="action-menu-item-icon"><Icon name="reply" size={21} /></span>
+                  <span>Responder</span>
+                </button>
+                <button
+                  type="button"
+                  className="message-action"
+                  onClick={() => { setForwardMessage(actionMessage); setActionMessage(null); }}
+                >
+                  <span className="action-menu-item-icon"><Icon name="forward" size={21} /></span>
+                  <span>Encaminhar</span>
+                </button>
+              </>
+            )}
+            {actionMessage.sender_id === me.id && !actionMessage.deleted_at && (
+              <button type="button" className="message-action danger" onClick={() => void deleteMessageForEveryone(actionMessage)}>
+                <span className="action-menu-item-icon"><Icon name="trash" size={21} /></span>
+                <span>Apagar pra todos</span>
+              </button>
+            )}
+            <button type="button" className="message-action danger" onClick={() => void deleteMessageForMe(actionMessage)}>
+              <span className="action-menu-item-icon"><Icon name="trash" size={21} /></span>
+              <span>Apagar só pra mim</span>
+            </button>
+            {actionMessage.sender_id !== me.id && !actionMessage.deleted_at && (
+              <button
+                type="button"
+                className="message-action"
+                onClick={() => { onReport("message", actionMessage.id); setActionMessage(null); }}
+              >
+                <span className="action-menu-item-icon"><Icon name="flag" size={21} /></span>
+                <span>Denunciar mensagem</span>
+              </button>
+            )}
+            <button type="button" className="btn secondary" onClick={() => setActionMessage(null)}>Cancelar</button>
+          </div>
+        </Modal>
+      )}
+
+      {forwardMessage && (
+        <Modal title="Encaminhar para" onClose={() => { setForwardMessage(null); setForwardSearch(""); setForwardPeople([]); }} wide>
+          <label className="messages-search forward-search">
+            <Icon name="search" size={19} />
+            <span className="sr-only">Buscar pessoa ou conversa</span>
+            <input
+              value={forwardSearch}
+              onChange={(event) => setForwardSearch(event.target.value)}
+              placeholder="Buscar pessoa ou conversa"
+              type="search"
+              autoFocus
+            />
+          </label>
+          <div className="list forward-list">
+            {conversations
+              .filter((conversation) => {
+                const term = forwardSearch.trim().toLowerCase();
+                if (!term) return true;
+                return conversationTitle(conversation, me.id).toLowerCase().includes(term)
+                  || (conversation.participants ?? []).some((profile) => profile.username.toLowerCase().includes(term.replace(/^@/, "")));
+              })
+              .map((conversation) => {
+                const others = conversation.participants?.filter((profile) => profile.id !== me.id) ?? [];
+                return (
+                  <div className="list-item" key={conversation.id}>
+                    {conversation.type === "group"
+                      ? <span className="avatar group-avatar" aria-hidden="true">{(conversation.title || "G").slice(0, 1).toUpperCase()}</span>
+                      : <Avatar profile={others[0]} />}
+                    <span className="grow">
+                      <strong>{conversationTitle(conversation, me.id)}</strong>
+                      <span className="muted small" style={{ display: "block" }}>
+                        {conversation.type === "group" ? "Grupo" : others[0] ? `@${others[0].username}` : "Conversa"}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={forwardBusy}
+                      onClick={() => void forwardToConversation(forwardMessage, conversation.id)}
+                    >
+                      {forwardBusy ? "Enviando..." : "Encaminhar"}
+                    </button>
+                  </div>
+                );
+              })}
+            {(forwardSearch.trim() ? forwardPeople : [])
+              .filter((profile) => !conversations.some((conversation) =>
+                conversation.type === "direct"
+                && (conversation.participants ?? []).some((participant) => participant.id === profile.id)))
+              .map((profile) => (
+                <div className="list-item" key={profile.id}>
+                  <Avatar profile={profile} />
+                  <span className="grow">
+                    <strong>{profile.display_name}</strong>
+                    <span className="muted small" style={{ display: "block" }}>@{profile.username}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={forwardBusy}
+                    onClick={() => void forwardToProfile(forwardMessage, profile)}
+                  >
+                    {forwardBusy ? "Enviando..." : "Encaminhar"}
+                  </button>
+                </div>
+              ))}
+            {forwardSearch.trim() && forwardPeople.length === 0 && conversations.length === 0 && (
+              <p className="muted messages-state">Nenhuma pessoa encontrada para “{forwardSearch.trim()}”.</p>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {showGroup && (
         <Modal title="Criar grupo" onClose={() => setShowGroup(false)} wide>

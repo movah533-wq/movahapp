@@ -794,6 +794,8 @@ interface ConversationSummaryRow {
   last_message_body: string | null;
   last_message_media_type: MessageRow["media_type"];
   last_message_created_at: string | null;
+  last_message_deleted_at: string | null;
+  last_message_forwarded: boolean;
   unread_count: number;
 }
 
@@ -801,10 +803,10 @@ export async function loadConversations(meId: string): Promise<Conversation[]> {
   const supabase = getSupabase();
   const { data: memberships, error } = await supabase
     .from("conversation_participants")
-    .select("conversation_id,last_read_at")
+    .select("conversation_id,last_read_at,cleared_at")
     .eq("user_id", meId);
   throwIfError(error);
-  const membershipRows = (memberships ?? []) as Array<{ conversation_id: string; last_read_at: string | null }>;
+  const membershipRows = (memberships ?? []) as Array<{ conversation_id: string; last_read_at: string | null; cleared_at: string | null }>;
   const ids = membershipRows.map((row) => row.conversation_id);
   if (!ids.length) return [];
   const myReadAt = new Map(membershipRows.map((row) => [row.conversation_id, row.last_read_at]));
@@ -872,6 +874,8 @@ export async function loadConversations(meId: string): Promise<Conversation[]> {
               media_path: null,
               media_type: summary.last_message_media_type,
               created_at: summary.last_message_created_at,
+              deleted_at: summary.last_message_deleted_at,
+              forwarded: summary.last_message_forwarded,
             }
           : null
         : fallbackLast.get(conversation.id) ?? null;
@@ -888,8 +892,10 @@ export async function loadConversations(meId: string): Promise<Conversation[]> {
         ),
         unread_count: summary ? Number(summary.unread_count) : fallbackUnread.get(conversation.id) ?? 0,
         last_message: lastMessage,
+        cleared_at: membershipRows.find((row) => row.conversation_id === conversation.id)?.cleared_at ?? null,
       };
     })
+    .filter((conversation) => !conversation.cleared_at || Boolean(conversation.last_message))
     .sort((a, b) => {
       const aTime = new Date(a.last_message?.created_at ?? a.updated_at).getTime();
       const bTime = new Date(b.last_message?.created_at ?? b.updated_at).getTime();
@@ -932,16 +938,33 @@ export async function loadMessagesPage(
   const allRows = (data ?? []) as MessageRow[];
   const hasMore = allRows.length > limit;
   const rows = allRows.slice(0, limit).reverse();
+  const replyIds = [...new Set(rows.map((r) => r.reply_to_id).filter((id): id is string => Boolean(id)))];
+  const knownIds = new Set(rows.map((r) => r.id));
+  const missingReplyIds = replyIds.filter((id) => !knownIds.has(id));
+  let replyRows: MessageRow[] = [];
+  if (missingReplyIds.length) {
+    const { data: replyData } = await getSupabase()
+      .from("messages")
+      .select("*")
+      .in("id", missingReplyIds)
+      .eq("conversation_id", conversationId);
+    replyRows = (replyData ?? []) as MessageRow[];
+  }
   const [senders, urls] = await Promise.all([
-    getProfiles(rows.map((r) => r.sender_id)),
+    getProfiles([...rows.map((r) => r.sender_id), ...replyRows.map((r) => r.sender_id)]),
     signedUrls("message-media", rows.map((r) => r.media_path)),
   ]);
+  const byId = new Map<string, MessageRow>();
+  for (const row of [...replyRows, ...rows]) {
+    byId.set(row.id, { ...row, sender: senders.get(row.sender_id) });
+  }
   const oldest = rows[0];
   return {
     items: rows.map((row) => ({
       ...row,
       sender: senders.get(row.sender_id),
       media_url: row.media_path ? urls.get(row.media_path) ?? null : null,
+      reply_to: row.reply_to_id ? byId.get(row.reply_to_id) ?? null : null,
     })),
     hasMore,
     nextCursor: hasMore && oldest

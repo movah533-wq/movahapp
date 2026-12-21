@@ -14,7 +14,7 @@ export type IconName =
   | "paperclip" | "usersPlus" | "pin" | "home" | "compass" | "reels"
   | "create" | "profile" | "menu" | "settings" | "shop" | "receipt"
   | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle"
-  | "activity" | "droplet" | "flame" | "timer";
+  | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -85,6 +85,8 @@ const PATHS: Record<IconName, ReactNode> = {
   droplet: <path d="M12 3.5c2.8 3.6 6 7.3 6 11a6 6 0 0 1-12 0c0-3.7 3.2-7.4 6-11Z" />,
   flame: <path d="M12 3c.8 3.2-.6 4.8-2 6.4C8.7 10.9 8 12.3 8 14a4.5 4.5 0 0 0 9 0c0-1.6-.8-2.8-1.7-4-.4 1-1 1.7-1.8 2.2.3-3-.3-6.2-1.5-9.2Z" />,
   timer: <><circle cx="12" cy="13.5" r="7" /><path d="M12 10v3.5l2.5 1.5M9.5 3.5h5M12 3.5v3" /></>,
+  reply: <><path d="M9.5 7 4.5 12l5 5" /><path d="M4.5 12H14a5.5 5.5 0 0 1 5.5 5.5V20" /></>,
+  forward: <><path d="m14.5 7 5 5-5 5" /><path d="M19.5 12H10a5.5 5.5 0 0 0-5.5 5.5V20" /></>,
 };
 
 export function Icon({
