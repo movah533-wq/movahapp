@@ -3,8 +3,8 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v5";
-const SHELL = ["/", "/login", "/manifest.webmanifest", "/movah-icon-192.png", "/movah-icon.png"];
+const VERSION = "movah-shell-v6";
+const SHELL = ["/", "/login", "/manifest.webmanifest", "/movah-icon-192-v2.png", "/movah-icon-v2.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -122,7 +122,7 @@ self.addEventListener("push", (event) => {
         if (alreadyViewing) return undefined;
         return self.registration.showNotification(title, {
           body,
-          icon: "/movah-icon-192.png",
+          icon: "/movah-icon-192-v2.png",
           // Badge é a silhueta monocromática transparente: no Android ela
           // vira o símbolozinho da barra de status. O ícone colorido com
           // fundo opaco viraria um quadrado branco ali.

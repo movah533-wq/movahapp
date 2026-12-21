@@ -177,6 +177,32 @@ function viewFromHash(hash: string): View | null {
   return entry ? (entry[0] as View) : null;
 }
 
+/**
+ * Parâmetros de destino de link/notificação (?conversa=, ?post=...).
+ * Eles valem uma vez só: depois de abrir o destino, saem da URL.
+ * Se ficarem, toda atualização da página (puxar pra baixo) reaplica
+ * o destino e a pessoa cai de novo numa conversa/post antigo, mesmo
+ * estando em outra tela.
+ */
+const DESTINATION_PARAMS = ["conversa", "post", "profile", "programa", "produto"] as const;
+
+function urlWithoutDestinationParams(hash?: string): string {
+  const url = new URL(window.location.href);
+  for (const param of DESTINATION_PARAMS) url.searchParams.delete(param);
+  if (hash) url.hash = hash;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function clearDestinationParams(hash?: string, state?: unknown) {
+  const params = new URLSearchParams(window.location.search);
+  if (!DESTINATION_PARAMS.some((param) => params.has(param))) return;
+  window.history.replaceState(
+    state === undefined ? window.history.state : state,
+    "",
+    urlWithoutDestinationParams(hash),
+  );
+}
+
 /** Falha de uma seção (stories, sugestões, feed) sem derrubar o app. */
 function SectionError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -458,6 +484,25 @@ export default function SocialApp() {
         const requestedProductId = params.get("produto");
         const postId = params.get("post");
         const requestedConversationId = params.get("conversa");
+        // Destino de link/notificação vale uma vez: captura, abre e
+        // limpa da URL, deixando só o hash da tela. Assim, atualizar
+        // a página depois mantém a pessoa onde ela está (pelo hash),
+        // sem cair de novo na conversa/post do link antigo.
+        const destinationView: View = postId && uuid.test(postId)
+          ? "feed"
+          : requestedConversationId && uuid.test(requestedConversationId)
+            ? "messages"
+            : requestedProfileId && uuid.test(requestedProfileId)
+              ? "profile"
+              : requestedProgramId && uuid.test(requestedProgramId)
+                ? "programs"
+                : requestedProductId && uuid.test(requestedProductId)
+                  ? "shop"
+                  : viewFromHash(window.location.hash) ?? "feed";
+        clearDestinationParams(VIEW_HASH[destinationView], {
+          movahView: destinationView,
+          profileId: requestedProfileId && uuid.test(requestedProfileId) ? requestedProfileId : profile.id,
+        });
         if (requestedConversationId && uuid.test(requestedConversationId)) {
           // Clique em notificação do sistema/PWA: cai direto na conversa.
           setSelectedProfileId(profile.id);
@@ -578,16 +623,20 @@ export default function SocialApp() {
   function pushHistory(next: View, profileId?: string) {
     if (typeof window === "undefined") return;
     scrollByViewRef.current[view] = window.scrollY;
+    // Sem profileId explícito, perfil é o próprio: não deixar o id de
+    // um perfil visitado antes preso na sessão pra atualização cair nele.
+    const effectiveProfileId = profileId ?? (next === "profile" && me ? me.id : selectedProfileId);
     try {
       sessionStorage.setItem("movah-scroll", JSON.stringify(scrollByViewRef.current));
-      if (profileId) sessionStorage.setItem("movah-profile-id", profileId);
+      if (effectiveProfileId) sessionStorage.setItem("movah-profile-id", effectiveProfileId);
     } catch {
       // Histórico continua valendo sem o armazenamento da sessão.
     }
     window.history.pushState(
-      { movahView: next, profileId: profileId ?? selectedProfileId },
+      { movahView: next, profileId: effectiveProfileId },
       "",
-      `${window.location.pathname}${window.location.search}${VIEW_HASH[next]}`,
+      // Navegar nunca carrega parâmetro de destino antigo junto.
+      urlWithoutDestinationParams(VIEW_HASH[next]),
     );
   }
 
@@ -638,7 +687,7 @@ export default function SocialApp() {
     window.history.replaceState(
       { movahView: current, profileId: selectedProfileId || me.id },
       "",
-      `${window.location.pathname}${window.location.search}${VIEW_HASH[current]}`,
+      urlWithoutDestinationParams(VIEW_HASH[current]),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me]);
@@ -648,6 +697,9 @@ export default function SocialApp() {
     const onPopState = (event: PopStateEvent) => {
       const state = event.state as { movahView?: View; profileId?: string; movahChatOpen?: boolean } | null;
       const target = state?.movahView ?? viewFromHash(window.location.hash) ?? "feed";
+      // Entrada antiga do histórico pode ainda ter ?conversa= etc.:
+      // limpa pra atualização nessa entrada não reaplicar o destino.
+      clearDestinationParams(VIEW_HASH[target]);
       setMenuOpen(false);
       setStoryAuthorId(null);
       if (target === "profile" && state?.profileId) {
@@ -2375,7 +2427,7 @@ function ProfileView({
       window.history.pushState(
         { movahView: "profile", profileId, movahFollowScreen: true },
         "",
-        `${window.location.pathname}${window.location.search}#/perfil`,
+        urlWithoutDestinationParams("#/perfil"),
       );
     }
   }
@@ -4479,10 +4531,21 @@ function MessagesView({
   onUnreadChanged: () => Promise<void>;
 }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selectedId, setSelectedId] = useState<string>(() => initialConversationId ?? sessionStorage.getItem("movah-conversation") ?? "");
+  // Atualizar a página dentro de uma conversa aberta de propósito
+  // continua nela: o estado do histórico dessa entrada diz isso.
+  // Fora dela (outra tela, lista, link antigo), nada reabre sozinho —
+  // em especial, nenhuma flag guardada na sessão manda abrir conversa.
+  const restoredChatId = (() => {
+    const state = window.history.state as { movahView?: string; movahChatOpen?: boolean; conversationId?: string } | null;
+    return state?.movahView === "messages" && state.movahChatOpen && typeof state.conversationId === "string"
+      ? state.conversationId
+      : null;
+  })();
+  const [selectedId, setSelectedId] = useState<string>(() =>
+    initialConversationId ?? restoredChatId ?? sessionStorage.getItem("movah-conversation") ?? "");
   const selectedIdRef = useRef(selectedId);
   const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(() =>
-    Boolean(initialConversationId) || sessionStorage.getItem("movah-open-conversation") === "1");
+    Boolean(initialConversationId || restoredChatId));
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [messagesCursor, setMessagesCursor] = useState<string | null>(null);
   const [messagesHasMore, setMessagesHasMore] = useState(false);
@@ -4878,7 +4941,7 @@ function MessagesView({
       window.history.pushState(
         { movahView: "messages", movahChatOpen: true, conversationId: id },
         "",
-        `${window.location.pathname}${window.location.search}#/mensagens`,
+        urlWithoutDestinationParams("#/mensagens"),
       );
     }
     forceScrollRef.current = true;

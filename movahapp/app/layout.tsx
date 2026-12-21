@@ -12,8 +12,8 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   icons: {
-    icon: "/movah-icon.png",
-    apple: "/movah-icon.png",
+    icon: "/movah-icon-v2.png",
+    apple: "/movah-icon-v2.png",
   },
   other: {
     "mobile-web-app-capable": "yes",

@@ -11,7 +11,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Destino interno seguro para voltar depois do login/cadastro.
  * Aceita só rotas da própria Movah: "/", "/admin" e links
  * compartilhados "/?post=<id>", "/?profile=<id>", "/?programa=<id>",
- * "/?produto=<id>". Qualquer outra coisa (URL externa, //dominio,
+ * "/?produto=<id>", "/?conversa=<id>". Qualquer outra coisa (URL externa, //dominio,
  * javascript:) vira "/".
  */
 export function safeNextPath(raw: string | null | undefined): string {
@@ -24,7 +24,7 @@ export function safeNextPath(raw: string | null | undefined): string {
   }
   if (decoded === "/admin") return "/admin";
   if (decoded === "/") return "/";
-  const match = decoded.match(/^\/?\?(post|profile|programa|produto)=([0-9a-f-]{36})$/i);
+  const match = decoded.match(/^\/?\?(post|profile|programa|produto|conversa)=([0-9a-f-]{36})$/i);
   if (match && UUID.test(match[2])) return `/?${match[1].toLowerCase()}=${match[2]}`;
   return "/";
 }

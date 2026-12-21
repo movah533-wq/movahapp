@@ -1,10 +1,10 @@
 import { useId } from "react";
 
 /**
- * Logo oficial da Movah recriada em SVG, sem fundo:
- * quadrado arredondado em degradê roxo-magenta-laranja, círculo central
- * com play e anilhas laterais, nome "movah" branco ao lado.
- * Flutua sobre qualquer fundo do app, sem retângulo preto.
+ * Logo oficial da Movah recriada em SVG, sem fundo atrás:
+ * letra M em degradê roxo-magenta-laranja dentro de quadrado
+ * arredondado preto com borda em degradê, nome "movah" branco
+ * em minúsculas ao lado. Flutua sobre qualquer fundo do app.
  */
 export default function MovahLogo({ className = "brand-logo" }: { className?: string }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -25,17 +25,13 @@ export default function MovahLogo({ className = "brand-logo" }: { className?: st
           <stop offset="100%" stopColor="#ff6a00" />
         </linearGradient>
       </defs>
-      {/* Quadrado arredondado */}
-      <rect x="7" y="7" width="86" height="86" rx="24" fill="none" stroke={`url(#${grad})`} strokeWidth="7" />
-      {/* Barra do halter atrás do círculo */}
-      <rect x="18" y="45" width="64" height="10" rx="5" fill={`url(#${grad})`} />
-      {/* Anilhas laterais */}
-      <rect x="17" y="35" width="11" height="30" rx="5.5" fill={`url(#${grad})`} />
-      <rect x="72" y="35" width="11" height="30" rx="5.5" fill={`url(#${grad})`} />
-      {/* Círculo central */}
-      <circle cx="50" cy="50" r="21" fill="none" stroke={`url(#${grad})`} strokeWidth="7" />
-      {/* Play */}
-      <path d="M44 39.5 L61 50 L44 60.5 Z" fill={`url(#${grad})`} stroke={`url(#${grad})`} strokeWidth="4" strokeLinejoin="round" />
+      {/* Quadrado arredondado preto com borda em degradê */}
+      <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke={`url(#${grad})`} strokeWidth="4" />
+      {/* Letra M geométrica, pernas com ponta */}
+      <path
+        d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
+        fill={`url(#${grad})`}
+      />
       {/* Nome */}
       <text
         x="106"
