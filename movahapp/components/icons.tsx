@@ -12,7 +12,8 @@ export type IconName =
   | "message" | "userPlus" | "userCheck" | "logout" | "key" | "file"
   | "paperclip" | "usersPlus" | "pin" | "home" | "compass" | "reels"
   | "create" | "profile" | "menu" | "settings" | "shop" | "receipt"
-  | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle";
+  | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle"
+  | "activity" | "droplet" | "flame" | "timer";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -79,6 +80,10 @@ const PATHS: Record<IconName, ReactNode> = {
   flashOff: <><path d="m4 4 16 16" /><path d="M13 2.5 7.8 9.5M9.8 21.5l1-6.5H5.5l2.3-3" /></>,
   switchCamera: <><path d="M20 8.5A8 8 0 0 0 5.6 5.2L4 7" /><path d="M4 3.8V7h3.2" /><path d="M4 15.5a8 8 0 0 0 14.4 3.3L20 17" /><path d="M20 20.2V17h-3.2" /></>,
   xCircle: <><circle cx="12" cy="12" r="8.5" /><path d="m9 9 6 6m0-6-6 6" /></>,
+  activity: <path d="M3 12h4l2.5-6 4 12L16 12h5" />,
+  droplet: <path d="M12 3.5c2.8 3.6 6 7.3 6 11a6 6 0 0 1-12 0c0-3.7 3.2-7.4 6-11Z" />,
+  flame: <path d="M12 3c.8 3.2-.6 4.8-2 6.4C8.7 10.9 8 12.3 8 14a4.5 4.5 0 0 0 9 0c0-1.6-.8-2.8-1.7-4-.4 1-1 1.7-1.8 2.2.3-3-.3-6.2-1.5-9.2Z" />,
+  timer: <><circle cx="12" cy="13.5" r="7" /><path d="M12 10v3.5l2.5 1.5M9.5 3.5h5M12 3.5v3" /></>,
 };
 
 export function Icon({

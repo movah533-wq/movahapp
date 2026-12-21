@@ -31,6 +31,12 @@ Identidade visual oficial: base preta com degradê roxo → magenta → laranja.
 - Sequência de fotos da evolução com play/pausa e controle manual.
 - As fotos ficam em bucket privado e só são entregues por URL assinada para quem pode ver aquele registro específico.
 
+### Área Saúde (Minha jornada)
+
+- Água do dia (registro rápido, meta editável, histórico de 7 dias, desfazer), IMC ligado ao peso mais recente da evolução, vácuo com cronômetro/séries/histórico e calculadora de calorias/macros (Mifflin-St Jeor).
+- Só com **consentimento específico de dado de saúde** (versão e data registrados, revogável em Configurações/Saúde; revogar para a coleta no banco). Tabelas privadas próprias (`health_*`) com RLS só do dono: a administração não lê dado de saúde individual. Exportação inclui a Saúde; apagar dados de saúde sem excluir a conta é possível; excluir a conta apaga a Saúde junto.
+- Estimativas declaradas, sem diagnóstico, prescrição ou promessa de resultado. Sem anamnese e sem botão de compartilhar dado de saúde.
+
 ### Programas de treinamento
 
 - Marketplace de programas oficiais.

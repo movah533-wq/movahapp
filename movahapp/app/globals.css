@@ -4312,3 +4312,25 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
   .skeleton-line, .skeleton-media { animation: none; }
   .carousel-slide, .carousel-dots button { transition: none; }
 }
+
+/* Área Saúde (Lote 5) */
+.health-consent-list { display: grid; gap: .6rem; padding-left: 1.2rem; line-height: 1.55; }
+.health-big-number { font-size: 2rem; font-weight: 950; letter-spacing: -.03em; margin: .4rem 0; }
+.health-big-number .muted { font-size: 1rem; font-weight: 700; letter-spacing: 0; }
+.health-progress { height: 16px; border-radius: 999px; background: rgba(255,255,255,.08); border: 1px solid var(--line); overflow: hidden; margin: .6rem 0 1rem; }
+.health-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7c3aed, #d946ef 55%, #f97316); transition: width .35s ease; }
+.health-inline-form { align-items: end; flex-wrap: wrap; margin-top: .8rem; }
+.health-history { display: grid; grid-template-columns: repeat(7, 1fr); gap: .5rem; align-items: end; }
+.health-history-day { display: grid; gap: .3rem; justify-items: center; min-width: 0; }
+.health-history-bar-wrap { height: 96px; width: 100%; display: flex; align-items: end; }
+.health-history-bar { width: 100%; min-height: 4px; border-radius: 10px 10px 4px 4px; background: rgba(168,85,247,.45); }
+.health-history-bar.reached { background: linear-gradient(180deg, #f97316, #d946ef); }
+.health-history-label { font-size: .78rem; font-weight: 800; color: var(--muted); text-transform: capitalize; }
+.health-history-value { font-size: .74rem; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
+.health-timer { display: grid; gap: .6rem; justify-items: center; text-align: center; padding: 1.2rem .6rem; }
+.health-timer-phase { font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.health-timer-count { font-size: 4.2rem; font-weight: 950; line-height: 1; letter-spacing: -.04em; }
+.health-calorie-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .8rem; margin: 1rem 0; }
+.health-calorie-box { display: grid; gap: .3rem; padding: .9rem; border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.035); }
+.health-calorie-box strong { font-size: 1.15rem; }
+.health-calorie-box.highlight { border-color: rgba(249,115,22,.45); background: linear-gradient(135deg, rgba(124,58,237,.22), rgba(249,115,22,.16)); }

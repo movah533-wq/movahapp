@@ -190,7 +190,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
       <h2>9. Excluir sua conta</h2>
       <p>
         Em Configurações você exclui sua conta de forma definitiva: perfil,
-        publicações, evolução, mensagens e mídias são apagados. Pedidos e
+        publicações, evolução, dados de saúde, mensagens e mídias são apagados. Pedidos e
         pagamentos que a lei obriga guardar (obrigação fiscal/contábil) ficam
         apenas como registro anonimizado de venda — sem seu nome, endereço ou
         vínculo com você. A exclusão é irreversível.
@@ -228,6 +228,19 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
           consentimento ao registrar/compartilhar, revogável apagando o registro
           ou voltando a visibilidade para privada.
         </li>
+        <li>
+          <strong>Área Saúde (dado de saúde, sensível na LGPD):</strong>{" "}
+          somente se você aceitar o consentimento específico dentro da área
+          Saúde. Guardamos altura, idade, sexo usado na fórmula, meta de água,
+          nível de atividade, objetivo, registros de água e sessões de vácuo,
+          em tabelas privadas próprias, fora do perfil público. Só você vê: a
+          administração não lê seus dados de saúde individuais, nem pelo painel,
+          nem pela API, e não usamos dado de saúde para propaganda. Base: seu
+          consentimento específico, revogável em Configurações ou na própria
+          área Saúde (revogar para a coleta na hora; você escolhe apagar ou
+          manter o que já foi guardado). Você também pode apagar os dados de
+          saúde sem excluir a conta, e a exportação dos seus dados inclui a Saúde.
+        </li>
         <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
         <li><strong>Compras:</strong> pedidos, itens, endereço de entrega (inclusive correções feitas por você enquanto o pedido aguarda Pix), código da solicitação, status do Pix manual e o aviso “já paguei”, quando você o envia. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
         <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
@@ -250,7 +263,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
       <h2>Por quanto tempo guardamos</h2>
       <ul>
         <li>Dados da conta e do conteúdo: enquanto sua conta existir.</li>
-        <li>Ao excluir a conta: perfil, conteúdo, evolução, mensagens e mídias são apagados; pedidos/pagamentos ficam anonimizados pelo prazo de obrigação fiscal/contábil (em regra, 5 anos).</li>
+        <li>Ao excluir a conta: perfil, conteúdo, evolução, dados de saúde, mensagens e mídias são apagados; pedidos/pagamentos ficam anonimizados pelo prazo de obrigação fiscal/contábil (em regra, 5 anos).</li>
         <li>Cópias de segurança dos provedores giram por período limitado e depois são substituídas.</li>
         <li>Denúncias e registros de moderação podem ficar pelo tempo necessário para segurança da comunidade e defesa de direitos, sem expor sua evolução ou mensagens privadas.</li>
       </ul>

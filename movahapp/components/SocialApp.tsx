@@ -2,6 +2,7 @@
 
 import MovahLogo from "@/components/MovahLogo";
 import ConsentGate from "@/components/ConsentGate";
+import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import Onboarding from "@/components/Onboarding";
 import { authErrorMessage, currentSharedNext, friendlyErrorMessage, loginUrlWithNext } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
@@ -92,7 +93,7 @@ import type {
   TrainingProgram,
 } from "@/lib/types";
 
-type View = "feed" | "explore" | "reels" | "create" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings";
+type View = "feed" | "explore" | "reels" | "create" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
 type NavTarget = View | "evolution" | "admin";
 type NavItem = { target: NavTarget; label: string };
 
@@ -112,6 +113,7 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     title: "Minha jornada",
     items: [
       { target: "evolution", label: "Evolução" },
+      { target: "health", label: "Saúde" },
       { target: "programs", label: "Programas" },
       { target: "shop", label: "Loja" },
       { target: "cart", label: "Carrinho" },
@@ -140,7 +142,7 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
     feed: "home", explore: "compass", reels: "reels", create: "create",
     programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
     messages: "message", notifications: "bell", profile: "profile",
-    settings: "settings", admin: "shield", evolution: "chart",
+    settings: "settings", admin: "shield", evolution: "chart", health: "activity",
     menu: "menu", close: "close",
   };
   return <Icon name={names[target]} size={22} className="nav-icon" />;
@@ -163,6 +165,7 @@ const VIEW_HASH: Record<View, string> = {
   notifications: "#/notificacoes",
   profile: "#/perfil",
   settings: "#/configuracoes",
+  health: "#/saude",
 };
 
 function viewFromHash(hash: string): View | null {
@@ -1107,8 +1110,18 @@ export default function SocialApp() {
             }}
           />
         )}
+        {view === "health" && (
+          <HealthView
+            me={me}
+            onNotice={setNotice}
+            onError={setError}
+            onOpenEvolution={() => navigate("evolution")}
+            onOpenPrograms={() => { setCtaProgramId(null); void changeView("programs"); }}
+            onOpenShop={() => { setCtaProductId(null); void changeView("shop"); }}
+          />
+        )}
         {view === "settings" && (
-          <SettingsView me={me} onProfileUpdated={setMe} onNotice={setNotice} onError={setError} onSignOut={signOut} />
+          <SettingsView me={me} onProfileUpdated={setMe} onNotice={setNotice} onError={setError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} />
         )}
       </main>
 
@@ -5080,13 +5093,14 @@ function NotificationsView({
 }
 
 function SettingsView({
-  me, onProfileUpdated, onNotice, onError, onSignOut,
+  me, onProfileUpdated, onNotice, onError, onSignOut, onOpenHealth,
 }: {
   me: Profile;
   onProfileUpdated: (profile: Profile) => void;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onSignOut: () => Promise<void>;
+  onOpenHealth: () => void;
 }) {
   const [form, setForm] = useState({
     display_name: me.display_name,
@@ -5402,7 +5416,7 @@ function SettingsView({
         <h2>Seus dados e documentos</h2>
         <p className="muted">
           Baixe um arquivo JSON com perfil, publicações, comentários, curtidas,
-          salvos, seguidores, bloqueios, evolução, matrículas, pedidos,
+          salvos, seguidores, bloqueios, evolução, dados de saúde (se você usa a área Saúde), matrículas, pedidos,
           pagamentos, notificações e mensagens das suas conversas. O arquivo
           declara o que ficou de fora e por quê.
         </p>
@@ -5417,11 +5431,13 @@ function SettingsView({
         </p>
       </section>
 
+      <HealthSettingsSection me={me} onNotice={onNotice} onError={onError} onOpenHealth={onOpenHealth} />
+
       <section className="card panel">
         <h2>Excluir minha conta</h2>
         <p className="muted">
           Exclusão definitiva e irreversível: perfil, publicações, evolução,
-          mensagens e mídias são apagados. Pedidos e pagamentos que a lei
+          dados de saúde, mensagens e mídias são apagados. Pedidos e pagamentos que a lei
           obriga guardar ficam só como registro anonimizado de venda, sem
           identificar você. Exporte seus dados antes, se quiser guardar uma cópia.
         </p>
