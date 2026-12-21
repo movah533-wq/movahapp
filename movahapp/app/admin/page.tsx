@@ -62,6 +62,22 @@ const SECTIONS: Array<{
     icon: <><path d="m12 3 2.7 5.5L21 9.4l-4.5 4.3 1 6.3-5.5-3-5.5 3 1-6.3L3 9.4l6.3-.9Z" /></>,
   },
   {
+    id: "challenges",
+    group: "Comercial",
+    label: "Desafios",
+    description: "Desafios em grupo: capa, preço, vagas, dias com videoaulas, receitas, tarefas e participantes.",
+    adminOnly: true,
+    icon: <><path d="M12 3c1 3-2 4.5-2 7a4 4 0 0 0 8 0c0-1.5-.8-2.6-1.7-3.8C15.4 8.4 14.6 9.6 13.6 10c.3-2.4-.4-5-1.6-7Z" /><path d="M6.5 14.5A6 6 0 1 0 19 13" /></>,
+  },
+  {
+    id: "marketing",
+    group: "Comercial",
+    label: "Anúncios e leads",
+    description: "Criativos oficiais no feed, stories e global, perfil que todo cadastro segue, leads do CRM e cupons.",
+    adminOnly: true,
+    icon: <><path d="m3 11 14-6v14L3 13v-2Z" /><path d="M7 13v6a2 2 0 0 0 4 0v-4.5" /></>,
+  },
+  {
     id: "programs",
     group: "Comercial",
     label: "Programas",

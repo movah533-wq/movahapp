@@ -1,0 +1,117 @@
+import { getSupabase, signedUrls } from "@/lib/supabase";
+import type {
+  Challenge,
+  ChallengeDay,
+  ChallengeItem,
+  ChallengeRankingRow,
+} from "@/lib/types";
+
+/** Desafios visíveis para mim (publicados, os meus e, se admin, todos). */
+export async function loadChallenges(): Promise<Challenge[]> {
+  const { data, error } = await getSupabase().rpc("list_challenges");
+  if (error) throw error;
+  const rows = (data ?? []) as Challenge[];
+  const urls = await signedUrls("program-media", rows.map((row) => row.cover_path));
+  return rows.map((row) => ({
+    ...row,
+    cover_url: row.cover_path ? urls.get(row.cover_path) ?? null : null,
+  }));
+}
+
+/** Dias do desafio (títulos aparecem pra todo mundo no publicado). */
+export async function loadChallengeDays(challengeId: string): Promise<ChallengeDay[]> {
+  const { data, error } = await getSupabase()
+    .from("challenge_days")
+    .select("*")
+    .eq("challenge_id", challengeId)
+    .order("day_number");
+  if (error) throw error;
+  return (data ?? []) as ChallengeDay[];
+}
+
+/**
+ * Conteúdo completo (videoaulas, receitas, tarefas) com meus
+ * check-ins. O banco só entrega para participante ativo e admin.
+ */
+export async function loadChallengeContent(
+  challengeId: string,
+  meId: string,
+): Promise<ChallengeDay[]> {
+  const supabase = getSupabase();
+  const days = await loadChallengeDays(challengeId);
+  if (!days.length) return days;
+  const dayIds = days.map((day) => day.id);
+  const [itemsResult, checkinsResult] = await Promise.all([
+    supabase
+      .from("challenge_items")
+      .select("*")
+      .in("day_id", dayIds)
+      .order("position"),
+    supabase
+      .from("challenge_checkins")
+      .select("item_id")
+      .eq("challenge_id", challengeId)
+      .eq("user_id", meId),
+  ]);
+  if (itemsResult.error) throw itemsResult.error;
+  const done = new Set(
+    ((checkinsResult.data ?? []) as Array<{ item_id: string }>).map((row) => row.item_id),
+  );
+  const items = (itemsResult.data ?? []) as ChallengeItem[];
+  const urls = await signedUrls("program-media", [
+    ...items.map((item) => item.video_path),
+    ...items.map((item) => item.video_cover_path),
+    ...items.map((item) => item.image_path),
+  ]);
+  const hydrated = items.map((item) => ({
+    ...item,
+    video_url: item.video_path ? urls.get(item.video_path) ?? null : null,
+    video_cover_url: item.video_cover_path ? urls.get(item.video_cover_path) ?? null : null,
+    image_url: item.image_path ? urls.get(item.image_path) ?? null : null,
+    done: done.has(item.id),
+  }));
+  return days.map((day) => ({
+    ...day,
+    items: hydrated.filter((item) => item.day_id === day.id),
+  }));
+}
+
+/** Ranking por participação (check-ins), só para quem está dentro. */
+export async function loadChallengeRanking(
+  challengeId: string,
+): Promise<ChallengeRankingRow[]> {
+  const { data, error } = await getSupabase().rpc("challenge_ranking", {
+    target_challenge_id: challengeId,
+  });
+  if (error) throw error;
+  const rows = (data ?? []) as ChallengeRankingRow[];
+  const urls = await signedUrls("avatars", rows.map((row) => row.avatar_path));
+  return rows.map((row) => ({
+    ...row,
+    avatar_url: row.avatar_path ? urls.get(row.avatar_path) ?? null : null,
+  }));
+}
+
+export function challengeDateLabel(challenge: Challenge): string | null {
+  const format = (value: string) =>
+    new Date(`${value}T12:00:00`).toLocaleDateString("pt-BR", {
+      day: "2-digit",
+      month: "short",
+    });
+  if (challenge.starts_on && challenge.ends_on) {
+    return `${format(challenge.starts_on)} a ${format(challenge.ends_on)}`;
+  }
+  if (challenge.starts_on) return `Começa ${format(challenge.starts_on)}`;
+  if (challenge.ends_on) return `Até ${format(challenge.ends_on)}`;
+  return null;
+}
+
+export function challengeSpotsLabel(challenge: Challenge): string | null {
+  if (!challenge.max_participants) return null;
+  const left = Math.max(
+    challenge.max_participants - (challenge.spots_taken ?? challenge.participants_count ?? 0),
+    0,
+  );
+  if (left === 0) return "Vagas acabaram";
+  return left === 1 ? "Última vaga" : `${left} vagas restantes`;
+}

@@ -6105,3 +6105,121 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 }
 .video-cover-slider { display: grid; gap: .35rem; color: var(--muted); font-size: .85rem; font-weight: 750; }
 .video-cover-slider input[type="range"] { width: 100%; min-height: 44px; accent-color: #d946ef; }
+
+/* Desafios em grupo + anúncios internos + leads */
+.challenges-carousel { display: grid; gap: .6rem; }
+.challenges-carousel-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 .25rem; }
+.challenges-carousel-head h2 { margin: 0; display: flex; align-items: center; gap: .45rem; font-size: 1.15rem; }
+.challenges-track {
+  display: flex; gap: .8rem; overflow-x: auto; padding: .15rem .15rem .6rem;
+  scroll-snap-type: x mandatory; scrollbar-width: none;
+}
+.challenges-track::-webkit-scrollbar { display: none; }
+.challenge-card-mini {
+  scroll-snap-align: start; flex: 0 0 min(240px, 72vw); display: grid; gap: .35rem;
+  text-align: left; background: var(--card, #17101f); color: var(--text);
+  border: 1px solid var(--line); border-radius: 18px; padding: .65rem; cursor: pointer;
+}
+.challenge-card-cover {
+  position: relative; display: block; aspect-ratio: 16/10; border-radius: 12px;
+  overflow: hidden; background: linear-gradient(135deg, #581c87, #9a3412);
+}
+.challenge-card-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.challenge-card-fallback { display: grid; place-items: center; height: 100%; font-weight: 950; letter-spacing: .12em; color: #f3e8ff; }
+.challenge-card-price {
+  position: absolute; left: .5rem; bottom: .5rem; padding: .25rem .6rem; border-radius: 999px;
+  background: rgba(10, 6, 18, .88); color: #fff; font-weight: 850; font-size: .82rem;
+}
+.challenge-spots { color: #f0abfc; font-size: .82rem; font-weight: 800; }
+.challenge-inside-summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-weight: 750; }
+.challenge-inside-summary span { display: inline-flex; align-items: center; gap: .4rem; }
+.challenge-progress { display: flex; align-items: center; gap: .7rem; }
+.challenge-progress-bar {
+  flex: 1; height: 12px; border-radius: 999px; overflow: hidden;
+  background: rgba(255,255,255,.12); border: 1px solid var(--line);
+}
+.challenge-progress-bar span {
+  display: block; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, #7c3aed, #d946ef, #f97316);
+  transition: width .35s ease;
+}
+.challenge-item {
+  display: grid; gap: .65rem; border: 1px solid var(--line); border-radius: 16px;
+  padding: .9rem; background: rgba(255,255,255,.025);
+}
+.challenge-item.done { border-color: rgba(168,85,247,.55); }
+.challenge-item-icon {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+  background: linear-gradient(135deg, #7c3aed, #d946ef, #f97316); color: #fff; flex: 0 0 auto;
+}
+.challenge-check {
+  width: 44px; height: 44px; border-radius: 50%; flex: 0 0 auto; cursor: pointer;
+  display: grid; place-items: center; color: var(--muted);
+  background: transparent; border: 2px solid var(--line);
+}
+.challenge-check.checked {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, #7c3aed, #d946ef, #f97316);
+}
+.challenge-video, .challenge-item-image {
+  width: 100%; max-height: 70vh; border-radius: 14px; background: #000;
+  object-fit: contain; display: block;
+}
+.challenge-video-thumb {
+  position: relative; display: block; width: 100%; padding: 0; border: 0;
+  border-radius: 14px; overflow: hidden; background: #000; cursor: pointer;
+}
+.challenge-video-thumb video, .challenge-video-thumb img {
+  width: 100%; max-height: 60vh; object-fit: contain; display: block;
+}
+.challenge-play {
+  position: absolute; inset: 0; display: grid; place-items: center; color: #fff;
+  filter: drop-shadow(0 2px 10px rgba(0,0,0,.8)); pointer-events: none;
+}
+.challenge-rank-position { min-width: 2rem; text-align: center; }
+.coupon-field { display: grid; gap: .4rem; font-weight: 750; }
+.coupon-field input { text-transform: uppercase; letter-spacing: .06em; }
+
+.ad-card { overflow: hidden; }
+.ad-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: .7rem .9rem 0;
+}
+.ad-badge {
+  font-size: .78rem; font-weight: 900; letter-spacing: .04em; text-transform: uppercase;
+  color: #f0abfc;
+}
+.ad-head-actions { display: inline-flex; gap: .25rem; }
+.ad-menu {
+  display: grid; margin: .6rem .9rem 0; border: 1px solid var(--line);
+  border-radius: 14px; overflow: hidden; background: #17101f;
+}
+.ad-menu button {
+  text-align: left; padding: .8rem 1rem; background: none; border: 0;
+  color: var(--text); cursor: pointer; font: inherit;
+}
+.ad-menu button + button { border-top: 1px solid var(--line); }
+.ad-media-button { display: block; width: 100%; padding: 0; border: 0; background: #000; cursor: pointer; margin-top: .7rem; }
+.ad-media { position: relative; display: block; }
+.ad-media video, .ad-media img, .ad-media-image {
+  width: 100%; max-height: 62vh; object-fit: contain; display: block; background: #000;
+}
+.ad-media-fallback {
+  min-height: 180px; display: grid; place-items: center; font-weight: 950;
+  letter-spacing: .14em; color: #f3e8ff;
+  background: linear-gradient(135deg, #581c87, #9a3412);
+}
+.story-ad { background: none; border: 0; color: var(--text); cursor: pointer; }
+.story-ad-ring { overflow: hidden; display: block; }
+.story-ad-ring img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+.story-ad-fallback {
+  display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%;
+  background: #17101f; color: #fff; font-weight: 950; font-size: 1.4rem;
+}
+.story-name { font-size: .82rem; }
+.ad-placements { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; border: 1px solid var(--line); border-radius: 14px; padding: .8rem 1rem; }
+.check-label { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; }
+.check-label input { width: auto; min-height: 24px; }
+.lead-card { display: grid; gap: .4rem; }
+.lead-stage-select { display: inline-flex; align-items: center; gap: .5rem; font-weight: 750; }
+.lead-stage-select select { min-height: 44px; }

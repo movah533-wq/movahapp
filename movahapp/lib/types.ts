@@ -354,6 +354,9 @@ export interface Payment {
   user_id: string | null;
   order_id: string | null;
   program_id: string | null;
+  challenge_id?: string | null;
+  coupon_id?: string | null;
+  discount_cents?: number;
   provider: string;
   provider_payment_id: string;
   payment_method: "pix";
@@ -383,6 +386,7 @@ export interface Payment {
   raw_event?: Record<string, unknown>;
   buyer?: Profile | null;
   program?: Pick<TrainingProgram, "id" | "title" | "duration_days"> | null;
+  challenge?: { id: string; title: string; duration_days: number } | null;
   /** Acesso ao programa: null = sem prazo definido (vitalício). */
   program_access_expires_at?: string | null;
   program_enrolled?: boolean;
@@ -484,6 +488,83 @@ export interface ShippingAddress {
 export interface ProgramWhatsappRequestResult {
   payment: Payment;
   program_title: string;
+  settings: PlatformSettings;
+  reused: boolean;
+}
+
+export interface Challenge {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  description: string;
+  cover_path: string | null;
+  duration_days: number;
+  starts_on: string | null;
+  ends_on: string | null;
+  price_cents: number;
+  currency: string;
+  max_participants: number | null;
+  status: "draft" | "published" | "archived";
+  conversation_id: string | null;
+  created_by: string;
+  published_at: string | null;
+  created_at: string;
+  cover_url?: string | null;
+  participants_count?: number;
+  spots_taken?: number;
+  days_count?: number;
+  items_count?: number;
+  videos_count?: number;
+  recipes_count?: number;
+  tasks_count?: number;
+  my_status?: "active" | "revoked" | "refunded" | null;
+  my_checkins?: number;
+}
+
+export interface ChallengeDay {
+  id: string;
+  challenge_id: string;
+  day_number: number;
+  title: string;
+  description: string;
+  items?: ChallengeItem[];
+}
+
+export type ChallengeItemType = "video" | "recipe" | "task" | "text";
+
+export interface ChallengeItem {
+  id: string;
+  day_id: string;
+  item_type: ChallengeItemType;
+  title: string;
+  body: string;
+  ingredients: string;
+  preparation: string;
+  video_path: string | null;
+  video_cover_path: string | null;
+  image_path: string | null;
+  position: number;
+  video_url?: string | null;
+  video_cover_url?: string | null;
+  image_url?: string | null;
+  done?: boolean;
+}
+
+export interface ChallengeRankingRow {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_path: string | null;
+  avatar_external_url: string | null;
+  avatar_url?: string | null;
+  checkins: number;
+  joined_at: string;
+}
+
+export interface ChallengeWhatsappRequestResult {
+  payment: Payment;
+  challenge_title: string;
   settings: PlatformSettings;
   reused: boolean;
 }
@@ -758,4 +839,74 @@ export function temporaryPostLabel(post: Pick<Post, "expires_at">): string | nul
   if (minutes < 60) return `some em ${minutes}min`;
   // Hora cheia pra baixo: 1h59 restante é "some em 1h", não 2h.
   return `some em ${Math.floor(minutes / 60)}h`;
+}
+
+export type AdPlacement = "feed" | "stories" | "global";
+export type SalesSourceType = "challenge" | "program" | "product";
+
+export interface AdCreative {
+  id: string;
+  title: string;
+  body: string;
+  media_path: string | null;
+  media_type: "image" | "video" | null;
+  cover_path: string | null;
+  destination_type: SalesSourceType;
+  destination_id: string;
+  destination_title?: string | null;
+  cta_label: string;
+  placements: AdPlacement[];
+  starts_at: string | null;
+  ends_at: string | null;
+  max_impressions_per_day: number;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+  media_url?: string | null;
+  cover_url?: string | null;
+  impressions_today?: number;
+}
+
+export type LeadStage = "new" | "interested" | "talking" | "coupon_sent" | "bought" | "lost";
+
+export interface SalesLead {
+  id: string;
+  user_id: string;
+  source_type: SalesSourceType;
+  source_id: string;
+  source_title: string | null;
+  creative_id: string | null;
+  creative_title: string | null;
+  stage: LeadStage;
+  click_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_notified_at: string | null;
+  notes: string;
+  offers_enabled: boolean;
+  user: {
+    id: string;
+    username: string;
+    display_name: string;
+    avatar_path: string | null;
+    avatar_external_url: string | null;
+    avatar_url?: string | null;
+  };
+}
+
+export interface Coupon {
+  id: string;
+  code: string;
+  discount_type: "percent" | "fixed";
+  discount_value: number;
+  target_type: "any" | SalesSourceType;
+  target_id: string | null;
+  target_title?: string | null;
+  user_id: string | null;
+  username?: string | null;
+  lead_id: string | null;
+  expires_at: string | null;
+  is_active: boolean;
+  redemptions?: number;
+  created_at: string;
 }

@@ -1,0 +1,731 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ConsumerRightsBlock, PixTrustBlock } from "@/components/CommerceInfo";
+import { Icon } from "@/components/icons";
+import { Avatar, Empty, Loading, SignedImage, VideoThumb } from "@/components/ui";
+import { friendlyErrorMessage } from "@/lib/auth";
+import {
+  challengeDateLabel,
+  challengeSpotsLabel,
+  loadChallengeContent,
+  loadChallengeDays,
+  loadChallengeRanking,
+  loadChallenges,
+} from "@/lib/challenges";
+import {
+  PAYMENT_BUYER_COLUMNS,
+  cancelMyManualPixRequest,
+  challengeWhatsappMessage,
+  createChallengeWhatsappRequest,
+  isPaymentPending,
+  isValidSalesWhatsapp,
+  isWhatsappSalesActive,
+  loadPlatformSettings,
+  reportManualPixPaid,
+  reserveWhatsappPopup,
+  salesInactiveReason,
+  sendWhatsappPopup,
+} from "@/lib/commerce";
+import { recordSalesInterest } from "@/lib/sales";
+import { formatMoney, getSupabase } from "@/lib/supabase";
+import type {
+  Challenge,
+  ChallengeDay,
+  ChallengeItem,
+  ChallengeRankingRow,
+  Payment,
+  PlatformSettings,
+  Profile,
+} from "@/lib/types";
+
+function errorMessage(err: unknown): string {
+  console.error("[Movah]", err);
+  return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
+}
+
+const ITEM_LABEL: Record<ChallengeItem["item_type"], string> = {
+  video: "Videoaula",
+  recipe: "Receita",
+  task: "Tarefa do dia",
+  text: "Leitura",
+};
+const ITEM_ICON: Record<ChallengeItem["item_type"], "video" | "flame" | "checkCircle" | "file"> = {
+  video: "video",
+  recipe: "flame",
+  task: "checkCircle",
+  text: "file",
+};
+
+/** Carrossel de desafios logo abaixo dos stories (só com desafio real). */
+export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) => void }) {
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    loadChallenges()
+      .then((rows) => {
+        if (!cancelled) {
+          setChallenges(rows.filter((row) => row.status === "published"));
+        }
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  if (!challenges.length) return null;
+  return (
+    <section className="challenges-carousel" aria-label="Desafios da Movah">
+      <div className="challenges-carousel-head">
+        <h2><Icon name="flame" size={20} /> Desafios</h2>
+        <span className="muted small">Participe com a turma</span>
+      </div>
+      <div className="challenges-track">
+        {challenges.map((challenge) => (
+          <button
+            key={challenge.id}
+            type="button"
+            className="challenge-card-mini"
+            onClick={() => onOpen(challenge.id)}
+          >
+            <span className="challenge-card-cover">
+              {challenge.cover_url ? (
+                <SignedImage
+                  bucket="program-media"
+                  path={challenge.cover_path}
+                  url={challenge.cover_url}
+                  alt=""
+                  transformWidth={640}
+                  width={640}
+                  height={400}
+                />
+              ) : (
+                <span className="challenge-card-fallback">MOVAH</span>
+              )}
+              <span className="challenge-card-price">
+                {challenge.my_status === "active"
+                  ? "Você está dentro"
+                  : challenge.price_cents === 0
+                    ? "Grátis"
+                    : formatMoney(challenge.price_cents, challenge.currency)}
+              </span>
+            </span>
+            <strong>{challenge.title}</strong>
+            <span className="muted small">
+              {challenge.duration_days} dias
+              {challengeDateLabel(challenge) ? ` · ${challengeDateLabel(challenge)}` : ""}
+            </span>
+            {challengeSpotsLabel(challenge) && (
+              <span className="challenge-spots">{challengeSpotsLabel(challenge)}</span>
+            )}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function ChallengesView({
+  me,
+  initialChallengeId,
+  onNotice,
+  onError,
+  onOpenConversation,
+}: {
+  me: Profile;
+  initialChallengeId?: string | null;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+  onOpenConversation: (conversationId: string) => void;
+}) {
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(initialChallengeId ?? null);
+
+  const load = useCallback(async () => {
+    try {
+      setChallenges(await loadChallenges());
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [onError]);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  const selected = challenges.find((row) => row.id === selectedId) ?? null;
+  if (selected) {
+    return (
+      <ChallengeDetail
+        key={selected.id}
+        me={me}
+        challenge={selected}
+        onBack={() => { setSelectedId(null); void load(); }}
+        onNotice={onNotice}
+        onError={onError}
+        onOpenConversation={onOpenConversation}
+        onChanged={() => void load()}
+      />
+    );
+  }
+
+  return (
+    <div className="list">
+      <section className="card panel">
+        <h1>Desafios</h1>
+        <p className="muted">
+          Desafios em grupo da Movah, com videoaulas, receitas e tarefas de cada dia.
+          Você participa junto com a turma, marca o que fez e acompanha seu progresso.
+        </p>
+      </section>
+      {loading ? <Loading inline /> : challenges.length === 0 ? (
+        <Empty title="Nenhum desafio aberto ainda">
+          <p>{me.role === "admin"
+            ? "Crie o primeiro desafio no Admin, em Anúncios e leads → Desafios, e publique para ele aparecer aqui e no feed."
+            : "Quando a Movah abrir um desafio, ele aparece aqui e logo abaixo dos stories no início."}</p>
+        </Empty>
+      ) : (
+        <section className="cards-grid">
+          {challenges.map((challenge) => (
+            <article className="card program-card" key={challenge.id}>
+              <div className="cover">
+                {challenge.cover_url ? (
+                  <SignedImage
+                    bucket="program-media"
+                    path={challenge.cover_path}
+                    url={challenge.cover_url}
+                    alt={challenge.title}
+                    transformWidth={720}
+                    width={720}
+                    height={480}
+                  />
+                ) : "MOVAH"}
+              </div>
+              <div className="card-body">
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  <span className="badge">{challenge.duration_days} dias</span>
+                  {challengeDateLabel(challenge) && (
+                    <span className="badge">{challengeDateLabel(challenge)}</span>
+                  )}
+                  {challenge.my_status === "active" && (
+                    <span className="badge green">Você está dentro</span>
+                  )}
+                  {challenge.status === "archived" && challenge.my_status === "active" && (
+                    <span className="badge">Encerrado — seu acesso continua</span>
+                  )}
+                  {challenge.status === "draft" && <span className="badge">Rascunho (só admin vê)</span>}
+                </div>
+                <h2 style={{ margin: 0 }}>{challenge.title}</h2>
+                {challenge.subtitle && <p className="muted" style={{ margin: 0 }}>{challenge.subtitle}</p>}
+                <div className="price">
+                  {challenge.price_cents === 0 ? "Grátis" : formatMoney(challenge.price_cents, challenge.currency)}
+                </div>
+                <span className="muted small">
+                  {(challenge.participants_count ?? 0) > 0
+                    ? `${challenge.participants_count} ${challenge.participants_count === 1 ? "pessoa participando" : "pessoas participando"}`
+                    : "Seja a primeira pessoa a entrar"}
+                  {challengeSpotsLabel(challenge) ? ` · ${challengeSpotsLabel(challenge)}` : ""}
+                </span>
+                <button className="btn" onClick={() => setSelectedId(challenge.id)}>
+                  <Icon name="eye" size={19} />
+                  {challenge.my_status === "active" ? "Abrir meu desafio" : "Ver desafio"}
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ChallengeDetail({
+  me,
+  challenge,
+  onBack,
+  onNotice,
+  onError,
+  onOpenConversation,
+  onChanged,
+}: {
+  me: Profile;
+  challenge: Challenge;
+  onBack: () => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+  onOpenConversation: (conversationId: string) => void;
+  onChanged: () => void;
+}) {
+  const isParticipant = challenge.my_status === "active" || me.role === "admin";
+  const [days, setDays] = useState<ChallengeDay[]>([]);
+  const [ranking, setRanking] = useState<ChallengeRankingRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
+  const [couponCode, setCouponCode] = useState("");
+  const interestSentRef = useRef(false);
+
+  const load = useCallback(async () => {
+    try {
+      if (isParticipant) {
+        const [content, rankingRows] = await Promise.all([
+          loadChallengeContent(challenge.id, me.id),
+          loadChallengeRanking(challenge.id).catch(() => [] as ChallengeRankingRow[]),
+        ]);
+        setDays(content);
+        setRanking(rankingRows);
+      } else {
+        setDays(await loadChallengeDays(challenge.id));
+      }
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [challenge.id, isParticipant, me.id, onError]);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (interestSentRef.current || isParticipant) return;
+    interestSentRef.current = true;
+    void recordSalesInterest("challenge", challenge.id, null, "view").catch(() => undefined);
+  }, [challenge.id, isParticipant]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSales() {
+      const [salesSettings, pendingResult] = await Promise.all([
+        loadPlatformSettings(),
+        getSupabase().from("payments").select(PAYMENT_BUYER_COLUMNS)
+          .eq("user_id", me.id)
+          .eq("challenge_id", challenge.id)
+          .eq("provider", "manual_whatsapp")
+          .eq("status", "pending")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      if (cancelled) return;
+      setSettings(salesSettings);
+      setPendingPayment((pendingResult.data as Payment | null) ?? null);
+    }
+    void loadSales();
+    return () => { cancelled = true; };
+  }, [challenge.id, me.id]);
+
+  async function joinFree() {
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("join_free_challenge", {
+        target_challenge_id: challenge.id,
+      });
+      if (error) throw error;
+      onNotice("Você entrou no desafio! Bom desafio pra você.");
+      onChanged();
+      const conversationId = (data as { conversation_id?: string } | null)?.conversation_id;
+      if (conversationId) onOpenConversation(conversationId);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function buyByWhatsapp() {
+    const popup = reserveWhatsappPopup();
+    setBusy(true);
+    try {
+      const result = await createChallengeWhatsappRequest(
+        challenge.id,
+        couponCode.trim() || undefined,
+      );
+      setSettings(result.settings);
+      setPendingPayment(result.payment);
+      sendWhatsappPopup(popup, result.settings, challengeWhatsappMessage(me, result, result.settings));
+      onNotice(
+        result.reused
+          ? `Você já tinha a solicitação ${result.payment.request_code} aguardando. Reabrimos a conversa no WhatsApp.`
+          : `Solicitação ${result.payment.request_code} criada. Conclua o Pix na conversa; você entra no desafio após a Movah confirmar.`,
+      );
+    } catch (err) {
+      popup?.close();
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reportPaid() {
+    if (!pendingPayment) return;
+    if (!window.confirm(
+      "Você já pagou o Pix desta solicitação?\n\nVamos avisar a Movah para conferir o dinheiro na conta. " +
+      "Você entra no desafio depois dessa conferência — guarde o comprovante.",
+    )) return;
+    setBusy(true);
+    try {
+      const result = await reportManualPixPaid(pendingPayment.id);
+      setPendingPayment(result.payment);
+      onNotice(
+        result.expired
+          ? "Esta solicitação expirou. Se você pagou, fale com a Movah no WhatsApp oficial com o código e o comprovante."
+          : result.already_reported
+            ? "Você já tinha avisado que pagou. A Movah vai conferir na conta e confirmar."
+            : "Aviso enviado! A Movah vai conferir o Pix na conta e liberar sua entrada.",
+      );
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelRequest() {
+    if (!pendingPayment) return;
+    if (pendingPayment.buyer_paid_reported_at) {
+      onError("Você avisou que já pagou: para não perder o valor, o cancelamento agora é combinado com a Movah no WhatsApp oficial, tratando a devolução do Pix.");
+      return;
+    }
+    if (!window.confirm(`Cancelar a solicitação ${pendingPayment.request_code}?\n\nVocê pode fazer uma nova solicitação quando quiser.`)) return;
+    setBusy(true);
+    try {
+      const result = await cancelMyManualPixRequest(pendingPayment.id);
+      setPendingPayment(null);
+      onNotice(result.expired ? "Esta solicitação já tinha expirado." : "Solicitação cancelada. Você pode entrar de novo quando quiser.");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openGroup() {
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("join_challenge_group", {
+        target_challenge_id: challenge.id,
+      });
+      if (error) throw error;
+      if (data) onOpenConversation(String(data));
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleCheckin(item: ChallengeItem) {
+    const supabase = getSupabase();
+    const query = item.done
+      ? supabase.from("challenge_checkins").delete().eq("user_id", me.id).eq("item_id", item.id)
+      : supabase.from("challenge_checkins").insert({
+          user_id: me.id,
+          item_id: item.id,
+          challenge_id: challenge.id,
+        });
+    const { error } = await query;
+    if (error) {
+      onError(errorMessage(error));
+      return;
+    }
+    onNotice(item.done ? "Desmarcado." : "Feito! Continue assim.");
+    await load();
+    onChanged();
+  }
+
+  const allItems = days.flatMap((day) => day.items ?? []);
+  const doneCount = allItems.filter((item) => item.done).length;
+  const progress = allItems.length ? Math.round((doneCount / allItems.length) * 100) : 0;
+  const spotsLabel = challengeSpotsLabel(challenge);
+  const soldOut = spotsLabel === "Vagas acabaram" && !isParticipant;
+
+  return (
+    <div className="list">
+      <button className="btn secondary" onClick={onBack} style={{ justifySelf: "start" }}>
+        <Icon name="back" size={19} />Voltar aos desafios
+      </button>
+      <section className="card program-card">
+        <div className="cover">
+          {challenge.cover_url ? (
+            <SignedImage
+              bucket="program-media"
+              path={challenge.cover_path}
+              url={challenge.cover_url}
+              alt={challenge.title}
+              transformWidth={1080}
+              width={1080}
+              height={720}
+              eager
+            />
+          ) : "MOVAH"}
+        </div>
+        <div className="card-body">
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <span className="badge">{challenge.duration_days} dias</span>
+            {challengeDateLabel(challenge) && <span className="badge">{challengeDateLabel(challenge)}</span>}
+            {(challenge.participants_count ?? 0) > 0 && (
+              <span className="badge">{challenge.participants_count} participando</span>
+            )}
+            {spotsLabel && <span className="badge">{spotsLabel}</span>}
+            {isParticipant && <span className="badge green">Você está dentro</span>}
+          </div>
+          <h1 style={{ margin: 0 }}>{challenge.title}</h1>
+          {challenge.subtitle && <p className="muted">{challenge.subtitle}</p>}
+          {challenge.description && <p className="caption">{challenge.description}</p>}
+          <div className="challenge-inside-summary">
+            <span><Icon name="video" size={18} /> {challenge.videos_count ?? 0} videoaulas</span>
+            <span><Icon name="flame" size={18} /> {challenge.recipes_count ?? 0} receitas</span>
+            <span><Icon name="checkCircle" size={18} /> {challenge.tasks_count ?? 0} tarefas</span>
+            <span><Icon name="users" size={18} /> Grupo da turma</span>
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>
+            É uma ajuda pra você se cuidar, sem promessa de resultado: os treinos e as
+            receitas não substituem um profissional de saúde. Respeite seu corpo e pare
+            se sentir dor ou mal-estar.
+          </p>
+
+          {isParticipant ? (
+            <div className="list">
+              <div className="challenge-progress" aria-label={`Seu progresso: ${progress}%`}>
+                <div className="challenge-progress-bar">
+                  <span style={{ width: `${progress}%` }} />
+                </div>
+                <strong>{progress}%</strong>
+                <span className="muted small">
+                  {doneCount} de {allItems.length} itens feitos
+                </span>
+              </div>
+              <button className="btn" onClick={() => void openGroup()} disabled={busy}>
+                <Icon name="users" size={19} />Conversar com a turma
+              </button>
+            </div>
+          ) : challenge.price_cents === 0 ? (
+            <button className="btn" onClick={() => void joinFree()} disabled={busy || soldOut || me.is_suspended}>
+              {busy ? "Entrando..." : soldOut ? "Vagas acabaram" : "Participar grátis"}
+            </button>
+          ) : (
+            <div className="list">
+              <div className="price">
+                {pendingPayment && isPaymentPending(pendingPayment)
+                  ? <>{formatMoney(pendingPayment.amount_cents, pendingPayment.currency)} <span className="muted small">(valor da sua solicitação {pendingPayment.request_code})</span></>
+                  : formatMoney(challenge.price_cents, challenge.currency)}
+              </div>
+              {isWhatsappSalesActive(settings)
+                || (pendingPayment && isPaymentPending(pendingPayment)
+                    && isValidSalesWhatsapp(pendingPayment.sales_whatsapp_number_snapshot)) ? (
+                <>
+                  <PixTrustBlock
+                    settings={settings}
+                    amountCents={pendingPayment && isPaymentPending(pendingPayment)
+                      ? pendingPayment.amount_cents
+                      : challenge.price_cents}
+                    currency={challenge.currency}
+                    expiresAt={pendingPayment && isPaymentPending(pendingPayment) ? pendingPayment.pix_expires_at : null}
+                    snapshotNumber={pendingPayment?.sales_whatsapp_number_snapshot}
+                    snapshotRecipient={pendingPayment?.pix_recipient_name_snapshot}
+                    awaitingReview={Boolean(pendingPayment?.buyer_paid_reported_at)}
+                  />
+                  {!(pendingPayment && isPaymentPending(pendingPayment)) && (
+                    <label className="coupon-field">
+                      Tem cupom de desconto?
+                      <input
+                        value={couponCode}
+                        onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
+                        placeholder="Digite o código do cupom"
+                        autoCapitalize="characters"
+                      />
+                    </label>
+                  )}
+                  <button
+                    className="btn whatsapp-btn"
+                    onClick={() => void buyByWhatsapp()}
+                    disabled={busy || soldOut || me.is_suspended}
+                  >
+                    {busy
+                      ? "Criando solicitação..."
+                      : soldOut
+                        ? "Vagas acabaram"
+                        : pendingPayment && isPaymentPending(pendingPayment)
+                          ? "Continuar compra pelo WhatsApp"
+                          : "Entrar pelo WhatsApp (Pix)"}
+                  </button>
+                  <p className="muted small" style={{ margin: 0 }}>
+                    Pagamento via Pix na conversa com {settings?.sales_whatsapp_display_name || "a Movah"}.
+                    {pendingPayment && isPaymentPending(pendingPayment)
+                      ? ` Sua solicitação ${pendingPayment.request_code} está aguardando confirmação; você ainda não entrou no desafio.`
+                      : " Criamos um código de solicitação e você entra no desafio depois que a Movah conferir o Pix na conta e confirmar."}
+                  </p>
+                  {pendingPayment && isPaymentPending(pendingPayment) && (
+                    <div className="row" style={{ flexWrap: "wrap" }}>
+                      {!pendingPayment.buyer_paid_reported_at ? (
+                        <button className="btn secondary small" disabled={busy} onClick={() => void reportPaid()}>
+                          <Icon name="checkCircle" size={18} />Já paguei
+                        </button>
+                      ) : (
+                        <span className="badge green">Você avisou que pagou — aguardando conferência, sem expiração</span>
+                      )}
+                      {!pendingPayment.buyer_paid_reported_at && (
+                        <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest()}>
+                          Cancelar solicitação
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <ConsumerRightsBlock settings={settings} />
+                </>
+              ) : (
+                <div className="notice">
+                  {salesInactiveReason(settings) ?? "As vendas pelo WhatsApp ainda não foram ativadas pela Movah."}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {loading ? <Loading inline /> : days.length === 0 ? (
+        <Empty title="Conteúdo em preparação">
+          <p>A Movah ainda está montando os dias deste desafio.</p>
+        </Empty>
+      ) : (
+        days.map((day) => (
+          <section className="card panel" key={day.id}>
+            <h2 style={{ marginTop: 0 }}>
+              Dia {day.day_number} — {day.title}
+            </h2>
+            {day.description && <p className="muted">{day.description}</p>}
+            {!isParticipant ? (
+              <p className="muted small">
+                <Icon name="lock" size={16} /> Videoaulas, receitas e tarefas deste dia
+                abrem para quem está no desafio.
+              </p>
+            ) : (day.items ?? []).length === 0 ? (
+              <p className="muted small">Nada neste dia ainda.</p>
+            ) : (
+              <div className="list">
+                {(day.items ?? []).map((item) => (
+                  <ChallengeItemCard
+                    key={item.id}
+                    item={item}
+                    onToggle={() => void toggleCheckin(item)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        ))
+      )}
+
+      {isParticipant && ranking.length > 0 && (
+        <section className="card panel">
+          <h2 style={{ marginTop: 0 }}>Quem está participando</h2>
+          <p className="muted small">
+            A ordem é por itens feitos no desafio — participação, não peso nem medida.
+          </p>
+          <div className="list">
+            {ranking.map((row, index) => (
+              <div className="list-item" key={row.user_id}>
+                <strong className="challenge-rank-position">{index + 1}º</strong>
+                <Avatar
+                  profile={{
+                    id: row.user_id,
+                    username: row.username,
+                    display_name: row.display_name,
+                    avatar_path: row.avatar_path,
+                    avatar_url: row.avatar_url,
+                  } as Profile}
+                  size={40}
+                />
+                <div className="grow">
+                  <strong>{row.display_name || `@${row.username}`}</strong>
+                  <div className="muted small">@{row.username}</div>
+                </div>
+                <span className="badge">
+                  {row.checkins} {row.checkins === 1 ? "item feito" : "itens feitos"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ChallengeItemCard({ item, onToggle }: { item: ChallengeItem; onToggle: () => void }) {
+  const [playing, setPlaying] = useState(false);
+  return (
+    <article className={`challenge-item ${item.done ? "done" : ""}`}>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <span className="challenge-item-icon">
+          <Icon name={ITEM_ICON[item.item_type]} size={20} />
+        </span>
+        <div className="grow">
+          <span className="muted small">{ITEM_LABEL[item.item_type]}</span>
+          <h3 style={{ margin: "2px 0" }}>{item.title}</h3>
+        </div>
+        <button
+          type="button"
+          className={`challenge-check ${item.done ? "checked" : ""}`}
+          onClick={onToggle}
+          aria-pressed={Boolean(item.done)}
+          aria-label={item.done ? `Desmarcar ${item.title}` : `Marcar ${item.title} como feito`}
+        >
+          <Icon name="check" size={20} />
+        </button>
+      </div>
+      {item.item_type === "video" && item.video_url && (
+        playing ? (
+          <video
+            className="challenge-video"
+            src={item.video_url}
+            poster={item.video_cover_url ?? undefined}
+            controls
+            autoPlay
+            playsInline
+          />
+        ) : (
+          <button
+            type="button"
+            className="challenge-video-thumb"
+            onClick={() => setPlaying(true)}
+            aria-label={`Assistir ${item.title}`}
+          >
+            <VideoThumb src={item.video_url} coverUrl={item.video_cover_url} />
+            <span className="challenge-play"><Icon name="play" size={30} /></span>
+          </button>
+        )
+      )}
+      {item.image_url && (
+        <SignedImage
+          bucket="program-media"
+          path={item.image_path}
+          url={item.image_url}
+          alt={item.title}
+          className="challenge-item-image"
+          transformWidth={900}
+          width={900}
+          height={675}
+        />
+      )}
+      {item.body && <p className="caption">{item.body}</p>}
+      {item.item_type === "recipe" && item.ingredients && (
+        <div>
+          <strong>Ingredientes</strong>
+          <p className="caption">{item.ingredients}</p>
+        </div>
+      )}
+      {item.item_type === "recipe" && item.preparation && (
+        <div>
+          <strong>Modo de preparo</strong>
+          <p className="caption">{item.preparation}</p>
+        </div>
+      )}
+      <button type="button" className="btn secondary small" onClick={onToggle}>
+        {item.done ? "Feito ✓ (tocar pra desmarcar)" : "Marcar como feito"}
+      </button>
+    </article>
+  );
+}

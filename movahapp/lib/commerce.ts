@@ -19,7 +19,7 @@ export const ORDER_BUYER_COLUMNS =
   "shipping_address_updated_at,address_correction_count,shipping_agreed_at," +
   "created_at,updated_at";
 export const PAYMENT_BUYER_COLUMNS =
-  "id,user_id,order_id,program_id,provider,provider_payment_id,payment_method," +
+  "id,user_id,order_id,program_id,challenge_id,provider,provider_payment_id,payment_method," +
   "pix_expires_at,status,amount_cents,currency,request_code,purchase_channel," +
   "confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason," +
   "buyer_paid_reported_at,buyer_paid_reported_by,sales_whatsapp_number_snapshot," +
@@ -30,6 +30,7 @@ import type {
   Payment,
   PlatformSettings,
   Profile,
+  ChallengeWhatsappRequestResult,
   ProgramWhatsappRequestResult,
   ShippingAddress,
   ShopWhatsappOrderResult,
@@ -163,7 +164,7 @@ export function programWhatsappMessage(
     `Código: ${result.payment.request_code}`,
     `Usuário: @${me.username}`,
     `Programa: ${result.program_title}`,
-    `Valor: ${formatMoney(result.payment.amount_cents, result.payment.currency)}`,
+    `Valor: ${formatMoney(result.payment.amount_cents, result.payment.currency)}${result.payment.discount_cents ? ` (com cupom, desconto de ${formatMoney(result.payment.discount_cents, result.payment.currency)})` : ""}`,
     "",
     "Pode me passar a chave Pix? Depois que eu pagar, aviso em Minhas compras e aguardo a confirmação para liberar meu acesso.",
   ];
@@ -204,19 +205,54 @@ export function shopWhatsappMessage(
 
 export async function createProgramWhatsappRequest(
   programId: string,
+  couponCode?: string,
 ): Promise<ProgramWhatsappRequestResult> {
   const { data, error } = await getSupabase().rpc("create_program_whatsapp_request", {
     target_program_id: programId,
+    coupon_code_input: couponCode || null,
   });
   throwIfError(error);
   return data as ProgramWhatsappRequestResult;
 }
 
+
+export function challengeWhatsappMessage(
+  me: Profile,
+  result: ChallengeWhatsappRequestResult,
+  settings: PlatformSettings,
+): string {
+  const lines = [
+    `Olá, ${settings.sales_whatsapp_display_name || "Movah"}! Quero entrar em um desafio pelo Pix.`,
+    "",
+    `Código: ${result.payment.request_code}`,
+    `Usuário: @${me.username}`,
+    `Desafio: ${result.challenge_title}`,
+    `Valor: ${formatMoney(result.payment.amount_cents, result.payment.currency)}${result.payment.discount_cents ? ` (com cupom, desconto de ${formatMoney(result.payment.discount_cents, result.payment.currency)})` : ""}`,
+    "",
+    "Pode me passar a chave Pix? Depois que eu pagar, aviso em Minhas compras e aguardo a confirmação para entrar no desafio.",
+  ];
+  return lines.join("\n");
+}
+
+export async function createChallengeWhatsappRequest(
+  challengeId: string,
+  couponCode?: string,
+): Promise<ChallengeWhatsappRequestResult> {
+  const { data, error } = await getSupabase().rpc("create_challenge_whatsapp_request", {
+    target_challenge_id: challengeId,
+    coupon_code_input: couponCode || null,
+  });
+  throwIfError(error);
+  return data as ChallengeWhatsappRequestResult;
+}
+
 export async function createShopWhatsappOrder(
   shippingAddress: ShippingAddress,
+  couponCode?: string,
 ): Promise<ShopWhatsappOrderResult> {
   const { data, error } = await getSupabase().rpc("create_shop_whatsapp_order", {
     shipping_address_input: shippingAddress,
+    coupon_code_input: couponCode || null,
   });
   throwIfError(error);
   return data as ShopWhatsappOrderResult;
@@ -329,8 +365,9 @@ export async function loadMyPurchases(meId: string, offset = 0): Promise<MyPurch
   const payments = allPayments.slice(0, PURCHASES_PAGE);
   const orders = allOrders.slice(0, PURCHASES_PAGE);
   const programIds = [...new Set(payments.map((p) => p.program_id).filter(Boolean) as string[])];
+  const challengeIds = [...new Set(payments.map((p) => p.challenge_id).filter(Boolean) as string[])];
 
-  const [itemsResult, programsResult, enrollmentsResult] = await Promise.all([
+  const [itemsResult, programsResult, enrollmentsResult, challengesResult] = await Promise.all([
     orders.length
       ? supabase.from("order_items").select("*").in("order_id", orders.map((o) => o.id)).order("created_at")
       : Promise.resolve({ data: [], error: null }),
@@ -340,6 +377,9 @@ export async function loadMyPurchases(meId: string, offset = 0): Promise<MyPurch
     programIds.length
       ? supabase.from("program_enrollments").select("program_id,status,expires_at")
         .eq("user_id", meId).in("program_id", programIds)
+      : Promise.resolve({ data: [], error: null }),
+    challengeIds.length
+      ? supabase.from("challenges").select("id,title,duration_days").in("id", challengeIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
   throwIfError(itemsResult.error);
@@ -360,6 +400,9 @@ export async function loadMyPurchases(meId: string, offset = 0): Promise<MyPurch
         ...payment,
         program: (programsResult.data ?? []).find(
           (program: { id: string }) => program.id === payment.program_id,
+        ) ?? null,
+        challenge: (challengesResult.data ?? []).find(
+          (challenge: { id: string }) => challenge.id === payment.challenge_id,
         ) ?? null,
         program_enrolled: Boolean(enrollment),
         program_access_expires_at: enrollment ? enrollment.expires_at : undefined,

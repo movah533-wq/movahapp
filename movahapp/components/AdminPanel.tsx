@@ -6,6 +6,8 @@ import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
+import AdminChallenges from "@/components/AdminChallenges";
+import { AdminAdsAndLeads, AdminLeads } from "@/components/AdminSales";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
 import { logAdminAction } from "@/lib/admin";
@@ -58,7 +60,7 @@ function lessonTypeLabelAdmin(type: string): string {
   return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo" }[type] ?? "Aula";
 }
 
-export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "programs" | "products" | "orders" | "reports" | "audit";
+export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit";
 
 function errorMessage(err: unknown): string {
   return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
@@ -235,7 +237,7 @@ export default function AdminPanel({
           if (paymentResult.error) throw paymentResult.error;
           const orderRows = (orderResult.data ?? []) as Order[];
           const paymentRows = (paymentResult.data ?? []) as Payment[];
-          const [buyerProfiles, orderItemsResult, paymentProgramsResult] = await Promise.all([
+          const [buyerProfiles, orderItemsResult, paymentProgramsResult, paymentChallengesResult] = await Promise.all([
             getProfiles([
               ...orderRows.map((order) => order.user_id ?? ""),
               ...paymentRows.map((payment) => payment.user_id ?? ""),
@@ -247,6 +249,10 @@ export default function AdminPanel({
               ? supabase.from("training_programs").select("id,title,duration_days")
                 .in("id", [...new Set(paymentRows.map((payment) => payment.program_id).filter(Boolean) as string[])])
               : Promise.resolve({ data: [], error: null }),
+            paymentRows.some((payment) => payment.challenge_id)
+              ? supabase.from("challenges").select("id,title,duration_days")
+                .in("id", [...new Set(paymentRows.map((payment) => payment.challenge_id).filter(Boolean) as string[])])
+              : Promise.resolve({ data: [], error: null }),
           ]);
           if (orderItemsResult.error) throw orderItemsResult.error;
           if (paymentProgramsResult.error) throw paymentProgramsResult.error;
@@ -255,6 +261,9 @@ export default function AdminPanel({
             buyer: payment.user_id ? buyerProfiles.get(payment.user_id) ?? null : null,
             program: (paymentProgramsResult.data ?? []).find(
               (program: { id: string }) => program.id === payment.program_id,
+            ) ?? null,
+            challenge: (paymentChallengesResult.data ?? []).find(
+              (challenge: { id: string }) => challenge.id === payment.challenge_id,
             ) ?? null,
           }));
           setPayments(hydratedPayments);
@@ -746,6 +755,12 @@ export default function AdminPanel({
         />
       )}
 
+      {isAdmin && tab === "challenges" && (
+        <AdminChallenges me={me} globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
+      )}
+      {isAdmin && tab === "marketing" && (
+        <AdminAdsAndLeads me={me} globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
+      )}
       {!loading && isAdmin && tab === "programs" && (
         <AdminPrograms me={me} globalQuery={globalQuery} programs={programs} reload={load} onNotice={onNotice} onError={onError} />
       )}
@@ -784,6 +799,7 @@ export default function AdminPanel({
             </div>
             )}
           </div>
+          <AdminLeads globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
           <AdminOrders
             me={me}
             view={!isMobile && tab === "crm" ? "crm" : "orders"}
@@ -1021,7 +1037,7 @@ function AdminMobileDashboard({
                 <strong className="purchase-code">{payment.request_code}</strong>
                 <div className="muted small">
                   {payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)"}
-                  {payment.program ? ` · ${payment.program.title}` : " · Pedido da loja"}
+                  {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · ${payment.program.title}` : " · Pedido da loja"}
                   {" · "}{timeAgo(payment.created_at)}
                   {payment.buyer_paid_reported_at
                     ? " · 💸 comprador avisou que já pagou"
@@ -2058,16 +2074,20 @@ function AdminOrders({
       onNotice("Frete registrado. Confira o total final na lista e confirme o Pix.");
       return;
     }
-    const target = payment.program
-      ? `o programa "${payment.program.title}"`
+    const target = payment.challenge
+      ? `o desafio "${payment.challenge.title}"`
+      : payment.program
+        ? `o programa "${payment.program.title}"`
       : `o pedido ${payment.request_code}`;
     if (!window.confirm(
       `Você conferiu o Pix de ${formatMoney(payment.amount_cents, payment.currency)} ` +
       `na sua conta, referente a ${target} (${payment.request_code})?\n\n` +
       "Só confirme se o dinheiro realmente caiu. Ao confirmar, " +
-      (payment.program
-        ? "o acesso do usuário é liberado imediatamente."
-        : "o pedido é marcado como pago e o estoque é baixado."),
+      (payment.challenge
+        ? "a pessoa entra no desafio e no grupo da turma imediatamente."
+        : payment.program
+          ? "o acesso do usuário é liberado imediatamente."
+          : "o pedido é marcado como pago e o estoque é baixado."),
     )) return;
     setBusy(true);
     try {
@@ -2668,7 +2688,7 @@ function AdminOrders({
                   )}
                   <div className="muted small">
                     {payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)"}
-                    {payment.program ? ` · Programa: ${payment.program.title}` : ""}
+                    {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · Programa: ${payment.program.title}` : ""}
                     {order ? ` · Loja: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}` : ""}
                     {" · "}{formatDate(payment.created_at)}
                     {isPaymentPending(payment) && payment.buyer_paid_reported_at
@@ -2758,7 +2778,7 @@ function AdminOrders({
                 </strong>
                 <div className="muted small">
                   {payment.buyer ? `@${payment.buyer.username}` : "Pagador (conta excluída)"}
-                  {payment.program ? ` · Programa: ${payment.program.title}` : ""}
+                  {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · Programa: ${payment.program.title}` : ""}
                   {payment.request_code ? ` · ${payment.request_code}` : ` · ${payment.provider_payment_id}`}
                   {" · "}{formatDate(payment.created_at)}
                 </div>

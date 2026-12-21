@@ -4,6 +4,9 @@ import MovahLogo from "@/components/MovahLogo";
 import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
+import { ChallengesCarousel, ChallengesView } from "@/components/Challenges";
+import { FeedAds, GlobalAdBanner, StoryAdButton } from "@/components/Ads";
+import { loadOfferPreference, recordSalesInterest, setOfferPreference } from "@/lib/sales";
 import Onboarding from "@/components/Onboarding";
 import { authErrorMessage, captureAppOrigin, clearMovahSessionState, currentSharedNext, friendlyErrorMessage, hardNavigate, isInstalledApp, loginUrlWithNext, signOutDestination, signOutMovah } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
@@ -117,7 +120,7 @@ function isSupplementProduct(product: { name: string; description?: string | nul
   return /suplemento|whey|creatina|proteína|proteina|pré-treino|pre-treino|termogênico|termogenico|vitamina|colágeno|colageno|bcaa|glutamina|hipercalórico|hipercalorico/.test(text);
 }
 
-type View = "feed" | "explore" | "reels" | "create" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
+type View = "feed" | "explore" | "reels" | "create" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
 type NavTarget = View | "evolution" | "admin";
 type NavItem = { target: NavTarget; label: string };
 
@@ -138,6 +141,7 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { target: "evolution", label: "Evolução" },
       { target: "health", label: "Saúde" },
+      { target: "challenges", label: "Desafios" },
       { target: "programs", label: "Programas" },
       { target: "shop", label: "Loja" },
       { target: "cart", label: "Carrinho" },
@@ -164,7 +168,7 @@ const BOTTOM_NAV: NavItem[] = [
 function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
   const names: Record<string, IconName> = {
     feed: "home", explore: "compass", reels: "reels", create: "create",
-    programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
+    challenges: "flame", programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
     messages: "message", notifications: "bell", profile: "profile",
     settings: "settings", admin: "shield", evolution: "chart", health: "activity",
     menu: "menu", close: "close",
@@ -183,6 +187,7 @@ const VIEW_HASH: Record<View, string> = {
   explore: "#/explorar",
   reels: "#/videos",
   create: "#/publicar",
+  challenges: "#/desafios",
   programs: "#/programas",
   shop: "#/loja",
   cart: "#/carrinho",
@@ -206,7 +211,7 @@ function viewFromHash(hash: string): View | null {
  * o destino e a pessoa cai de novo numa conversa/post antigo, mesmo
  * estando em outra tela.
  */
-const DESTINATION_PARAMS = ["conversa", "post", "profile", "programa", "produto", "story"] as const;
+const DESTINATION_PARAMS = ["conversa", "post", "profile", "programa", "produto", "story", "desafio"] as const;
 
 function urlWithoutDestinationParams(hash?: string): string {
   const url = new URL(window.location.href);
@@ -339,6 +344,7 @@ export default function SocialApp() {
   const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution">("posts");
   const [ctaProgramId, setCtaProgramId] = useState<string | null>(null);
   const [ctaProductId, setCtaProductId] = useState<string | null>(null);
+  const [ctaChallengeId, setCtaChallengeId] = useState<string | null>(null);
   const [profileViewKey, setProfileViewKey] = useState(0);
   const [createInitialMode, setCreateInitialMode] = useState<"feed" | "reel" | "story">("feed");
   const [createLocked, setCreateLocked] = useState(false);
@@ -867,6 +873,21 @@ export default function SocialApp() {
   }
 
   /** Abre direto aquela conversa (notificação de mensagem, perfil). */
+  function openSalesDestination(type: "challenge" | "program" | "product", id: string) {
+    if (type === "challenge") {
+      setCtaChallengeId(id);
+      void changeView("challenges");
+    } else if (type === "program") {
+      setCtaProgramId(id);
+      setCtaProductId(null);
+      void changeView("programs");
+    } else {
+      setCtaProductId(id);
+      setCtaProgramId(null);
+      void changeView("shop");
+    }
+  }
+
   function openConversationById(conversationId: string) {
     setPendingConversation((current) => ({ id: conversationId, nonce: (current?.nonce ?? 0) + 1 }));
     void changeView("messages");
@@ -1290,8 +1311,10 @@ export default function SocialApp() {
             {sectionErrors.stories ? (
               <SectionError message={sectionErrors.stories} onRetry={() => void refreshStories(me.id)} />
             ) : (
-              <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
+              <StoriesBar stories={stories} me={me} onOpen={openStory} onOpenDestination={openSalesDestination} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
+            <ChallengesCarousel onOpen={(challengeId) => openSalesDestination("challenge", challengeId)} />
+            <GlobalAdBanner onOpenDestination={openSalesDestination} onNotice={showNotice} onError={showError} />
             {sharedPostOpen && (
               <div className="shared-post-banner" role="status">
                 <span>Você está vendo uma publicação compartilhada.</span>
@@ -1334,6 +1357,10 @@ export default function SocialApp() {
               </Empty>
             )}
             {posts.map((post, postIndex) => (
+              <>
+              {postIndex === 2 && (
+                <FeedAds key="feed-ad" onOpenDestination={openSalesDestination} onNotice={showNotice} onError={showError} />
+              )}
               <PostCard
                 key={post.id}
                 eagerMedia={postIndex === 0}
@@ -1357,7 +1384,11 @@ export default function SocialApp() {
                 onNotice={showNotice}
                 onError={showError}
               />
+              </>
             ))}
+            {posts.length > 0 && posts.length <= 2 && (
+              <FeedAds onOpenDestination={openSalesDestination} onNotice={showNotice} onError={showError} />
+            )}
             {postsHasMore && (
               <div ref={loadMoreSentinelRef} className="load-more-row">
                 <button type="button" className="btn secondary" disabled={loadingMorePosts} onClick={() => void loadMorePosts()}>
@@ -1457,6 +1488,16 @@ export default function SocialApp() {
             }}
           />
         )}
+        {view === "challenges" && (
+          <ChallengesView
+            key={ctaChallengeId ?? "challenges"}
+            me={me}
+            initialChallengeId={ctaChallengeId}
+            onNotice={showNotice}
+            onError={showError}
+            onOpenConversation={openConversationById}
+          />
+        )}
         {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={showNotice} onError={showError} />}
         {view === "shop" && (
           <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} />
@@ -1465,7 +1506,7 @@ export default function SocialApp() {
           <CartView me={me} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} onShop={() => void changeView("shop")} onPurchases={() => void changeView("purchases")} />
         )}
         {view === "purchases" && (
-          <PurchasesView me={me} onNotice={showNotice} onError={showError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onShop={() => void changeView("shop")} />
+          <PurchasesView me={me} onNotice={showNotice} onError={showError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onOpenChallenge={(challengeId) => openSalesDestination("challenge", challengeId)} onShop={() => void changeView("shop")} />
         )}
         {(view === "messages" || messagesMounted) && (
           <div hidden={view !== "messages"}>
@@ -1517,6 +1558,10 @@ export default function SocialApp() {
               setCtaProductId(productId);
               setCtaProgramId(null);
               await changeView("shop");
+            }}
+            onOpenChallenge={async (challengeId) => {
+              setCtaChallengeId(challengeId);
+              await changeView("challenges");
             }}
             onOpenPurchases={() => void changeView("purchases")}
             onOpenStory={async (authorId) => {
@@ -1623,7 +1668,7 @@ export default function SocialApp() {
   );
 }
 
-function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: Profile; onOpen: (story: Story) => void; onCreate: () => void }) {
+function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stories: Story[]; me: Profile; onOpen: (story: Story) => void; onCreate: () => void; onOpenDestination: (type: "challenge" | "program" | "product", id: string) => void }) {
   const grouped = useMemo(() => {
     const map = new Map<string, Story>();
     for (const story of stories) {
@@ -1656,6 +1701,7 @@ function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: P
         </button>
         <button type="button" className="story-add-badge" onClick={onCreate} aria-label="Criar story" title="Criar story">+</button>
       </span>
+      <StoryAdButton onOpenDestination={onOpenDestination} />
       {grouped.map((story) => (
         <button className="story" key={story.id} onClick={() => onOpen(story)}>
           <span className={`story-ring ${story.viewed ? "viewed" : ""}`}><Avatar profile={story.author} /></span>
@@ -1688,6 +1734,7 @@ function DiscoveryShortcuts({ onNavigate }: { onNavigate: (target: NavTarget) =>
   const items: Array<{ target: NavTarget; label: string; hint: string; icon: IconName }> = [
     { target: "evolution", label: "Evolução", hint: "Suas fotos e medidas", icon: "chart" },
     { target: "health", label: "Saúde", hint: "Água, peso e calorias", icon: "activity" },
+    { target: "challenges", label: "Desafios", hint: "Participe com a turma", icon: "flame" },
     { target: "programs", label: "Programas", hint: "Treinos pra seguir", icon: "dumbbell" },
     { target: "shop", label: "Loja", hint: "Suplementos e roupas", icon: "shop" },
   ];
@@ -4463,6 +4510,14 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const [enrolled, setEnrolled] = useState(Boolean(program.enrolled));
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
+  const [couponCode, setCouponCode] = useState("");
+
+  useEffect(() => {
+    if (!program.enrolled) {
+      void recordSalesInterest("program", program.id, null, "view").catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [program.id]);
 
   const load = useCallback(async () => {
     try {
@@ -4523,7 +4578,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     const popup = reserveWhatsappPopup();
     setBusy(true);
     try {
-      const result = await createProgramWhatsappRequest(program.id);
+      const result = await createProgramWhatsappRequest(program.id, couponCode.trim() || undefined);
       setSettings(result.settings);
       setPendingPayment(result.payment);
       sendWhatsappPopup(popup, result.settings, programWhatsappMessage(me, result, result.settings));
@@ -4716,6 +4771,13 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
                   snapshotRecipient={pendingPayment?.pix_recipient_name_snapshot}
                   awaitingReview={Boolean(pendingPayment?.buyer_paid_reported_at)}
                 />
+                {!(pendingPayment && isPaymentPending(pendingPayment)) && (
+                  <label className="coupon-field">
+                    Tem cupom de desconto?
+                    <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                      placeholder="Digite o código do cupom" autoCapitalize="characters" />
+                  </label>
+                )}
                 <button className="btn whatsapp-btn" onClick={() => void buyByWhatsapp()} disabled={busy || me.is_suspended}>
                   {busy ? "Criando solicitação..." : pendingPayment && isPaymentPending(pendingPayment) ? "Continuar compra pelo WhatsApp" : "Comprar pelo WhatsApp"}
                 </button>
@@ -4835,6 +4897,12 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
   const [quantity, setQuantity] = useState(1);
   const [imageIndex, setImageIndex] = useState(0);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (selected) {
+      void recordSalesInterest("product", selected.id, null, "view").catch(() => undefined);
+    }
+  }, [selected]);
 
   useEffect(() => {
     let cancelled = false;
@@ -5141,6 +5209,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
 
 function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }: { me: Profile; onNotice: (m: string) => void; onError: (m: string) => void; onCartChanged: () => Promise<void>; onShop: () => void; onPurchases: () => void }) {
   const [items, setItems] = useState<CartItem[]>([]);
+  const [couponCode, setCouponCode] = useState("");
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -5273,7 +5342,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
     const popup = reserveWhatsappPopup();
     setBusy(true);
     try {
-      const result = await createShopWhatsappOrder(address);
+      const result = await createShopWhatsappOrder(address, couponCode.trim() || undefined);
       setSettings(result.settings);
       setItems([]);
       await onCartChanged();
@@ -5419,6 +5488,11 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
                   idPrefix="cart-address"
                   onChange={(next) => { setAddress(next); setReusedAddress(false); }}
                 />
+                <label className="coupon-field">
+                  Tem cupom de desconto?
+                  <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                    placeholder="Digite o código do cupom" autoCapitalize="characters" />
+                </label>
                 <PixTrustBlock settings={settings} amountCents={subtotal + shippingValue} />
                 <ConsumerRightsBlock settings={settings} />
                 <button
@@ -5440,12 +5514,13 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
   );
 }
 
-function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onShop }: {
+function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onOpenChallenge, onShop }: {
   me: Profile;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onPrograms: () => void;
   onOpenProgram: (programId: string) => void;
+  onOpenChallenge: (challengeId: string) => void;
   onShop: () => void;
 }) {
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
@@ -5532,9 +5607,11 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
       "",
       `Código: ${payment.request_code ?? payment.provider_payment_id}`,
       `Usuário: @${me.username}`,
-      payment.program
-        ? `Programa: ${payment.program.title}`
-        : order
+      payment.challenge
+        ? `Desafio: ${payment.challenge.title}`
+        : payment.program
+          ? `Programa: ${payment.program.title}`
+          : order
           ? `Pedido: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}`
           : "Compra na Movah",
       `Valor: ${formatMoney(payment.amount_cents, payment.currency)}`,
@@ -5700,9 +5777,11 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
               </strong>
             </div>
             <p style={{ marginBottom: ".35rem" }}>
-              {payment.program
-                ? <>Programa: <strong>{payment.program.title}</strong></>
-                : order
+              {payment.challenge
+                ? <>Desafio: <strong>{payment.challenge.title}</strong>{payment.discount_cents ? <> · cupom aplicado (-{formatMoney(payment.discount_cents, payment.currency)})</> : null}</>
+                : payment.program
+                  ? <>Programa: <strong>{payment.program.title}</strong>{payment.discount_cents ? <> · cupom aplicado (-{formatMoney(payment.discount_cents, payment.currency)})</> : null}</>
+                  : order
                   ? <>Pedido da loja: <strong>{(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ") || "itens do pedido"}</strong></>
                   : "Compra na Movah"}
             </p>
@@ -5887,6 +5966,11 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
             {status === "approved" && payment.program_id && (
               <button className="btn small" onClick={() => onOpenProgram(payment.program_id!)}>
                 <Icon name="dumbbell" size={18} />Abrir programa
+              </button>
+            )}
+            {status === "approved" && payment.challenge_id && (
+              <button className="btn small" onClick={() => onOpenChallenge(payment.challenge_id!)}>
+                <Icon name="flame" size={18} />Abrir meu desafio
               </button>
             )}
           </article>
@@ -7913,7 +7997,7 @@ function MessagesView({
 
 function NotificationsView({
   me, onOpenProfile, onNotice, onError, onRead, onNavigate,
-  onOpenPost, onOpenConversation, onOpenProgram, onOpenProduct, onOpenPurchases, onOpenStory,
+  onOpenPost, onOpenConversation, onOpenProgram, onOpenProduct, onOpenChallenge, onOpenPurchases, onOpenStory,
 }: {
   me: Profile;
   onOpenProfile: (id: string) => void;
@@ -7924,6 +8008,7 @@ function NotificationsView({
   onOpenConversation: (conversationId: string) => Promise<void>;
   onOpenProgram: (programId: string) => Promise<void>;
   onOpenProduct: (productId: string) => Promise<void>;
+  onOpenChallenge: (challengeId: string) => Promise<void>;
   onOpenPurchases: () => void;
   onOpenStory: (authorId: string) => Promise<void>;
   onNavigate: (target: NavTarget) => void;
@@ -8112,16 +8197,23 @@ function NotificationsView({
       case "product":
         if (entityId) await onOpenProduct(entityId);
         return;
+      case "challenge":
+        if (entityId) await onOpenChallenge(entityId);
+        return;
       case "order":
         onOpenPurchases();
         return;
       case "payment": {
-        if (notification.type === "program" && entityId) {
+        if ((notification.type === "program" || notification.type === "challenge") && entityId) {
           const { data } = await getSupabase()
             .from("payments")
-            .select("program_id")
+            .select("program_id,challenge_id")
             .eq("id", entityId)
             .maybeSingle();
+          if (data?.challenge_id) {
+            await onOpenChallenge(data.challenge_id);
+            return;
+          }
           if (data?.program_id) {
             await onOpenProgram(data.program_id);
             return;
@@ -8146,6 +8238,7 @@ function NotificationsView({
       case "profile": return "toque para ver o perfil";
       case "program": return "toque para ver o programa";
       case "product": return "toque para ver o produto";
+      case "challenge": return "toque para ver o desafio";
       case "payment":
       case "order": return "toque para ver suas compras";
       default: return "toque para abrir";
@@ -8287,6 +8380,14 @@ function SettingsView({
     notify_messages: true,
   });
   const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
+  const [offersOn, setOffersOn] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    void loadOfferPreference(me.id).then((value) => {
+      if (!cancelled) setOffersOn(value);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [me.id]);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
   const [avatar, setAvatar] = useState<File | null>(null);
@@ -8637,6 +8738,22 @@ function SettingsView({
             </button>
             <span className="muted small">O volume máximo é o volume de mídia do aparelho.</span>
           </div>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={offersOn}
+              onChange={(e) => {
+                const value = e.target.checked;
+                setOffersOn(value);
+                void setOfferPreference(value)
+                  .then(() => onNotice(value
+                    ? "Ofertas da Movah ativadas."
+                    : "Pronto: você não recebe mais anúncios nem avisos de oferta da Movah."))
+                  .catch(() => { setOffersOn(!value); onError("Não consegui salvar agora. Tente de novo."); });
+              }}
+            />
+            Receber anúncios e ofertas oficiais da Movah (desafios, programas e loja)
+          </label>
           <PushSetup meId={me.id} onNotice={onNotice} onError={onError} />
           <div className="notice">A linha do tempo de evolução continua privada por padrão. O compartilhamento é definido registro a registro no seu perfil.</div>
           <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar configurações"}</button>
