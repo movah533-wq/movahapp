@@ -3725,3 +3725,69 @@ html, body { overflow-y: auto; }
   .profile-top .avatar { width: 76px; height: 76px; }
   .profile-top { gap: .85rem; }
 }
+
+/* Conversa: compositor em pílula única, ícones sem texto, nada sobreposto.
+   Causa anterior: regra antiga grid-template-columns:auto auto no botão do
+   compositor colocava círculo e rótulo lado a lado numa largura de 52px. */
+.chat-form { position: relative; }
+.chat-composer { align-items: center; gap: .45rem; }
+.media-picker.composer {
+  position: relative; flex: 0 0 auto; display: block;
+}
+.media-picker.composer .media-picker-actions {
+  display: flex; flex-wrap: nowrap; gap: .15rem; align-items: center;
+}
+.media-picker.composer .media-picker-action {
+  width: 42px; min-width: 42px; min-height: 46px;
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  place-items: center; align-content: center; gap: 0; padding: 0;
+}
+.media-picker.composer .media-picker-action-icon {
+  width: 42px; height: 42px;
+}
+.media-picker.composer .media-picker-action-icon svg { width: 22px; height: 22px; }
+.media-picker.composer .media-picker-action-label {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.media-picker.composer .media-picker-previews {
+  position: absolute; left: 0; bottom: calc(100% + .65rem); z-index: 6;
+  display: flex; flex-wrap: nowrap; gap: .5rem;
+  padding: .45rem; border-radius: 16px;
+  background: rgba(16, 7, 30, .94); border: 1px solid var(--line);
+  box-shadow: 0 16px 40px rgba(0,0,0,.5);
+}
+.media-picker.composer .media-picker-error {
+  position: absolute; left: 0; bottom: calc(100% + .65rem); z-index: 6;
+  width: min(78vw, 320px);
+}
+.chat-composer textarea { flex: 1 1 auto; min-width: 0; }
+.chat-send { flex: 0 0 auto; }
+@media (max-width: 430px) {
+  .chat-form { padding-inline: .55rem; }
+  .media-picker.composer .media-picker-action { width: 40px; min-width: 40px; }
+  .media-picker.composer .media-picker-action-icon { width: 40px; height: 40px; }
+  .chat-composer textarea { padding-inline: .9rem; }
+  .chat-send { width: 50px; height: 50px; }
+}
+/* Seletor de mídia nos demais pontos: ícone acima do rótulo, uma coluna só */
+.media-picker-action { grid-template-columns: minmax(0, 1fr); }
+.media-picker-action-label { display: block; }
+
+/* Vídeo da conversa: um único play central, só com o vídeo pausado.
+   O play central nativo do Chrome é ocultado pra não duplicar;
+   os controles nativos de baixo continuam funcionando. */
+.bubble-media video::-webkit-media-controls-overlay-play-button { display: none; }
+button.bubble-media-play {
+  border: 1.5px solid rgba(255,255,255,.65); cursor: pointer; padding: 0;
+  pointer-events: auto;
+}
+
+/* Admin: voltar pra Movah bem visível, sem sair da conta */
+.admin-back-btn, .admin-back-link {
+  min-height: 48px; padding-inline: 1.1rem; font-weight: 950; white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .admin-back-link { order: -1; flex: 1 1 auto; }
+  .admin-signout-link { order: 4; }
+}

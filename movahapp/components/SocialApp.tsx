@@ -392,7 +392,7 @@ export default function SocialApp() {
   }
 
   const navSections = NAV_SECTIONS.map((section) => section.title === "Conta" && (me.role === "admin" || me.role === "moderator")
-    ? { ...section, items: [...section.items, { target: "admin" as NavTarget, label: me.role === "admin" ? "Admin" : "Moderação" }] }
+    ? { ...section, items: [...section.items, { target: "admin" as NavTarget, label: me.role === "admin" ? "Admin / Administração" : "Moderação" }] }
     : section);
 
   const renderNavSections = () => (
@@ -2427,6 +2427,35 @@ function MessageTicks({ conversation, message, meId }: { conversation?: Conversa
   );
 }
 
+function ChatVideo({ src }: { src: string }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  return (
+    <span className="bubble-media">
+      <video
+        ref={videoRef}
+        src={src}
+        controls
+        playsInline
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+      />
+      {!playing && (
+        <button
+          type="button"
+          className="bubble-media-play"
+          aria-label="Reproduzir vídeo"
+          onClick={() => void videoRef.current?.play()}
+        >
+          <Icon name="play" size={30} />
+        </button>
+      )}
+    </span>
+  );
+}
+
 function MessagesView({
   me, stories, onOpenProfile, onReport, onNotice, onError,
 }: {
@@ -2881,10 +2910,7 @@ function MessagesView({
                     <img src={message.media_url} alt="Imagem enviada na conversa" />
                   )}
                   {message.media_url && message.media_type === "video" && (
-                    <span className="bubble-media">
-                      <video src={message.media_url} controls playsInline preload="metadata" />
-                      <span className="bubble-media-play" aria-hidden="true"><Icon name="play" size={30} /></span>
-                    </span>
+                    <ChatVideo src={message.media_url} />
                   )}
                   {message.media_url && message.media_type === "file" && (
                     <a className="bubble-file" href={message.media_url} target="_blank" rel="noreferrer">
@@ -2913,6 +2939,7 @@ function MessagesView({
         </div>
 
         <form className="chat-form" onSubmit={sendMessage}>
+          <div className="chat-composer">
           <MediaPicker
             label="Anexar"
             files={attachmentFiles}
@@ -2926,7 +2953,6 @@ function MessagesView({
             variant="composer"
             onError={setLocalError}
           />
-          <div className="chat-composer">
             <label className="sr-only" htmlFor="movah-message-body">Mensagem</label>
             <textarea
               id="movah-message-body"

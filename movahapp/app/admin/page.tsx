@@ -317,7 +317,7 @@ export default function AdminPage() {
               <span className="muted small">{me.display_name} · {isAdmin ? "Admin" : "Moderador"}</span>
             </div>
           </div>
-          <Link className="btn secondary small" href="/">Voltar para a Movah</Link>
+          <Link className="btn admin-back-btn" href="/">← Voltar pra Movah</Link>
           <button className="btn secondary small" onClick={() => void signOut()}>Sair</button>
         </div>
       </aside>
@@ -411,7 +411,7 @@ export default function AdminPage() {
                 <span>{isAdmin ? "Admin" : "Moderador"}</span>
               </div>
             </div>
-            <Link className="btn secondary small admin-back-link" href="/">Movah</Link>
+            <Link className="btn admin-back-link" href="/">← Voltar pra Movah</Link>
             <button className="btn secondary small admin-signout-link" onClick={() => void signOut()}>Sair</button>
           </div>
         </header>
