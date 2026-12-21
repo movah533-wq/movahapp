@@ -1,11 +1,12 @@
 "use client";
+import MovahLogo from "@/components/MovahLogo";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { PasswordField } from "@/components/ui";
-import { APP_NAME, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function CadastroPage() {
   const router = useRouter();
@@ -33,8 +34,7 @@ export default function CadastroPage() {
     else setMessage("Conta criada. Confira seu e-mail para confirmar o cadastro e depois faça login.");
   }
   return <main className="auth-wrap"><section className="card auth-card">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+    <MovahLogo className="brand-logo" />
     <p className="tagline">Crie sua conta e comece a registrar sua evolução.</p>
     <GoogleAuthButton label="Cadastrar com Google" />
     <form className="form" onSubmit={submit}>

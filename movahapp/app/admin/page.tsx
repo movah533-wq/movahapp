@@ -1,5 +1,6 @@
 "use client";
 
+import MovahLogo from "@/components/MovahLogo";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -7,7 +8,7 @@ import AdminPanel, { type AdminSection } from "@/components/AdminPanel";
 import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
-import { APP_NAME, getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
 import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
@@ -265,8 +266,7 @@ export default function AdminPage() {
     return (
       <main className="auth-wrap admin-guard">
         <section className="card auth-card admin-denied">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+          <MovahLogo className="brand-logo" />
           <span className="badge official-badge">Admin Movah</span>
           <h1>Acesso administrativo protegido</h1>
           <p className="muted">{denied || "Não foi possível confirmar sua permissão administrativa."}</p>
@@ -283,8 +283,7 @@ export default function AdminPage() {
     <div className="admin-shell">
       <aside className="admin-sidebar" aria-label="Navegação administrativa">
         <div className="admin-brand">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="admin-brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+          <MovahLogo className="admin-brand-logo" />
           <div>
             <strong>Admin Movah</strong>
             <span>{isAdmin ? "Controle total da plataforma" : "Moderação autorizada"}</span>

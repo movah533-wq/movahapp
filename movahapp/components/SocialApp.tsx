@@ -1,5 +1,6 @@
 "use client";
 
+import MovahLogo from "@/components/MovahLogo";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
@@ -31,7 +32,7 @@ import {
   searchPosts,
   searchProfiles,
 } from "@/lib/data";
-import { APP_NAME, formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
+import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
 import {
   createProgramWhatsappRequest,
   createShopWhatsappOrder,
@@ -422,8 +423,7 @@ export default function SocialApp() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+        <MovahLogo className="brand-logo" />
         {renderNavSections()}
         <div className="grow" />
         <div className="row">
@@ -448,8 +448,7 @@ export default function SocialApp() {
           >
             <NavIcon target="menu" />
           </button>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+          <MovahLogo className="brand-logo" />
           <button
             type="button"
             className="round-icon-btn"
@@ -617,8 +616,7 @@ export default function SocialApp() {
           <button type="button" className="drawer-backdrop" aria-label="Fechar menu" onClick={() => setMenuOpen(false)} />
           <aside id="movah-menu" className="drawer" role="dialog" aria-modal="true" aria-label="Menu da Movah">
             <div className="drawer-head">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+              <MovahLogo className="brand-logo" />
               <button ref={menuCloseRef} type="button" className="round-icon-btn" aria-label="Fechar menu" onClick={() => setMenuOpen(false)}>
                 <NavIcon target="close" />
               </button>
@@ -1389,7 +1387,6 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
         </p>
         {photoEntries.length > 0 && currentFrame && (
           <div className="timelapse">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={currentFrame.photo_url ?? ""} alt={currentFrame.title || "Foto de evolução"} />
             <div className="row" style={{ flexWrap: "wrap" }}>
               <strong>{formatDate(currentFrame.recorded_on)}</strong>

@@ -1,11 +1,11 @@
+import MovahLogo from "@/components/MovahLogo";
 import { APP_NAME } from "@/lib/supabase";
 
 export default function SetupNotice() {
   return (
     <main className="auth-wrap">
       <section className="card setup">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+    <MovahLogo className="brand-logo" />
         <p className="tagline">
           O aplicativo foi construído, mas ainda precisa ser conectado ao projeto Supabase da Movah
           para funcionar com contas e dados reais.

@@ -1,11 +1,12 @@
 "use client";
+import MovahLogo from "@/components/MovahLogo";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { PasswordField } from "@/components/ui";
-import { APP_NAME, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -23,8 +24,7 @@ export default function LoginPage() {
     router.push(next === "/admin" ? "/admin" : "/"); router.refresh();
   }
   return <main className="auth-wrap"><section className="card auth-card">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+    <MovahLogo className="brand-logo" />
     <p className="tagline">Sua jornada fitness, sua comunidade, sua evolução.</p>
     <GoogleAuthButton label="Continuar com Google" />
     <form className="form" onSubmit={submit}>

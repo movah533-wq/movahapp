@@ -1,10 +1,11 @@
 "use client";
+import MovahLogo from "@/components/MovahLogo";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import { PasswordField } from "@/components/ui";
-import { APP_NAME, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 export default function RedefinirSenhaPage() {
   const router = useRouter(); const [password, setPassword] = useState(""); const [error, setError] = useState(""); const [ready, setReady] = useState(false); const [loading, setLoading] = useState(false);
   useEffect(() => { if (!isSupabaseConfigured) return; getSupabase().auth.getSession().then(({ data }) => setReady(Boolean(data.session))); }, []);
@@ -17,8 +18,7 @@ export default function RedefinirSenhaPage() {
     router.push("/");
   }
   return <main className="auth-wrap"><section className="card auth-card">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img className="brand-logo" src="/movah-logo.webp" alt={APP_NAME} />
+    <MovahLogo className="brand-logo" />
     <p className="tagline">Defina uma nova senha.</p>
     {!ready && <div className="notice">Abra esta página pelo link enviado ao seu e-mail. Se o link expirou, solicite outro.</div>}
     <form className="form" onSubmit={submit}>{error && <div className="error">{error}</div>}
