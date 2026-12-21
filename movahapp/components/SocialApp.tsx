@@ -120,7 +120,7 @@ function isSupplementProduct(product: { name: string; description?: string | nul
   return /suplemento|whey|creatina|proteína|proteina|pré-treino|pre-treino|termogênico|termogenico|vitamina|colágeno|colageno|bcaa|glutamina|hipercalórico|hipercalorico/.test(text);
 }
 
-type View = "feed" | "explore" | "reels" | "create" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
+type View = "feed" | "explore" | "reels" | "create" | "shopping" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
 type NavTarget = View | "evolution" | "admin";
 type NavItem = { target: NavTarget; label: string };
 
@@ -162,13 +162,13 @@ const BOTTOM_NAV: NavItem[] = [
   { target: "explore", label: "Explorar" },
   { target: "create", label: "Publicar" },
   { target: "reels", label: "Vídeos curtos" },
-  { target: "profile", label: "Meu perfil" },
+  { target: "shopping", label: "Shopping" },
 ];
 
 function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
   const names: Record<string, IconName> = {
     feed: "home", explore: "compass", reels: "reels", create: "create",
-    challenges: "flame", programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
+    shopping: "shop", challenges: "flame", programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
     messages: "message", notifications: "bell", profile: "profile",
     settings: "settings", admin: "shield", evolution: "chart", health: "activity",
     menu: "menu", close: "close",
@@ -187,6 +187,7 @@ const VIEW_HASH: Record<View, string> = {
   explore: "#/explorar",
   reels: "#/videos",
   create: "#/publicar",
+  shopping: "#/shopping",
   challenges: "#/desafios",
   programs: "#/programas",
   shop: "#/loja",
@@ -1021,6 +1022,7 @@ export default function SocialApp() {
     if (target === "evolution") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "evolution";
     if (target === "profile") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "posts";
     if (target === "admin") return false;
+    if (target === "shopping") return ["shopping", "challenges", "programs", "shop", "cart", "purchases"].includes(view);
     return view === target;
   }
 
@@ -1512,6 +1514,37 @@ export default function SocialApp() {
             }}
           />
         )}
+        {view === "shopping" && (
+          <section className="shopping-hub" aria-label="Shopping Movah">
+            <h2>Shopping</h2>
+            <p className="muted">Desafios, programas e produtos da Movah num lugar só.</p>
+            <div className="shopping-hub-grid">
+              <button type="button" className="shopping-hub-card" onClick={() => navigate("challenges")}>
+                <NavIcon target="challenges" />
+                <strong>Desafios</strong>
+                <span>Turmas com videoaulas, receitas e tarefas</span>
+              </button>
+              <button type="button" className="shopping-hub-card" onClick={() => navigate("programs")}>
+                <NavIcon target="programs" />
+                <strong>Programas</strong>
+                <span>Treinos em módulos e aulas</span>
+              </button>
+              <button type="button" className="shopping-hub-card" onClick={() => navigate("shop")}>
+                <NavIcon target="shop" />
+                <strong>Loja</strong>
+                <span>Suplementos, roupas e acessórios</span>
+              </button>
+            </div>
+            <div className="shopping-hub-row">
+              <button type="button" className="btn secondary" onClick={() => navigate("cart")}>
+                <NavIcon target="cart" /> Carrinho{cartCount > 0 ? ` (${cartCount})` : ""}
+              </button>
+              <button type="button" className="btn secondary" onClick={() => navigate("purchases")}>
+                <NavIcon target="purchases" /> Minhas compras
+              </button>
+            </div>
+          </section>
+        )}
         {view === "challenges" && (
           <ChallengesView
             key={ctaChallengeId ?? "challenges"}
@@ -1624,15 +1657,13 @@ export default function SocialApp() {
             key={item.target}
             type="button"
             className={`${isNavActive(item.target) ? "active" : ""} ${item.target === "create" ? "create" : ""}`}
-            aria-label={item.target === "profile" && unreadMessages > 0
-              ? `${item.label}. Você tem ${unreadMessages} mensagens não lidas no menu`
-              : item.label}
+            aria-label={item.label}
             aria-current={isNavActive(item.target) ? "page" : undefined}
             onClick={() => navigate(item.target)}
           >
             <NavIcon target={item.target} />
-            {item.target === "profile" && unreadMessages > 0 && (
-              <span className="icon-badge nav-unread-badge">{unreadMessages > 99 ? "99+" : unreadMessages}</span>
+            {item.target === "shopping" && cartCount > 0 && (
+              <span className="icon-badge nav-unread-badge">{cartCount > 99 ? "99+" : cartCount}</span>
             )}
           </button>
         ))}
@@ -1655,6 +1686,7 @@ export default function SocialApp() {
               <span className="grow">
                 <strong>{me.display_name}</strong>
                 <span className="muted small">@{me.username}</span>
+                <span className="drawer-profile-link">Ver meu perfil ›</span>
               </span>
             </button>
             <div className="drawer-scroll">{renderNavSections()}</div>

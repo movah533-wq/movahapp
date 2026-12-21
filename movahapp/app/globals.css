@@ -6502,3 +6502,21 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   .admin-shell-collapsed .admin-brand .admin-create-menu summary::after { content: ""; }
   .admin-shell-collapsed .admin-brand .admin-create-menu .admin-more-actions-menu { left: 0; right: auto; min-width: 210px; }
 }
+
+/* Shopping no celular: desafios, programas e loja juntos. */
+.shopping-hub { display: grid; gap: .8rem; padding: .4rem 0 1rem; }
+.shopping-hub h2 { margin: 0; font-size: 1.5rem; letter-spacing: -.02em; }
+.shopping-hub p { margin: 0; }
+.shopping-hub-grid { display: grid; gap: .7rem; }
+.shopping-hub-card {
+  display: grid; gap: .3rem; text-align: left; padding: 1.05rem;
+  border: 1px solid var(--line); border-radius: 14px; cursor: pointer;
+  background: linear-gradient(135deg, rgba(124,58,237,.22), rgba(217,70,239,.14) 55%, rgba(249,115,22,.14));
+  color: var(--text); font: inherit;
+}
+.shopping-hub-card .nav-icon { width: 30px; height: 30px; }
+.shopping-hub-card strong { font-size: 1.12rem; }
+.shopping-hub-card span { color: var(--muted); font-size: .92rem; }
+.shopping-hub-row { display: flex; gap: .6rem; flex-wrap: wrap; }
+.shopping-hub-row .btn { flex: 1 1 150px; }
+.drawer-profile-link { display: block; margin-top: .2rem; color: #f0abfc; font-weight: 800; font-size: .88rem; }
