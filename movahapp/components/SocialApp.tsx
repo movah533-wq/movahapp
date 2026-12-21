@@ -4,7 +4,7 @@ import MovahLogo from "@/components/MovahLogo";
 import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
-import { ChallengesCarousel, ChallengesView } from "@/components/Challenges";
+import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { FeedAds, GlobalAdBanner, SideBannerCarousel, StoryAdButton } from "@/components/Ads";
 import { recordSalesInterest } from "@/lib/sales";
 import Onboarding from "@/components/Onboarding";
@@ -1485,6 +1485,7 @@ export default function SocialApp() {
               <StoriesBar stories={stories} me={me} onOpen={openStory} onOpenDestination={openSalesDestination} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
             <ChallengesCarousel onOpen={(challengeId) => openSalesDestination("challenge", challengeId)} />
+            <ProgramsCarousel meId={me.id} onOpen={(programId) => openSalesDestination("program", programId)} />
             <GlobalAdBanner onOpenDestination={openSalesDestination} />
             {sharedPostOpen && (
               <div className="shared-post-banner" role="status">

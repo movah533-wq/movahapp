@@ -29,6 +29,7 @@ import {
   sendWhatsappPopup,
 } from "@/lib/commerce";
 import { recordSalesInterest } from "@/lib/sales";
+import { loadPrograms } from "@/lib/data";
 import { formatMoney, getSupabase } from "@/lib/supabase";
 import type {
   Challenge,
@@ -38,6 +39,7 @@ import type {
   Payment,
   PlatformSettings,
   Profile,
+  TrainingProgram,
 } from "@/lib/types";
 
 function errorMessage(err: unknown): string {
@@ -57,6 +59,52 @@ const ITEM_ICON: Record<ChallengeItem["item_type"], "video" | "flame" | "checkCi
   task: "checkCircle",
   text: "file",
 };
+
+
+/** Trilho arrastável: dedo no celular, arrastar com o mouse e setas
+ *  no computador. Arrastar não dispara o clique do card. */
+function CarouselTrack({ label, children }: { label: string; children: import("react").ReactNode }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ startX: number; startScroll: number; moved: boolean } | null>(null);
+  const scrollBy = (direction: 1 | -1) => {
+    trackRef.current?.scrollBy({ left: direction * 320, behavior: "smooth" });
+  };
+  return (
+    <div className="challenges-track-wrap">
+      <button type="button" className="carousel-arrow" aria-label={`Ver ${label} anteriores`} onClick={() => scrollBy(-1)}>‹</button>
+      <div
+        ref={trackRef}
+        className="challenges-track"
+        onPointerDown={(event) => {
+          if (event.pointerType !== "mouse") return;
+          const track = trackRef.current;
+          if (!track) return;
+          dragRef.current = { startX: event.clientX, startScroll: track.scrollLeft, moved: false };
+        }}
+        onPointerMove={(event) => {
+          const drag = dragRef.current;
+          const track = trackRef.current;
+          if (!drag || !track || event.pointerType !== "mouse") return;
+          const delta = event.clientX - drag.startX;
+          if (Math.abs(delta) > 6) drag.moved = true;
+          if (drag.moved) track.scrollLeft = drag.startScroll - delta;
+        }}
+        onPointerUp={() => { window.setTimeout(() => { dragRef.current = null; }, 0); }}
+        onPointerLeave={() => { dragRef.current = null; }}
+        onClickCapture={(event) => {
+          if (dragRef.current?.moved) {
+            event.preventDefault();
+            event.stopPropagation();
+            dragRef.current = null;
+          }
+        }}
+      >
+        {children}
+      </div>
+      <button type="button" className="carousel-arrow" aria-label={`Ver mais ${label}`} onClick={() => scrollBy(1)}>›</button>
+    </div>
+  );
+}
 
 /** Carrossel de desafios logo abaixo dos stories (só com desafio real). */
 export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) => void }) {
@@ -79,7 +127,7 @@ export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) =
         <h2><Icon name="flame" size={20} /> Desafios</h2>
         <span className="muted small">Participe com a turma</span>
       </div>
-      <div className="challenges-track">
+      <CarouselTrack label="desafios">
         {challenges.map((challenge) => (
           <button
             key={challenge.id}
@@ -121,7 +169,70 @@ export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) =
             )}
           </button>
         ))}
+      </CarouselTrack>
+    </section>
+  );
+}
+
+/** Carrossel de programas em destaque no feed, mesmo tamanho dos desafios. */
+export function ProgramsCarousel({ meId, onOpen }: { meId: string; onOpen: (programId: string) => void }) {
+  const [programs, setPrograms] = useState<TrainingProgram[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    loadPrograms(meId)
+      .then((rows) => {
+        if (!cancelled) setPrograms(rows.filter((row) => row.status === "published"));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [meId]);
+  if (!programs.length) return null;
+  return (
+    <section className="challenges-carousel" aria-label="Programas da Movah">
+      <div className="challenges-carousel-head">
+        <h2><Icon name="dumbbell" size={20} /> Programas</h2>
+        <span className="muted small">Treine no seu ritmo</span>
       </div>
+      <CarouselTrack label="programas">
+        {programs.map((program) => (
+          <button
+            key={program.id}
+            type="button"
+            className="challenge-card-mini"
+            onClick={() => onOpen(program.id)}
+          >
+            <span className="challenge-card-cover">
+              {program.cover_url ? (
+                <SignedImage
+                  bucket={program.is_example ? undefined : "program-media"}
+                  path={program.is_example ? undefined : program.cover_path}
+                  url={program.cover_url}
+                  alt=""
+                  transformWidth={480}
+                  width={480}
+                  height={360}
+                />
+              ) : (
+                <span className="challenge-card-fallback">MOVAH</span>
+              )}
+              <span className="challenge-card-price">
+                {program.is_example
+                  ? "Exemplo"
+                  : program.enrolled
+                    ? "Você tem acesso"
+                    : program.price_cents === 0
+                      ? "Grátis"
+                      : formatMoney(program.price_cents, program.currency)}
+              </span>
+            </span>
+            <strong>{program.title}</strong>
+            <span className="muted small">
+              {program.duration_days ? `${program.duration_days} dias` : program.level}
+              {program.duration_days && program.level ? ` · ${program.level}` : ""}
+            </span>
+          </button>
+        ))}
+      </CarouselTrack>
     </section>
   );
 }

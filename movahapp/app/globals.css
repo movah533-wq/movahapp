@@ -6806,3 +6806,40 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 @media (max-width: 900px) {
   .cards-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ===== Carrosséis do feed: cards pela metade, arrastáveis =====
+   Desafios e programas em destaque no mesmo tamanho menor, com
+   capa, nome, preço e selo legíveis. Dedo no celular; mouse e
+   setas no computador. */
+.challenges-carousel { gap: .45rem; }
+.challenges-carousel-head h2 { font-size: 1rem; }
+.challenges-track-wrap { position: relative; display: flex; align-items: stretch; gap: .35rem; min-width: 0; }
+.challenges-track {
+  flex: 1 1 auto; min-width: 0; gap: .55rem; padding: .1rem .1rem .45rem;
+  cursor: grab; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+}
+.challenges-track:active { cursor: grabbing; }
+.challenge-card-mini {
+  flex: 0 0 min(132px, 42vw); gap: .25rem; padding: .45rem; border-radius: 14px;
+  user-select: none; -webkit-user-select: none;
+}
+.challenge-card-cover { aspect-ratio: 4/3; border-radius: 10px; }
+.challenge-card-cover img { -webkit-user-drag: none; pointer-events: none; }
+.challenge-card-mini strong {
+  font-size: .82rem; line-height: 1.25; min-height: 2.05em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.challenge-card-mini .muted.small { font-size: .72rem; line-height: 1.3; }
+.challenge-card-price { left: .35rem; bottom: .35rem; padding: .14rem .45rem; font-size: .7rem; }
+.challenge-spots { font-size: .72rem; }
+.carousel-arrow {
+  display: none; flex: 0 0 auto; align-self: center;
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid var(--line); background: #170a2b; color: #fff;
+  font-size: 1.25rem; line-height: 1; cursor: pointer; place-items: center;
+}
+.carousel-arrow:hover { background: rgba(168,85,247,.25); }
+@media (min-width: 761px) {
+  .carousel-arrow { display: grid; }
+}
