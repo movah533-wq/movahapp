@@ -3874,3 +3874,21 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
   box-shadow: 0 10px 26px rgba(217, 70, 239, .35);
 }
 .admin-notification-icon svg { width: 26px; height: 26px; }
+
+/* Otimização de mídia no aparelho (progresso do vídeo da galeria) */
+.media-optimize {
+  display: grid; gap: .45rem; padding: .7rem .8rem; border-radius: 16px;
+  background: rgba(124, 58, 237, .14); border: 1px solid rgba(217, 70, 239, .35);
+  font-size: .9rem; font-weight: 700;
+}
+.media-optimize-row {
+  display: flex; align-items: center; justify-content: space-between; gap: .7rem; flex-wrap: wrap;
+}
+.media-optimize-track {
+  height: 8px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, .16);
+}
+.media-optimize-track span {
+  display: block; height: 100%; border-radius: 99px;
+  background: linear-gradient(90deg, #7c3aed, #d946ef 55%, #f97316);
+  transition: width .25s ease;
+}

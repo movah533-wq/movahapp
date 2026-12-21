@@ -1,0 +1,483 @@
+"use client";
+
+/**
+ * Compressão de mídia no aparelho, antes do upload pro Storage.
+ *
+ * Foto: redimensiona (lado maior limitado), re-codifica em WebP (ou JPEG
+ * quando o navegador não gera WebP) e só usa o resultado se ficar menor
+ * que o original. GIF animado não é mexido.
+ *
+ * Vídeo da galeria: quando é grande, re-codifica de verdade no aparelho
+ * (canvas + MediaRecorder, até 720p e ~2,5 Mbps), com progresso e
+ * cancelamento. A re-codificação roda em tempo real, então vídeo longo
+ * demais, falha do navegador ou resultado maior caem pro arquivo
+ * original — nunca fingimos compressão e nunca travamos o envio.
+ */
+
+export interface OptimizeProgress {
+  /** 0–100 */
+  percent: number;
+  label: string;
+}
+
+export interface OptimizeOptions {
+  /** Lado maior máximo da foto (px). Padrão 1600; perfil usa 800. */
+  maxDimension?: number;
+  /** Qualidade da foto (0–1). Padrão 0.82; evolução usa um pouco mais. */
+  quality?: number;
+  /** Tenta re-codificar vídeo grande da galeria. Padrão true. */
+  allowVideo?: boolean;
+  /** Vídeo mais longo que isso não é re-codificado (tempo real). */
+  maxVideoSeconds?: number;
+  onProgress?: (progress: OptimizeProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface OptimizeResult {
+  file: File;
+  originalSize: number;
+  finalSize: number;
+  /** true quando o arquivo enviado é o otimizado (menor que o original). */
+  optimized: boolean;
+  kind: "image" | "video" | "other";
+  /** Aviso honesto quando o vídeo foi enviado no tamanho original. */
+  note?: string;
+}
+
+const VIDEO_MAX_DIMENSION = 1280; // 720p (lado maior)
+const VIDEO_BITS_PER_SECOND = 2_500_000;
+const AUDIO_BITS_PER_SECOND = 96_000;
+const VIDEO_MIN_BYTES_TO_OPTIMIZE = 8 * 1024 * 1024;
+const DEFAULT_MAX_VIDEO_SECONDS = 180;
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1).replace(".", ",")} MB`;
+}
+
+/** Resumo discreto da economia, ou null quando não vale avisar. */
+export function optimizationSummary(results: OptimizeResult[]): string | null {
+  const original = results.reduce((sum, item) => sum + item.originalSize, 0);
+  const final = results.reduce((sum, item) => sum + item.finalSize, 0);
+  const saved = original - final;
+  if (saved < 100 * 1024 || saved / Math.max(1, original) < 0.15) return null;
+  const onlyPhotos = results.every((item) => item.kind === "image");
+  const onlyVideos = results.every((item) => item.kind === "video");
+  const label = onlyPhotos
+    ? results.length > 1 ? "Fotos otimizadas" : "Foto otimizada"
+    : onlyVideos
+      ? results.length > 1 ? "Vídeos otimizados" : "Vídeo otimizado"
+      : "Mídia otimizada";
+  return `${label}: ${formatFileSize(original)} → ${formatFileSize(final)}.`;
+}
+
+/** Junta a mensagem de sucesso com o resumo de economia e avisos honestos. */
+export function withOptimizationNotice(base: string, results: OptimizeResult[]): string {
+  const parts = [base];
+  const summary = optimizationSummary(results);
+  if (summary) parts.push(summary);
+  for (const note of new Set(results.map((item) => item.note).filter(Boolean))) {
+    parts.push(note as string);
+  }
+  return parts.join(" ");
+}
+
+function renamedFile(file: File, blob: Blob, extension: string, type: string): File {
+  const base = file.name.replace(/\.[^.]+$/, "") || "movah-midia";
+  return new File([blob], `${base}.${extension}`, { type, lastModified: file.lastModified });
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob), type, quality);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function decodeImage(file: File): Promise<{ source: CanvasImageSource; width: number; height: number; close: () => void }> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      // imageOrientation: "from-image" respeita a orientação EXIF da câmera.
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions);
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
+    } catch {
+      // Cai pro <img> abaixo (ex.: formato que o bitmap não abre).
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return {
+      source: image,
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      close: () => URL.revokeObjectURL(url),
+    };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+async function optimizePhoto(file: File, options: OptimizeOptions): Promise<OptimizeResult> {
+  const base: OptimizeResult = {
+    file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "image",
+  };
+  // GIF pode ser animado: re-codificar mataria a animação.
+  if (file.type === "image/gif") return base;
+
+  const maxDimension = options.maxDimension ?? 1600;
+  const quality = options.quality ?? 0.82;
+  const decoded = await decodeImage(file);
+  try {
+    const { width, height } = decoded;
+    if (!width || !height) return base;
+    // Já está no tamanho certo e leve: não mexe (evita perder qualidade à toa).
+    if (Math.max(width, height) <= maxDimension && file.size <= 750 * 1024) return base;
+
+    const scale = Math.min(1, maxDimension / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return base;
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+
+    const candidates: Array<{ blob: Blob; extension: string; type: string }> = [];
+    const webp = await canvasToBlob(canvas, "image/webp", quality);
+    if (webp && webp.type === "image/webp") {
+      candidates.push({ blob: webp, extension: "webp", type: "image/webp" });
+    }
+    // JPEG como alternativa/comparação; fundo branco pra não escurecer
+    // transparência de PNG quando o WebP não está disponível.
+    if (file.type === "image/png") {
+      const jpegCanvas = document.createElement("canvas");
+      jpegCanvas.width = canvas.width;
+      jpegCanvas.height = canvas.height;
+      const jpegContext = jpegCanvas.getContext("2d");
+      if (jpegContext) {
+        jpegContext.fillStyle = "#ffffff";
+        jpegContext.fillRect(0, 0, jpegCanvas.width, jpegCanvas.height);
+        jpegContext.drawImage(canvas, 0, 0);
+        const jpeg = await canvasToBlob(jpegCanvas, "image/jpeg", quality);
+        if (jpeg && jpeg.type === "image/jpeg") {
+          candidates.push({ blob: jpeg, extension: "jpg", type: "image/jpeg" });
+        }
+      }
+    } else {
+      const jpeg = await canvasToBlob(canvas, "image/jpeg", quality);
+      if (jpeg && jpeg.type === "image/jpeg") {
+        candidates.push({ blob: jpeg, extension: "jpg", type: "image/jpeg" });
+      }
+    }
+
+    const best = candidates.sort((a, b) => a.blob.size - b.blob.size)[0];
+    if (!best || best.blob.size >= file.size) return base;
+    const optimizedFile = renamedFile(file, best.blob, best.extension, best.type);
+    return {
+      file: optimizedFile,
+      originalSize: file.size,
+      finalSize: optimizedFile.size,
+      optimized: true,
+      kind: "image",
+    };
+  } finally {
+    decoded.close();
+  }
+}
+
+function pickRecorderMimeType(): string {
+  if (typeof MediaRecorder === "undefined") return "";
+  const candidates = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+}
+
+interface VideoMetadata { duration: number; width: number; height: number }
+
+function loadVideoMetadata(file: File): Promise<VideoMetadata> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    const timer = window.setTimeout(() => finish(new Error("timeout")), 10_000);
+    function finish(error?: Error) {
+      window.clearTimeout(timer);
+      video.removeAttribute("src");
+      URL.revokeObjectURL(url);
+      if (error) reject(error);
+    }
+    video.preload = "metadata";
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadedmetadata = () => {
+      const metadata = { duration: video.duration, width: video.videoWidth, height: video.videoHeight };
+      finish();
+      resolve(metadata);
+    };
+    video.onerror = () => finish(new Error("metadata"));
+    video.src = url;
+  });
+}
+
+type VideoFrameCallback = (now: number, metadata: unknown) => void;
+type VideoWithFrameCallback = HTMLVideoElement & {
+  requestVideoFrameCallback?: (callback: VideoFrameCallback) => number;
+  captureStream?: () => MediaStream;
+  mozCaptureStream?: () => MediaStream;
+};
+
+async function reencodeVideo(
+  file: File,
+  metadata: VideoMetadata,
+  options: OptimizeOptions,
+): Promise<File> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video") as VideoWithFrameCallback;
+  video.src = url;
+  video.playsInline = true;
+  video.preload = "auto";
+  // Fora da vista, mas no documento pra o navegador não pausar os frames.
+  video.style.cssText = "position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:0;top:0;";
+  document.body.appendChild(video);
+
+  const scale = Math.min(1, VIDEO_MAX_DIMENSION / Math.max(metadata.width, metadata.height));
+  const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+  const canvas = document.createElement("canvas");
+  canvas.width = even(metadata.width * scale);
+  canvas.height = even(metadata.height * scale);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("canvas");
+  if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+    throw new Error("unsupported");
+  }
+
+  const stream = canvas.captureStream(30);
+  let audioContext: AudioContext | null = null;
+  try {
+    // Áudio roteado só pra gravação (não sai no alto-falante).
+    const AudioContextClass = window.AudioContext
+      ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioContextClass) {
+      audioContext = new AudioContextClass();
+      const source = audioContext.createMediaElementSource(video);
+      const destination = audioContext.createMediaStreamDestination();
+      source.connect(destination);
+      destination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      await audioContext.resume().catch(() => undefined);
+    } else {
+      const captured = video.captureStream?.() ?? video.mozCaptureStream?.();
+      captured?.getAudioTracks().forEach((track) => stream.addTrack(track));
+      video.muted = true;
+    }
+  } catch {
+    // Sem caminho de áudio confiável, não arrisca entregar vídeo mudo.
+    throw new Error("audio");
+  }
+
+  const mimeType = pickRecorderMimeType();
+  const recorder = new MediaRecorder(stream, {
+    ...(mimeType ? { mimeType } : {}),
+    videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
+    audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
+  });
+  const chunks: Blob[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data);
+  };
+
+  let frameHandle: number | null = null;
+  let rafHandle: number | null = null;
+  let progressTimer: number | null = null;
+  let lastPercent = -1;
+  const draw = () => {
+    try {
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    } catch {
+      // Frame ainda não pronto; o próximo desenho cobre.
+    }
+  };
+  const drawLoop = () => {
+    draw();
+    if (video.requestVideoFrameCallback) {
+      frameHandle = video.requestVideoFrameCallback(drawLoop);
+    } else {
+      rafHandle = window.requestAnimationFrame(drawLoop);
+    }
+  };
+
+  try {
+    const stopped = new Promise<void>((resolve, reject) => {
+      recorder.onstop = () => resolve();
+      recorder.onerror = () => reject(new Error("recorder"));
+    });
+    // Evita rejeição não tratada se abortarmos antes de aguardar.
+    stopped.catch(() => undefined);
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("canplay-timeout")), 15_000);
+      video.oncanplay = () => { window.clearTimeout(timer); resolve(); };
+      video.onerror = () => { window.clearTimeout(timer); reject(new Error("video-error")); };
+      video.load();
+    });
+    if (options.signal?.aborted) throw new Error("aborted");
+
+    draw();
+    recorder.start(500);
+    drawLoop();
+    progressTimer = window.setInterval(() => {
+      const percent = metadata.duration > 0
+        ? Math.min(99, Math.round((video.currentTime / metadata.duration) * 100))
+        : 0;
+      if (percent !== lastPercent) {
+        lastPercent = percent;
+        options.onProgress?.({ percent, label: `Otimizando vídeo… ${percent}%` });
+      }
+    }, 250);
+    options.onProgress?.({ percent: 0, label: "Otimizando vídeo… 0%" });
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(
+        () => reject(new Error("too-slow")),
+        metadata.duration * 1400 + 20_000,
+      );
+      const onAbort = () => { window.clearTimeout(timeout); reject(new Error("aborted")); };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      video.onended = () => {
+        window.clearTimeout(timeout);
+        options.signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timeout);
+        options.signal?.removeEventListener("abort", onAbort);
+        reject(new Error("video-error"));
+      };
+      video.play().catch((error: unknown) => {
+        window.clearTimeout(timeout);
+        options.signal?.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error("play"));
+      });
+    });
+
+    draw();
+    if (recorder.state !== "inactive") recorder.stop();
+    await stopped;
+    options.onProgress?.({ percent: 100, label: "Vídeo otimizado." });
+
+    const type = (recorder.mimeType || mimeType || "video/webm").split(";")[0];
+    const blob = new Blob(chunks, { type });
+    if (blob.size === 0) throw new Error("empty");
+    return renamedFile(file, blob, type.includes("mp4") ? "mp4" : "webm", type);
+  } finally {
+    if (progressTimer !== null) window.clearInterval(progressTimer);
+    if (frameHandle !== null) video.cancelVideoFrameCallback?.(frameHandle);
+    if (rafHandle !== null) window.cancelAnimationFrame(rafHandle);
+    if (recorder.state !== "inactive") {
+      try { recorder.stop(); } catch { /* já parando */ }
+    }
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.remove();
+    stream.getTracks().forEach((track) => track.stop());
+    if (audioContext) void audioContext.close().catch(() => undefined);
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function optimizeVideo(file: File, options: OptimizeOptions): Promise<OptimizeResult> {
+  const base: OptimizeResult = {
+    file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video",
+  };
+  if (file.size < VIDEO_MIN_BYTES_TO_OPTIMIZE) return base;
+
+  let metadata: VideoMetadata;
+  try {
+    metadata = await loadVideoMetadata(file);
+  } catch {
+    return { ...base, note: "Não deu pra otimizar este vídeo no aparelho; ele foi enviado no tamanho original." };
+  }
+  if (!Number.isFinite(metadata.duration) || metadata.duration <= 0 || !metadata.width || !metadata.height) {
+    return { ...base, note: "Não deu pra otimizar este vídeo no aparelho; ele foi enviado no tamanho original." };
+  }
+  const maxSeconds = options.maxVideoSeconds ?? DEFAULT_MAX_VIDEO_SECONDS;
+  if (metadata.duration > maxSeconds) {
+    return {
+      ...base,
+      note: "Vídeo longo demais pra otimizar no aparelho sem demorar; ele foi enviado no tamanho original.",
+    };
+  }
+  // Já está leve pro tempo que tem (bitrate baixo e até 720p): não mexe.
+  const estimatedBytes = metadata.duration * ((VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) / 8) * 1.03;
+  if (estimatedBytes > file.size * 0.82 && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
+    return base;
+  }
+  if (options.signal?.aborted) {
+    return { ...base, note: "Otimização cancelada; o vídeo foi enviado no tamanho original." };
+  }
+
+  try {
+    const optimizedFile = await reencodeVideo(file, metadata, options);
+    if (optimizedFile.size >= file.size * 0.98) {
+      return { ...base, note: "A otimização não deixou o vídeo menor; ele foi enviado no tamanho original." };
+    }
+    return {
+      file: optimizedFile,
+      originalSize: file.size,
+      finalSize: optimizedFile.size,
+      optimized: true,
+      kind: "video",
+    };
+  } catch (error) {
+    const aborted = options.signal?.aborted
+      || (error instanceof Error && error.message === "aborted");
+    return {
+      ...base,
+      note: aborted
+        ? "Otimização cancelada; o vídeo foi enviado no tamanho original."
+        : "Não deu pra otimizar este vídeo no aparelho; ele foi enviado no tamanho original.",
+    };
+  }
+}
+
+/**
+ * Otimiza foto ou vídeo antes do upload. Nunca lança: em qualquer falha
+ * devolve o arquivo original, pra compressão nunca impedir a publicação.
+ */
+export async function optimizeMediaForUpload(
+  file: File,
+  options: OptimizeOptions = {},
+): Promise<OptimizeResult> {
+  try {
+    if (file.type.startsWith("image/")) return await optimizePhoto(file, options);
+    if (file.type.startsWith("video/")) {
+      if (options.allowVideo === false) {
+        return { file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video" };
+      }
+      return await optimizeVideo(file, options);
+    }
+  } catch {
+    // Original válido sempre pode subir.
+  }
+  return {
+    file,
+    originalSize: file.size,
+    finalSize: file.size,
+    optimized: false,
+    kind: file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : "other",
+  };
+}

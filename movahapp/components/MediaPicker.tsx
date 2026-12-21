@@ -112,10 +112,12 @@ export function CameraCapture({
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
         throw new Error("unsupported");
       }
+      // Gravação já nasce leve: até 720p (lado maior 1280), sem forçar
+      // aparelho fraco — ideal/max deixam o navegador negociar pra baixo.
       const videoConstraints = {
         facingMode: { ideal: nextFacing },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 1280, max: 1280 },
+        height: { ideal: 720, max: 1280 },
       };
       let stream: MediaStream;
       try {
@@ -197,7 +199,7 @@ export function CameraCapture({
       setError("A câmera ainda está abrindo. Aguarde a imagem aparecer e tente de novo.");
       return;
     }
-    const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
@@ -219,7 +221,7 @@ export function CameraCapture({
       const file = new File([blob], `movah-foto-${Date.now()}.jpg`, { type: "image/jpeg" });
       stopTracks();
       setReview({ file, url: URL.createObjectURL(file) });
-    }, "image/jpeg", 0.9);
+    }, "image/jpeg", 0.85);
   }
 
   function stopRecording(discard = false) {
@@ -240,11 +242,22 @@ export function CameraCapture({
     }
     try {
       const mimeType = pickVideoMimeType();
-      const recorder = new MediaRecorder(stream, {
-        ...(mimeType ? { mimeType } : {}),
-        videoBitsPerSecond: 2_500_000,
-        audioBitsPerSecond: 128_000,
-      });
+      // ~2,5 Mbps de vídeo + 96 kbps de áudio; se o navegador recusar as
+      // opções, cai pra gravação padrão dele em vez de travar.
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, {
+          ...(mimeType ? { mimeType } : {}),
+          videoBitsPerSecond: 2_500_000,
+          audioBitsPerSecond: 96_000,
+        });
+      } catch {
+        try {
+          recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        } catch {
+          recorder = new MediaRecorder(stream);
+        }
+      }
       chunksRef.current = [];
       discardRef.current = false;
       recorder.ondataavailable = (event) => {

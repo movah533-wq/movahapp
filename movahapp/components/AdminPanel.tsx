@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Avatar, Empty, Loading, Modal } from "@/components/ui";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal } from "@/components/ui";
+import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
@@ -873,6 +874,8 @@ function AdminOfficialPosts({
   const [editing, setEditing] = useState<Post | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
+  const optimizeAbortRef = useRef<AbortController | null>(null);
   const [search, setSearch] = useState(globalQuery);
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "scheduled" | "ended">("all");
   // Sincroniza o filtro local com a busca global do topo do Admin.
@@ -948,11 +951,21 @@ function AdminOfficialPosts({
     };
   }
 
-  async function uploadMedia(postId: string, startPosition: number) {
+  async function uploadMedia(postId: string, startPosition: number): Promise<OptimizeResult[]> {
     const supabase = getSupabase();
     const uploadedPaths: string[] = [];
+    const results: OptimizeResult[] = [];
+    const controller = new AbortController();
+    optimizeAbortRef.current = controller;
     try {
-      for (const [offset, file] of files.entries()) {
+      for (const [offset, selected] of files.entries()) {
+        const result = await optimizeMediaForUpload(selected, {
+          signal: controller.signal,
+          onProgress: setOptimizing,
+        });
+        setOptimizing(null);
+        results.push(result);
+        const file = result.file;
         const path = `${me.id}/${postId}/${safeFileName(file.name)}`;
         const { error: uploadError } = await supabase.storage
           .from("post-media")
@@ -970,7 +983,10 @@ function AdminOfficialPosts({
     } catch (err) {
       if (uploadedPaths.length) await supabase.storage.from("post-media").remove(uploadedPaths);
       throw err;
+    } finally {
+      setOptimizing(null);
     }
+    return results;
   }
 
   async function save(event: FormEvent) {
@@ -995,15 +1011,16 @@ function AdminOfficialPosts({
       if (editing) {
         const { error } = await supabase.from("posts").update(payload()).eq("id", editing.id);
         if (error) throw error;
+        let results: OptimizeResult[] = [];
         if (files.length) {
           const nextPosition = Math.max(-1, ...(editing.media ?? []).map((media) => media.position)) + 1;
-          await uploadMedia(editing.id, nextPosition);
+          results = await uploadMedia(editing.id, nextPosition);
         }
         await logAdminAction(me.id, "update_official_post", "post", editing.id, {
           post_type: editing.post_type,
           added_media: files.length,
         });
-        onNotice("Publicação oficial atualizada.");
+        onNotice(withOptimizationNotice("Publicação oficial atualizada.", results));
       } else {
         const { data: post, error } = await supabase.from("posts").insert({
           ...payload(),
@@ -1011,8 +1028,9 @@ function AdminOfficialPosts({
           post_type: form.post_type,
         }).select("*").single();
         if (error) throw error;
+        let results: OptimizeResult[] = [];
         try {
-          await uploadMedia(post.id, 0);
+          results = await uploadMedia(post.id, 0);
         } catch (err) {
           await supabase.from("posts").delete().eq("id", post.id);
           throw err;
@@ -1023,7 +1041,7 @@ function AdminOfficialPosts({
           cta_program_id: payload().cta_program_id,
           cta_product_id: payload().cta_product_id,
         });
-        onNotice("Publicação oficial criada. Ela aparece para todos durante o período ativo.");
+        onNotice(withOptimizationNotice("Publicação oficial criada. Ela aparece para todos durante o período ativo.", results));
       }
       startEdit(undefined);
       await reload();
@@ -1181,8 +1199,15 @@ function AdminOfficialPosts({
               Permitir comentários
             </label>
           </div>
+          {optimizing && (
+            <MediaOptimizeProgress
+              percent={optimizing.percent}
+              label={optimizing.label}
+              onCancel={() => optimizeAbortRef.current?.abort()}
+            />
+          )}
           <div className="row">
-            <button className="btn" disabled={busy}>{busy ? "Salvando..." : editing ? "Salvar oficial" : "Publicar para todos"}</button>
+            <button className="btn" disabled={busy}>{optimizing ? "Otimizando..." : busy ? "Salvando..." : editing ? "Salvar oficial" : "Publicar para todos"}</button>
             {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
           </div>
         </form>
@@ -2179,9 +2204,12 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         if (error) throw error;
         programId = data.id;
       }
+      const results: OptimizeResult[] = [];
       if (cover && programId) {
-        const path = `${programId}/cover/${safeFileName(cover.name)}`;
-        const { error: uploadError } = await supabase.storage.from("program-media").upload(path, cover, { contentType: cover.type });
+        const result = await optimizeMediaForUpload(cover);
+        results.push(result);
+        const path = `${programId}/cover/${safeFileName(result.file.name)}`;
+        const { error: uploadError } = await supabase.storage.from("program-media").upload(path, result.file, { contentType: result.file.type });
         if (uploadError) throw uploadError;
         const { error } = await supabase.from("training_programs").update({ cover_path: path }).eq("id", programId);
         if (error) throw error;
@@ -2194,7 +2222,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
           cover_updated: Boolean(cover),
         });
       }
-      onNotice(editing ? "Programa atualizado." : "Programa criado. Adicione módulos e aulas antes de publicar.");
+      onNotice(withOptimizationNotice(editing ? "Programa atualizado." : "Programa criado. Adicione módulos e aulas antes de publicar.", results));
       startEdit(undefined);
       await reload();
     } catch (err) {
@@ -2293,6 +2321,8 @@ function AdminProgramContent({
   const [video, setVideo] = useState<File | null>(null);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
+  const optimizeAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
     const supabase = getSupabase();
@@ -2496,16 +2526,27 @@ function AdminProgramContent({
 
       let videoPath = existingContent?.video_path ?? null;
       let attachmentPath = existingContent?.attachment_path ?? null;
+      const results: OptimizeResult[] = [];
       if (video) {
-        videoPath = `${program.id}/lessons/${lessonId}/${safeFileName(video.name)}`;
+        const controller = new AbortController();
+        optimizeAbortRef.current = controller;
+        const result = await optimizeMediaForUpload(video, {
+          signal: controller.signal,
+          onProgress: setOptimizing,
+        });
+        setOptimizing(null);
+        results.push(result);
+        videoPath = `${program.id}/lessons/${lessonId}/${safeFileName(result.file.name)}`;
         const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(videoPath, video, { contentType: video.type });
+          .from("program-media").upload(videoPath, result.file, { contentType: result.file.type });
         if (uploadError) throw uploadError;
       }
       if (attachment) {
-        attachmentPath = `${program.id}/lessons/${lessonId}/${safeFileName(attachment.name)}`;
+        const result = await optimizeMediaForUpload(attachment);
+        results.push(result);
+        attachmentPath = `${program.id}/lessons/${lessonId}/${safeFileName(result.file.name)}`;
         const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(attachmentPath, attachment, { contentType: attachment.type });
+          .from("program-media").upload(attachmentPath, result.file, { contentType: result.file.type });
         if (uploadError) throw uploadError;
       }
 
@@ -2525,12 +2566,13 @@ function AdminProgramContent({
         program.id,
         { lesson_id: lessonId, module_id: lesson.module_id, title: lesson.title.trim() },
       );
-      onNotice(editingLesson ? "Aula atualizada." : "Aula adicionada.");
+      onNotice(withOptimizationNotice(editingLesson ? "Aula atualizada." : "Aula adicionada.", results));
       resetLessonForm(lesson.module_id);
       await load();
     } catch (err) {
       onError(errorMessage(err));
     } finally {
+      setOptimizing(null);
       setBusy(false);
     }
   }
@@ -2670,8 +2712,15 @@ function AdminProgramContent({
               <input type="checkbox" checked={lesson.is_preview} onChange={(e) => setLesson({ ...lesson, is_preview: e.target.checked })} />
               Prévia gratuita (visível sem matrícula)
             </label>
+            {optimizing && (
+              <MediaOptimizeProgress
+                percent={optimizing.percent}
+                label={optimizing.label}
+                onCancel={() => optimizeAbortRef.current?.abort()}
+              />
+            )}
             <div className="row">
-              <button className="btn" disabled={busy}>{busy ? "Salvando aula..." : editingLesson ? "Salvar aula" : "Adicionar aula"}</button>
+              <button className="btn" disabled={busy}>{optimizing ? "Otimizando vídeo..." : busy ? "Salvando aula..." : editingLesson ? "Salvar aula" : "Adicionar aula"}</button>
               {editingLesson && <button type="button" className="btn secondary" onClick={() => resetLessonForm(lesson.module_id)}>Cancelar edição</button>}
             </div>
           </form>
@@ -2832,9 +2881,12 @@ function AdminProducts({
         if (error) throw error;
         productId = data.id;
       }
+      const results: OptimizeResult[] = [];
       if (image && productId) {
-        const path = `${productId}/${safeFileName(image.name)}`;
-        const { error: uploadError } = await supabase.storage.from("product-media").upload(path, image, { contentType: image.type });
+        const result = await optimizeMediaForUpload(image);
+        results.push(result);
+        const path = `${productId}/${safeFileName(result.file.name)}`;
+        const { error: uploadError } = await supabase.storage.from("product-media").upload(path, result.file, { contentType: result.file.type });
         if (uploadError) throw uploadError;
         const nextPosition = Math.max(-1, ...(editing?.images ?? []).map((item) => item.position)) + 1;
         const { error } = await supabase.from("product_images").insert({
@@ -2854,7 +2906,7 @@ function AdminProducts({
           image_added: Boolean(image),
         });
       }
-      onNotice(editing ? "Produto atualizado." : "Produto criado.");
+      onNotice(withOptimizationNotice(editing ? "Produto atualizado." : "Produto criado.", results));
       startEdit(undefined);
       await reload();
     } catch (err) {

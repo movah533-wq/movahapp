@@ -9,7 +9,8 @@ import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/Media
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, Empty, Loading, Modal, PasswordField } from "@/components/ui";
+import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, PasswordField } from "@/components/ui";
+import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
   getProfile,
@@ -787,6 +788,8 @@ function CreateView({
   const [allowComments, setAllowComments] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
+  const optimizeAbortRef = useRef<AbortController | null>(null);
   const [cameraHidden, setCameraHidden] = useState(false);
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const deviceRef = useRef<HTMLInputElement | null>(null);
@@ -850,8 +853,20 @@ function CreateView({
     setBusy(true);
     const supabase = getSupabase();
     try {
+      // Comprime no aparelho antes de subir (foto e vídeo grande da galeria).
+      const controller = new AbortController();
+      optimizeAbortRef.current = controller;
+      const results: OptimizeResult[] = [];
+      for (const file of files) {
+        results.push(await optimizeMediaForUpload(file, {
+          signal: controller.signal,
+          onProgress: setOptimizing,
+        }));
+      }
+      setOptimizing(null);
+      const uploadFiles = results.map((result) => result.file);
       if (mode === "story") {
-        const file = files[0];
+        const file = uploadFiles[0];
         const storyId = crypto.randomUUID();
         const path = `${me.id}/${storyId}/${safeFileName(file.name)}`;
         const { error: uploadError } = await supabase.storage.from("story-media").upload(path, file, { contentType: file.type });
@@ -867,7 +882,7 @@ function CreateView({
           await supabase.storage.from("story-media").remove([path]);
           throw error;
         }
-        await onDone("Story publicado por 24 horas.");
+        await onDone(withOptimizationNotice("Story publicado por 24 horas.", results));
         return;
       }
 
@@ -882,7 +897,7 @@ function CreateView({
 
       const uploadedPaths: string[] = [];
       try {
-        for (const [position, file] of files.entries()) {
+        for (const [position, file] of uploadFiles.entries()) {
           const path = `${me.id}/${post.id}/${safeFileName(file.name)}`;
           const { error: uploadError } = await supabase.storage.from("post-media").upload(path, file, { contentType: file.type });
           if (uploadError) throw uploadError;
@@ -900,10 +915,11 @@ function CreateView({
         await supabase.from("posts").delete().eq("id", post.id);
         throw err;
       }
-      await onDone(mode === "reel" ? "Vídeo curto publicado." : "Publicação criada.");
+      await onDone(withOptimizationNotice(mode === "reel" ? "Vídeo curto publicado." : "Publicação criada.", results));
     } catch (err) {
       onError(errorMessage(err));
     } finally {
+      setOptimizing(null);
       setBusy(false);
     }
   }
@@ -1051,8 +1067,15 @@ function CreateView({
           </div>
 
           <footer className="create-details-foot">
+            {optimizing && (
+              <MediaOptimizeProgress
+                percent={optimizing.percent}
+                label={optimizing.label}
+                onCancel={() => optimizeAbortRef.current?.abort()}
+              />
+            )}
             <button type="submit" className="btn create-publish-btn" disabled={busy}>
-              {busy ? "Publicando…" : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
+              {optimizing ? "Otimizando…" : busy ? "Publicando…" : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
             </button>
           </footer>
         </form>
@@ -1316,10 +1339,13 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
     const supabase = getSupabase();
     const entryId = crypto.randomUUID();
     let photoPath: string | null = null;
+    const results: OptimizeResult[] = [];
     try {
       if (photo) {
-        photoPath = `${me.id}/${entryId}/${safeFileName(photo.name)}`;
-        const { error: uploadError } = await supabase.storage.from("evolution-media").upload(photoPath, photo, { contentType: photo.type });
+        const result = await optimizeMediaForUpload(photo, { maxDimension: 1600, quality: 0.88 });
+        results.push(result);
+        photoPath = `${me.id}/${entryId}/${safeFileName(result.file.name)}`;
+        const { error: uploadError } = await supabase.storage.from("evolution-media").upload(photoPath, result.file, { contentType: result.file.type });
         if (uploadError) throw uploadError;
       }
       const measurements: Record<string, number> = {};
@@ -1346,7 +1372,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
       if (error) throw error;
       setPhoto(null);
       setForm((current) => ({ ...current, title: "", notes: "", weight_kg: "", body_fat_percent: "", waist_cm: "", chest_cm: "", arm_cm: "", thigh_cm: "", visibility: "private" }));
-      onNotice(form.visibility === "private" ? "Registro de evolução salvo de forma privada." : "Registro de evolução salvo e compartilhado conforme sua escolha.");
+      onNotice(withOptimizationNotice(form.visibility === "private" ? "Registro de evolução salvo de forma privada." : "Registro de evolução salvo e compartilhado conforme sua escolha.", results));
       await load();
     } catch (err) {
       if (photoPath) await supabase.storage.from("evolution-media").remove([photoPath]);
@@ -2472,6 +2498,8 @@ function MessagesView({
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [body, setBody] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
+  const optimizeAbortRef = useRef<AbortController | null>(null);
   const attachmentFiles = useMemo(() => file ? [file] : [], [file]);
   const [search, setSearch] = useState("");
   const [loadingList, setLoadingList] = useState(true);
@@ -2638,9 +2666,20 @@ function MessagesView({
     const supabase = getSupabase();
     let mediaPath: string | null = null;
     const text = body.trim();
-    const attachment = file;
+    const selectedFile = file;
+    let attachment = selectedFile;
+    const results: OptimizeResult[] = [];
     try {
-      if (attachment) {
+      if (selectedFile) {
+        const controller = new AbortController();
+        optimizeAbortRef.current = controller;
+        const result = await optimizeMediaForUpload(selectedFile, {
+          signal: controller.signal,
+          onProgress: setOptimizing,
+        });
+        setOptimizing(null);
+        results.push(result);
+        attachment = result.file;
         mediaPath = `${selectedId}/${me.id}/${safeFileName(attachment.name)}`;
         const { error: uploadError } = await supabase.storage
           .from("message-media")
@@ -2663,6 +2702,8 @@ function MessagesView({
       if (error) throw error;
       setBody("");
       setFile(null);
+      const optimizationNotice = withOptimizationNotice("", results).trim();
+      if (optimizationNotice) onNotice(optimizationNotice);
       forceScrollRef.current = true;
       await loadSelectedMessages(selectedId, true);
       await loadConversationsList();
@@ -2672,6 +2713,7 @@ function MessagesView({
       setLocalError(errorMessage(err));
       onError(errorMessage(err));
     } finally {
+      setOptimizing(null);
       setBusy(false);
     }
   }
@@ -2939,6 +2981,13 @@ function MessagesView({
         </div>
 
         <form className="chat-form" onSubmit={sendMessage}>
+          {optimizing && (
+            <MediaOptimizeProgress
+              percent={optimizing.percent}
+              label={optimizing.label}
+              onCancel={() => optimizeAbortRef.current?.abort()}
+            />
+          )}
           <div className="chat-composer">
           <MediaPicker
             label="Anexar"
@@ -3238,10 +3287,13 @@ function SettingsView({
     setBusy(true);
     const supabase = getSupabase();
     let avatarPath = me.avatar_path;
+    const results: OptimizeResult[] = [];
     try {
       if (avatar) {
-        avatarPath = `${me.id}/${safeFileName(avatar.name)}`;
-        const { error: uploadError } = await supabase.storage.from("avatars").upload(avatarPath, avatar, { contentType: avatar.type });
+        const result = await optimizeMediaForUpload(avatar, { maxDimension: 800, quality: 0.85 });
+        results.push(result);
+        avatarPath = `${me.id}/${safeFileName(result.file.name)}`;
+        const { error: uploadError } = await supabase.storage.from("avatars").upload(avatarPath, result.file, { contentType: result.file.type });
         if (uploadError) throw uploadError;
       }
       const { data, error } = await supabase.from("profiles").update({
@@ -3262,7 +3314,7 @@ function SettingsView({
       const updated = (await hydrateProfiles([data as Profile]))[0];
       onProfileUpdated(updated);
       setAvatar(null);
-      onNotice("Perfil e configurações atualizados.");
+      onNotice(withOptimizationNotice("Perfil e configurações atualizados.", results));
     } catch (err) {
       if (avatar && avatarPath && avatarPath !== me.avatar_path) {
         await supabase.storage.from("avatars").remove([avatarPath]);

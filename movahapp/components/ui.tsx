@@ -56,6 +56,38 @@ export function Modal({
   );
 }
 
+/** Progresso da otimização de vídeo no aparelho, com cancelar (envia o original). */
+export function MediaOptimizeProgress({
+  percent,
+  label,
+  onCancel,
+}: {
+  percent: number;
+  label: string;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="media-optimize" role="status" aria-live="polite">
+      <div className="media-optimize-row">
+        <span>{label}</span>
+        <button type="button" className="btn secondary small" onClick={onCancel}>
+          Cancelar e enviar original
+        </button>
+      </div>
+      <div
+        className="media-optimize-track"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={label}
+      >
+        <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
+      </div>
+    </div>
+  );
+}
+
 export function Loading({ text = "Carregando..." }: { text?: string }) {
   return <section className="card empty">{text}</section>;
 }
