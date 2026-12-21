@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
+import { DownloadAppButton } from "@/components/InstallApp";
 import { PasswordField } from "@/components/ui";
 import { PASSWORD_RULE, authErrorMessage, loginUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -133,6 +134,7 @@ export default function CadastroPage() {
   return <main className="auth-wrap"><section className="card auth-card">
     <MovahLogo className="brand-logo" />
     <p className="tagline">Crie sua conta e comece a registrar sua evolução.</p>
+    <DownloadAppButton />
     {next !== "/" && next !== "/admin" && <div className="notice">Crie sua conta para ver o conteúdo que compartilharam com você.</div>}
     <GoogleAuthButton label="Cadastrar com Google" />
     <p className="muted small">A Movah é somente para maiores de 18 anos. Quem entra com Google confirma a maioridade e aceita os documentos na tela seguinte.</p>

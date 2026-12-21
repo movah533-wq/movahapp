@@ -4916,3 +4916,163 @@ button.health-tool-card:active { transform: scale(.99); }
     backdrop-filter: none;
   }
 }
+
+/* Página pública de instalação (/instalar) e botão de baixar no login/cadastro. */
+.auth-download { margin: -.35rem 0 1.05rem; display: grid; gap: .45rem; }
+.auth-download-btn {
+  width: 100%; min-height: 56px; font-size: 1rem;
+  border: 1px solid rgba(217,70,239,.65) !important;
+  background: linear-gradient(135deg, rgba(124,58,237,.28), rgba(217,70,239,.18) 52%, rgba(249,115,22,.2)) !important;
+  box-shadow: 0 12px 32px rgba(217,70,239,.18);
+}
+.auth-download-message { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.45; text-align: center; }
+
+.install-wrap {
+  position: relative; overflow: clip; isolation: isolate;
+  width: min(1120px, 100%); margin: 0 auto;
+  min-height: 100dvh;
+  padding: calc(env(safe-area-inset-top, 0px) + 1.4rem) clamp(1rem, 4vw, 2.5rem)
+    calc(env(safe-area-inset-bottom, 0px) + 1.6rem);
+  display: grid; align-content: start; gap: clamp(1.4rem, 4vw, 2.6rem);
+}
+.install-glow { position: absolute; z-index: -1; border-radius: 50%; filter: blur(70px); opacity: .5; pointer-events: none; }
+.install-glow-one { width: 26rem; height: 26rem; left: -10rem; top: -8rem; background: #7c00ff; }
+.install-glow-two { width: 22rem; height: 22rem; right: -9rem; top: 16rem; background: #ff6a00; opacity: .32; }
+.install-hero {
+  display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(260px, .72fr);
+  gap: clamp(1.6rem, 5vw, 4rem); align-items: center;
+  padding-top: clamp(.4rem, 3vh, 2rem);
+}
+.install-copy { min-width: 0; display: grid; justify-items: start; gap: 1rem; }
+.install-logo { width: min(300px, 82vw); height: auto; display: block; }
+.install-eyebrow {
+  margin: 0; color: #fdba74; font-size: .8rem; font-weight: 950;
+  letter-spacing: .14em; text-transform: uppercase;
+}
+.install-copy h1 {
+  margin: 0; max-width: 12ch;
+  font-size: clamp(2.25rem, 6vw, 4.35rem); line-height: 1.02; letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+}
+.install-lead { margin: 0; max-width: 38rem; color: var(--muted); font-size: clamp(1rem, 2.4vw, 1.18rem); line-height: 1.65; }
+.install-features {
+  list-style: none; margin: .25rem 0 0; padding: 0;
+  display: flex; flex-wrap: wrap; gap: .55rem;
+}
+.install-features li {
+  display: inline-flex; align-items: center; gap: .5rem;
+  padding: .62rem .8rem; border: 1px solid var(--line); border-radius: 999px;
+  background: rgba(13,5,24,.72); color: var(--muted); font-size: .92rem;
+}
+.install-features svg { color: #f0abfc; flex: 0 0 auto; }
+.install-features strong { color: var(--text); }
+.install-actions { width: 100%; display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .35rem; }
+.install-main-btn, .install-secondary-btn { min-height: 60px; padding-inline: 1.45rem; font-size: 1.05rem; }
+.install-main-btn { flex: 1 1 240px; box-shadow: 0 18px 42px rgba(217,70,239,.28); }
+.install-secondary-btn { flex: 0 1 auto; }
+.install-ready {
+  width: 100%; margin: 0; display: flex; align-items: center; gap: .55rem;
+  color: #f3e8ff; font-weight: 850; font-size: 1.05rem;
+}
+.install-ready svg { color: #fdba74; }
+.install-message { margin: 0; color: #f3e8ff; line-height: 1.55; }
+.install-share-link {
+  border: 0; background: transparent; color: var(--muted); padding: .35rem 0;
+  display: inline-flex; align-items: center; gap: .45rem; font-weight: 800;
+}
+.install-share-link:hover { color: var(--text); }
+
+.install-phone {
+  justify-self: center; width: min(318px, 78vw); aspect-ratio: 9 / 18.4;
+  border: 1px solid rgba(216,180,254,.34); border-radius: 44px; padding: .72rem;
+  background: linear-gradient(160deg, #2a0a45, #07030d 58%, #2a1005);
+  box-shadow: 0 34px 90px rgba(0,0,0,.55), 0 0 0 8px rgba(255,255,255,.025);
+  transform: rotate(2deg);
+}
+.install-phone-notch { width: 34%; height: .42rem; margin: .15rem auto .7rem; border-radius: 999px; background: rgba(255,255,255,.18); }
+.install-phone-screen {
+  height: calc(100% - 1.3rem); border-radius: 34px; overflow: hidden;
+  display: grid; justify-items: center; align-content: center; gap: .8rem; padding: 1.4rem;
+  background:
+    radial-gradient(circle at 18% 8%, rgba(124,0,255,.55), transparent 12rem),
+    radial-gradient(circle at 92% 88%, rgba(255,106,0,.42), transparent 11rem),
+    linear-gradient(180deg, #160a26, #050308);
+  text-align: center;
+}
+.install-phone-icon { width: 44%; aspect-ratio: 1; border-radius: 26%; box-shadow: 0 20px 48px rgba(0,0,0,.45); }
+.install-phone-screen strong { font-size: 2rem; letter-spacing: -.045em; line-height: 1; }
+.install-phone-line { width: 72%; height: .62rem; border-radius: 999px; background: rgba(255,255,255,.16); }
+.install-phone-line.wide { width: 88%; }
+.install-phone-button {
+  width: 88%; margin-top: .55rem; padding: .82rem 1rem; border-radius: 999px;
+  background: linear-gradient(135deg, #7c3aed, #d946ef 48%, #f97316);
+  font-weight: 900;
+}
+.install-phone-dots { display: flex; gap: .45rem; margin-top: .4rem; }
+.install-phone-dots i { width: .55rem; height: .55rem; border-radius: 50%; background: rgba(255,255,255,.28); }
+.install-phone-dots i:first-child { background: #f97316; }
+
+.install-guide { padding: clamp(1.1rem, 3.5vw, 1.7rem); scroll-margin-top: 1rem; background: rgba(13,5,24,.86); }
+.install-guide-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  flex-wrap: wrap; gap: 1rem; margin-bottom: 1.15rem;
+}
+.install-guide-head h2 { margin: .3rem 0 0; font-size: clamp(1.45rem, 4vw, 2rem); letter-spacing: -.03em; }
+.install-guide-tabs {
+  display: inline-flex; gap: .3rem; padding: .3rem;
+  border: 1px solid var(--line); border-radius: 999px; background: #07030d;
+}
+.install-guide-tabs button {
+  border: 0; border-radius: 999px; padding: .58rem 1rem; min-height: 44px;
+  background: transparent; color: var(--muted); font: inherit; font-weight: 900; cursor: pointer;
+}
+.install-guide-tabs button.active {
+  background: linear-gradient(135deg, #7c3aed, #d946ef 52%, #f97316); color: #fff;
+}
+.install-browser-note { margin: 0 0 1rem; }
+.install-steps {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: .8rem;
+}
+.install-step {
+  min-width: 0; display: flex; align-items: flex-start; gap: .75rem;
+  padding: 1rem; border: 1px solid rgba(216,180,254,.16); border-radius: 18px;
+  background: #0d0518;
+}
+.install-step-number {
+  flex: 0 0 auto; width: 1.65rem; height: 1.65rem; display: grid; place-items: center;
+  border-radius: 50%; background: linear-gradient(135deg, #d946ef, #f97316);
+  color: #fff; font-size: .86rem; font-weight: 950;
+}
+.install-step-icon {
+  flex: 0 0 auto; width: 2.8rem; height: 2.8rem; display: grid; place-items: center;
+  border-radius: 14px; background: rgba(168,85,247,.15); color: #f0abfc;
+}
+.install-step-text { min-width: 0; display: grid; gap: .28rem; line-height: 1.5; }
+.install-step-text strong { overflow-wrap: anywhere; }
+.install-step-text span { color: var(--muted); font-size: .94rem; overflow-wrap: anywhere; }
+.install-guide-ready { margin: 0; color: var(--muted); line-height: 1.65; }
+.install-footer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: .8rem 1.4rem; padding-top: .4rem; color: var(--muted); font-size: .92rem;
+}
+.install-footer nav a:hover { color: var(--text); }
+
+@media (max-width: 760px) {
+  .install-hero { grid-template-columns: minmax(0, 1fr); }
+  .install-copy { justify-items: stretch; }
+  .install-logo { width: min(270px, 80vw); }
+  .install-copy h1 { max-width: 13ch; }
+  .install-phone { width: min(238px, 68vw); transform: none; }
+  .install-main-btn, .install-secondary-btn { flex: 1 1 100%; width: 100%; }
+  .install-guide-head { display: grid; }
+  .install-guide-tabs { width: 100%; }
+  .install-guide-tabs button { flex: 1; }
+  .install-footer { display: grid; justify-items: start; }
+}
+@media (max-width: 430px) {
+  .install-wrap { padding-inline: .95rem; }
+  .install-features li { font-size: .88rem; padding: .55rem .68rem; }
+  .install-step { padding: .85rem; gap: .62rem; }
+  .install-step-icon { width: 2.45rem; height: 2.45rem; border-radius: 12px; }
+}

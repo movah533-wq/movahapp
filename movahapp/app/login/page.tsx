@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
+import { DownloadAppButton } from "@/components/InstallApp";
 import { PasswordField } from "@/components/ui";
 import { authErrorMessage, cadastroUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -52,6 +53,7 @@ export default function LoginPage() {
   return <main className="auth-wrap"><section className="card auth-card">
     <MovahLogo className="brand-logo" />
     <p className="tagline">Sua jornada fitness, sua comunidade, sua evolução.</p>
+    <DownloadAppButton />
     {deletedNotice && <div className="success">Sua conta foi excluída. Obrigado por ter feito parte da Movah.</div>}
     {next !== "/" && next !== "/admin" && <div className="notice">Entre para ver o conteúdo que compartilharam com você.</div>}
     <GoogleAuthButton label="Continuar com Google" />
