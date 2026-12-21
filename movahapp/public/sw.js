@@ -3,7 +3,7 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v14";
+const VERSION = "movah-shell-v16";
 const SHELL = ["/", "/login", "/instalar", "/manifest.webmanifest", "/movah-icon-192-v2.png", "/movah-icon-v2.png"];
 
 self.addEventListener("install", (event) => {
@@ -83,26 +83,32 @@ self.addEventListener("fetch", (event) => {
    Se a pessoa já está com aquela conversa aberta na frente, não mostra:
    o som interno já tocou e o aviso do sistema só duplicaria. */
 function viewingConversation(clients, conversationId) {
-  if (!conversationId) return Promise.resolve(false);
+  if (!conversationId && !clients.length) return Promise.resolve({ viewing: false, foreground: false });
   return Promise.all(
     clients.map(
       (client) =>
         new Promise((resolve) => {
           const channel = new MessageChannel();
-          const timer = setTimeout(() => resolve(false), 350);
+          const timer = setTimeout(() => resolve({ viewing: false, foreground: false }), 350);
           channel.port1.onmessage = (event) => {
             clearTimeout(timer);
-            resolve(Boolean(event.data && event.data.viewing));
+            resolve({
+              viewing: Boolean(event.data && event.data.viewing),
+              foreground: Boolean(event.data && event.data.foreground),
+            });
           };
           try {
             client.postMessage({ type: "MOVAH_PUSH_CHECK", conversationId }, [channel.port2]);
           } catch {
             clearTimeout(timer);
-            resolve(false);
+            resolve({ viewing: false, foreground: false });
           }
         }),
     ),
-  ).then((answers) => answers.some(Boolean));
+  ).then((answers) => ({
+    viewing: answers.some((answer) => answer.viewing),
+    foreground: answers.some((answer) => answer.foreground),
+  }));
 }
 
 self.addEventListener("push", (event) => {
@@ -121,7 +127,7 @@ self.addEventListener("push", (event) => {
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((clients) => viewingConversation(clients, payload.conversationId))
-      .then((alreadyViewing) => {
+      .then(({ viewing: alreadyViewing, foreground }) => {
         if (alreadyViewing) return undefined;
         return self.registration.showNotification(title, {
           body,
@@ -134,10 +140,11 @@ self.addEventListener("push", (event) => {
           // que toca de novo a cada mensagem nova (renotify).
           tag,
           renotify: true,
-          // Som e vibração sempre: silent nunca, pra tocar com a tela
-          // bloqueada. O volume final é o do aparelho.
-          silent: false,
-          vibrate: [180, 80, 180],
+          // Com o app aberto na frente, o som interno já tocou: o
+          // aviso entra mudo pra não duplicar. Fechado/bloqueado,
+          // som e vibração sempre. O volume final é o do aparelho.
+          silent: foreground,
+          vibrate: foreground ? [] : [180, 80, 180],
           timestamp: Date.now(),
           data: { url },
         });

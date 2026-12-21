@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
 import { Icon } from "@/components/icons";
+import { isInstalledApp } from "@/lib/auth";
+import { claimPushSubscription } from "@/lib/push";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -19,11 +21,7 @@ const VAPID_PUBLIC_KEY =
   "BOiUMqz2qZFI-ehOOhWrS5bk9IXgqNWwyMjc_ii_io8uYGf9nAjgQydIJkYtqK_mSpztbDVV3xj_m3EO3ORnrd8";
 
 function isStandalone(): boolean {
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    window.matchMedia("(display-mode: fullscreen)").matches ||
-    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
-  );
+  return isInstalledApp();
 }
 
 function isIos(): boolean {
@@ -70,6 +68,26 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
       let refreshing = false;
       const hadController = Boolean(navigator.serviceWorker.controller);
+      // Não recarrega no meio de uma digitação: se a pessoa está
+      // escrevendo (campo focado ou tecla recente), espera ela parar
+      // ou sair do campo — versão nova não vale perder texto.
+      let lastTypingAt = 0;
+      const onTyping = () => { lastTypingAt = Date.now(); };
+      document.addEventListener("input", onTyping, true);
+      const isTyping = () => {
+        const active = document.activeElement as HTMLElement | null;
+        const editable = Boolean(active && (
+          active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable
+        ));
+        return editable && Date.now() - lastTypingAt < 8000;
+      };
+      const reloadWhenCalm = () => {
+        if (isTyping() && document.visibilityState === "visible") {
+          window.setTimeout(reloadWhenCalm, 4000);
+          return;
+        }
+        window.location.reload();
+      };
       const onControllerChange = () => {
         // Versão nova assumiu: recarrega uma vez pra pegar tudo novo
         // (mostra só o carregamento do M, nunca a abertura). Na
@@ -80,7 +98,7 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
           window.sessionStorage.setItem("movah-sw-reloaded", "1");
         } catch { /* segue sem a marca */ }
         refreshing = true;
-        window.location.reload();
+        reloadWhenCalm();
       };
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
       // Antes de mostrar o aviso push, o service worker pergunta se a
@@ -90,7 +108,12 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
         if (!event.data || event.data.type !== "MOVAH_PUSH_CHECK") return;
         const w = window as unknown as { __movahViewingConversation?: () => string | null };
         const viewing = w.__movahViewingConversation?.() ?? null;
-        event.ports[0]?.postMessage({ viewing: viewing !== null && viewing === event.data.conversationId });
+        event.ports[0]?.postMessage({
+          viewing: viewing !== null && viewing === event.data.conversationId,
+          // App aberto na frente: o som interno já toca; o aviso do
+          // sistema entra mudo pra não duplicar o som.
+          foreground: document.visibilityState === "visible" && document.hasFocus(),
+        });
       };
       navigator.serviceWorker.addEventListener("message", onSwMessage);
       navigator.serviceWorker
@@ -117,6 +140,7 @@ export default function PwaSetup({ onNotice, hideInstallCard = false }: { onNoti
         })
         .catch(() => undefined);
       return () => {
+        document.removeEventListener("input", onTyping, true);
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
       };
@@ -246,19 +270,8 @@ function pushSupported(): boolean {
 }
 
 async function saveSubscription(meId: string, subscription: PushSubscription): Promise<void> {
-  const json = subscription.toJSON();
-  const { error } = await getSupabase().from("push_subscriptions").upsert(
-    {
-      user_id: meId,
-      endpoint: subscription.endpoint,
-      p256dh: json.keys?.p256dh ?? "",
-      auth_key: json.keys?.auth ?? "",
-      user_agent: window.navigator.userAgent.slice(0, 500),
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "endpoint" },
-  );
-  if (error) throw error;
+  // Claim: o endpoint passa a ser desta conta (sai da anterior).
+  await claimPushSubscription(meId, subscription);
 }
 
 function usePushState(meId: string) {
@@ -281,10 +294,15 @@ function usePushState(meId: string) {
         const registration = await navigator.serviceWorker.ready;
         const subscription = await registration.pushManager.getSubscription();
         if (subscription && Notification.permission === "granted") {
-          // Re-sincroniza: se o aparelho trocou o endereço de aviso,
-          // o banco fica com o atual em vez de um morto.
-          await saveSubscription(meId, subscription).catch(() => undefined);
-          if (!cancelled) setState("on");
+          // Re-sincroniza e reivindica o endpoint pra conta atual.
+          // "Ativado" só depois de salvar de verdade: se a gravação
+          // falhar, a tela mostra desativado, nunca um falso ativado.
+          try {
+            await saveSubscription(meId, subscription);
+            if (!cancelled) setState("on");
+          } catch {
+            if (!cancelled) setState("off");
+          }
         } else if (!cancelled) {
           setState("off");
         }

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { isTopOverlay, openOverlay } from "@/lib/overlay";
 
 export type IconName =
   | "heart" | "comment" | "share" | "bookmark" | "edit" | "trash" | "more"
@@ -170,25 +171,50 @@ export function ActionMenu({
   items,
   className = "",
   align = "right",
+  onOpenChange,
 }: {
   label?: string;
   items: ActionMenuItem[];
   className?: string;
   align?: "left" | "right";
+  /** Avisa quem está atrás (ex.: story pausa com a folha aberta). */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const [dragY, setDragY] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLSpanElement>(null);
   const dragStartRef = useRef<number | null>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => { onOpenChangeRef.current = onOpenChange; }, [onOpenChange]);
 
+  // Folha aberta é camada do topo: voltar do aparelho/Esc fecha só ela,
+  // o foco entra na folha e volta pro botão que abriu.
   useEffect(() => {
     if (!open) return;
+    const trigger = triggerRef.current;
+    onOpenChangeRef.current?.(true);
+    const overlay = openOverlay(() => setOpen(false));
+    const focusTimer = window.setTimeout(() => {
+      sheetRef.current
+        ?.querySelector<HTMLElement>(".action-menu-item:not([disabled])")
+        ?.focus();
+    }, 30);
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape" && isTopOverlay(overlay.id)) {
+        event.preventDefault();
+        setOpen(false);
+      }
     }
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("keydown", onKey);
+      overlay.release();
+      onOpenChangeRef.current?.(false);
+      trigger?.focus?.();
+    };
   }, [open]);
 
   if (!items.length) return null;
@@ -260,6 +286,7 @@ export function ActionMenu({
             onClick={() => setOpen(false)}
           />
           <span
+            ref={sheetRef}
             className={`action-menu-sheet align-${align}`}
             role="menu"
             aria-label={label}

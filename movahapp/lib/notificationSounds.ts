@@ -10,6 +10,17 @@ export function notificationSoundsEnabled(): boolean {
   return window.localStorage.getItem(PREF_KEY) !== "off";
 }
 
+/**
+ * Marca que uma tela de fora vai abrir (galeria, câmera do aparelho,
+ * compartilhar, Google): a página some de cena por causa dela, não
+ * porque a pessoa fechou a Movah — o som de descida não toca aí.
+ * A camada de abertura (SplashIntro) lê esta marca.
+ */
+export function markExternalUiOpening() {
+  if (typeof window === "undefined") return;
+  (window as Window & { __movahExternalUiAt?: number }).__movahExternalUiAt = Date.now();
+}
+
 export function setNotificationSoundsEnabled(enabled: boolean) {
   window.localStorage.setItem(PREF_KEY, enabled ? "on" : "off");
 }
@@ -47,8 +58,21 @@ const PATTERNS: Record<string, Note[]> = {
 };
 const DEFAULT_PATTERN: Note[] = [[587.33, 0, 110], [880, 130, 160]];
 
-export function playNotificationSound(type: string) {
+export function playNotificationSound(type: string, dedupeKey?: string) {
   if (!unlocked || !notificationSoundsEnabled() || typeof window === "undefined") return;
+  // Várias abas abertas não tocam juntas: a primeira aba reserva o som
+  // daquele aviso (pela notificação, ou pelo tipo numa janela curta) e
+  // as outras calam. O push do sistema já é silenciado com o app na
+  // frente (service worker), então sobra um som só.
+  try {
+    const claimKey = `movah-sound-claim:${dedupeKey ?? type}`;
+    const now = Date.now();
+    const last = Number(window.localStorage.getItem(claimKey) ?? 0);
+    if (now - last < (dedupeKey ? 15000 : 1500)) return;
+    window.localStorage.setItem(claimKey, String(now));
+  } catch {
+    // Sem armazenamento: toca nesta aba mesmo.
+  }
   try {
     audioContext = audioContext ?? new window.AudioContext();
     const ctx = audioContext;

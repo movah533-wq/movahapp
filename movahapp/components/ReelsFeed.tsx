@@ -1,12 +1,15 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { getProfiles } from "@/lib/data";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadReelsPage } from "@/lib/data";
+import { countShareOnce } from "@/lib/sharePost";
+import Comments, { RichText } from "@/components/Comments";
 import { friendlyErrorMessage } from "@/lib/auth";
+import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
-import { isOfficialPostActive, type CommentRow, type Post, type Profile } from "@/lib/types";
-import { Avatar, Empty, Loading, MovahLoader } from "@/components/ui";
-import { ActionMenu, Icon, IconButton } from "@/components/icons";
+import { isOfficialPostActive, type Post, type Profile } from "@/lib/types";
+import { Avatar, ConfirmDialog, Empty, Loading } from "@/components/ui";
+import { ActionMenu, Icon } from "@/components/icons";
 
 interface Props {
   posts: Post[];
@@ -21,6 +24,14 @@ interface Props {
   onRetry: () => void;
   onOpenCta?: (post: Post) => void;
   initialPostId?: string | null;
+  /** Vídeo tocado fora da primeira página: entra na lista pra abrir certo. */
+  seedPost?: Post | null;
+  followStatusById?: Record<string, "pending" | "accepted" | null>;
+  onFollowChanged?: (profileId: string, status: "pending" | "accepted" | null) => void;
+  onEngagementChanged?: (postId: string, patch: Partial<Post>) => void;
+  onDeleted?: (postId: string) => void;
+  onHashtag?: (tag: string) => void;
+  onMention?: (username: string) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
   onLoadMore?: () => void;
@@ -28,13 +39,57 @@ interface Props {
 }
 
 
-export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenProfile, onReport, onCreate, canCreate = false, onRetry, onOpenCta, initialPostId, onNotice, onError, onLoadMore, hasMore }: Props) {
+export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpenProfile, onReport, onCreate, canCreate = false, onRetry, onOpenCta, initialPostId, seedPost, followStatusById, onFollowChanged, onEngagementChanged, onDeleted, onHashtag, onMention, onNotice, onError, onLoadMore, hasMore }: Props) {
+  const allPosts = useMemo(
+    () => (seedPost && !pagePosts.some((post) => post.id === seedPost.id)
+      ? [seedPost, ...pagePosts]
+      : pagePosts),
+    [pagePosts, seedPost],
+  );
   const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [tab, setTab] = useState<"all" | "friends">("all");
-  const posts = tab === "friends"
-    ? allPosts.filter((post) => post.author_id === me.id || post.follow_status === "accepted")
-    : allPosts;
+  // Aba Amigos: consulta própria paginada, não filtro da aba geral.
+  const [friendsPosts, setFriendsPosts] = useState<Post[] | null>(null);
+  const [friendsCursor, setFriendsCursor] = useState<string | null>(null);
+  const [friendsHasMore, setFriendsHasMore] = useState(false);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [friendsError, setFriendsError] = useState("");
+  const friendsLoadingRef = useRef(false);
+  const posts = useMemo(
+    () => (tab === "friends" ? (friendsPosts ?? []) : allPosts),
+    [tab, friendsPosts, allPosts],
+  );
+
+  const loadFriends = useCallback(async (cursor: string | null) => {
+    if (friendsLoadingRef.current) return;
+    friendsLoadingRef.current = true;
+    setFriendsLoading(true);
+    setFriendsError("");
+    try {
+      const page = await loadReelsPage(me.id, cursor, 10, false, true);
+      setFriendsPosts((current) => {
+        if (!cursor) return page.items;
+        const seen = new Set((current ?? []).map((post) => post.id));
+        return [...(current ?? []), ...page.items.filter((post) => !seen.has(post.id))];
+      });
+      setFriendsCursor(page.nextCursor);
+      setFriendsHasMore(page.hasMore);
+    } catch {
+      setFriendsError("Não foi possível carregar os vídeos de quem você segue agora.");
+    } finally {
+      friendsLoadingRef.current = false;
+      setFriendsLoading(false);
+    }
+  }, [me.id]);
+
+  function switchTab(next: "all" | "friends") {
+    setTab(next);
+    setActiveIndex(0);
+    setManualPaused(false);
+    requestAnimationFrame(() => containerRef.current?.scrollTo({ top: 0 }));
+    if (next === "friends" && friendsPosts === null) void loadFriends(null);
+  }
   const [muted, setMuted] = useState(true);
   const [manualPaused, setManualPaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -50,8 +105,16 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
     return () => query.removeEventListener("change", update);
   }, []);
 
+  // Rola pro vídeo tocado uma vez só: paginar (posts cresce) não pode
+  // puxar a pessoa de volta pro vídeo inicial.
+  const initialScrolledRef = useRef<string | null>(null);
   useEffect(() => {
-    const index = Math.max(0, posts.findIndex((post) => post.id === initialPostId));
+    if (!initialPostId || initialScrolledRef.current === initialPostId) return;
+    const index = posts.findIndex((post) => post.id === initialPostId);
+    if (index < 0) return;
+    initialScrolledRef.current = initialPostId;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setActiveIndex(index);
     requestAnimationFrame(() => {
       itemRefs.current[index]?.scrollIntoView({ block: "start" });
       if (index === 0) containerRef.current?.scrollTo({ top: 0 });
@@ -121,14 +184,20 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
     }
   }
 
-  const loadMoreAtRef = useRef(0);
+  const loadMoreAtRef = useRef("");
   useEffect(() => {
-    if (!hasMore || !onLoadMore || tab !== "all") return;
-    if (activeIndex >= posts.length - 3 && loadMoreAtRef.current !== posts.length) {
-      loadMoreAtRef.current = posts.length;
+    if (activeIndex < posts.length - 3) return;
+    const key = `${tab}:${posts.length}`;
+    if (loadMoreAtRef.current === key) return;
+    if (tab === "all" && hasMore && onLoadMore) {
+      loadMoreAtRef.current = key;
       onLoadMore();
+    } else if (tab === "friends" && friendsHasMore && !friendsLoading) {
+      loadMoreAtRef.current = key;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void loadFriends(friendsCursor);
     }
-  }, [activeIndex, hasMore, onLoadMore, posts.length, tab]);
+  }, [activeIndex, hasMore, onLoadMore, posts.length, tab, friendsHasMore, friendsLoading, friendsCursor, loadFriends]);
 
   function move(delta: number) {
     const next = Math.min(posts.length - 1, Math.max(0, activeIndex + delta));
@@ -138,18 +207,28 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
   if (loading && posts.length === 0) {
     return (
       <section className="reels-state" aria-label="Vídeos curtos">
-        <Loading text="Carregando vídeos curtos..." />
+        <Loading inline text="Carregando vídeos curtos..." />
       </section>
     );
   }
 
-  if (!loading && posts.length === 0 && tab === "friends" && allPosts.length > 0) {
+  if (tab === "friends" && friendsLoading && posts.length === 0) {
     return (
       <section className="reels-state" aria-label="Vídeos curtos de amigos">
-        <Empty title="Nenhum vídeo de quem você segue ainda">
-          <p>Quando alguém que você segue publicar um vídeo curto, ele aparece aqui.</p>
+        <Loading inline text="Carregando vídeos de quem você segue..." />
+      </section>
+    );
+  }
+
+  if (!friendsLoading && posts.length === 0 && tab === "friends") {
+    return (
+      <section className="reels-state" aria-label="Vídeos curtos de amigos">
+        <Empty title={friendsError ? "Não foi possível carregar" : "Nenhum vídeo de quem você segue ainda"}>
+          <p>{friendsError || "Quando alguém que você segue publicar um vídeo curto, ele aparece aqui."}</p>
           <div className="row" style={{ justifyContent: "center" }}>
-            <button className="btn" onClick={() => setTab("all")}>Ver todos os vídeos</button>
+            {friendsError
+              ? <button className="btn secondary" onClick={() => void loadFriends(null)}>Tentar novamente</button>
+              : <button className="btn" onClick={() => switchTab("all")}>Ver todos os vídeos</button>}
           </div>
         </Empty>
       </section>
@@ -162,7 +241,7 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
         <Empty title={error ? "Não foi possível carregar os vídeos" : "Nenhum vídeo curto ainda"}>
           <p>
             {error
-              ? "Confira sua conexão e tente novamente. Nenhum vídeo de exemplo é exibido."
+              ? "Confira sua conexão e tente novamente."
               : canCreate ? "Quando você ou as pessoas que você segue publicarem vídeos curtos, eles aparecerão aqui em tela cheia." : "Vídeos curtos são publicados por pessoas autorizadas pela Movah. Quando houver um, ele aparece aqui em tela cheia."}
           </p>
           <div className="row" style={{ justifyContent: "center" }}>
@@ -193,7 +272,6 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
             me={me}
             index={index}
             active={index === activeIndex}
-            nearby={Math.abs(index - activeIndex) <= 1}
             muted={muted}
             manualPaused={manualPaused || reducedMotion}
             itemRef={(node) => { itemRefs.current[index] = node; }}
@@ -206,6 +284,15 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
             onOpenProfile={onOpenProfile}
             onReport={onReport}
             onOpenCta={onOpenCta}
+            followStatusOverride={followStatusById?.[post.author_id]}
+            onFollowChanged={onFollowChanged}
+            onEngagementChanged={onEngagementChanged}
+            onDeleted={(postId) => {
+              setFriendsPosts((rows) => rows?.filter((row) => row.id !== postId) ?? rows);
+              onDeleted?.(postId);
+            }}
+            onHashtag={onHashtag}
+            onMention={onMention}
             onNotice={onNotice}
             onError={onError}
           />
@@ -220,8 +307,8 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
           <span className="reels-topbar-spacer" aria-hidden="true" />
         )}
         <div className="reels-tabs" role="tablist" aria-label="Filtrar vídeos curtos">
-          <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => { setTab("all"); setActiveIndex(0); }}>Vídeos curtos</button>
-          <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => { setTab("friends"); setActiveIndex(0); }}>Amigos</button>
+          <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => switchTab("all")}>Vídeos curtos</button>
+          <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => switchTab("friends")}>Amigos</button>
         </div>
         <span className="reels-topbar-spacer" aria-hidden="true" />
       </div>
@@ -237,7 +324,6 @@ interface ReelItemProps {
   me: Profile;
   index: number;
   active: boolean;
-  nearby: boolean;
   muted: boolean;
   manualPaused: boolean;
   itemRef: (node: HTMLElement | null) => void;
@@ -247,6 +333,12 @@ interface ReelItemProps {
   onOpenProfile: (profileId: string) => void;
   onReport: (targetType: string, targetId: string) => void;
   onOpenCta?: (post: Post) => void;
+  followStatusOverride?: "pending" | "accepted" | null;
+  onFollowChanged?: (profileId: string, status: "pending" | "accepted" | null) => void;
+  onEngagementChanged?: (postId: string, patch: Partial<Post>) => void;
+  onDeleted?: (postId: string) => void;
+  onHashtag?: (tag: string) => void;
+  onMention?: (username: string) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }
@@ -256,7 +348,6 @@ function ReelItem({
   me,
   index,
   active,
-  nearby,
   muted,
   manualPaused,
   itemRef,
@@ -266,6 +357,12 @@ function ReelItem({
   onOpenProfile,
   onReport,
   onOpenCta,
+  followStatusOverride,
+  onFollowChanged,
+  onEngagementChanged,
+  onDeleted,
+  onHashtag,
+  onMention,
   onNotice,
   onError,
 }: ReelItemProps) {
@@ -276,9 +373,26 @@ function ReelItem({
   const [commentsCount, setCommentsCount] = useState(post.comments_count ?? 0);
   const [followStatus, setFollowStatus] = useState<Post["follow_status"]>(post.follow_status ?? null);
   const [showComments, setShowComments] = useState(false);
-  const [comments, setComments] = useState<CommentRow[]>([]);
-  const [commentBody, setCommentBody] = useState("");
+  const [caption, setCaption] = useState(post.caption);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
+  const [editingCaption, setEditingCaption] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingUnfollow, setConfirmingUnfollow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const shareBusyRef = useRef(false);
+
+  // Seguir/desseguir em outra tela reflete aqui na hora (ajuste no render).
+  const [seenFollowOverride, setSeenFollowOverride] = useState(followStatusOverride);
+  if (followStatusOverride !== seenFollowOverride) {
+    setSeenFollowOverride(followStatusOverride);
+    if (followStatusOverride !== undefined) setFollowStatus(followStatusOverride);
+  }
+  const [seenCaption, setSeenCaption] = useState(post.caption);
+  if (post.caption !== seenCaption) {
+    setSeenCaption(post.caption);
+    if (!editingCaption) setCaption(post.caption);
+  }
   const [videoError, setVideoError] = useState(false);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const videoRenewedRef = useRef(false);
@@ -296,12 +410,15 @@ function ReelItem({
   const hasCta = officialActive && Boolean(post.cta_program || post.cta_product);
 
   async function run(action: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await action();
     } catch (err) {
       onError(friendlyErrorMessage(err, "Não foi possível concluir a ação. Tente de novo."));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -314,11 +431,13 @@ function ReelItem({
         if (error) throw error;
         setLiked(false);
         setLikes((value) => Math.max(0, value - 1));
+        onEngagementChanged?.(post.id, { liked_by_me: false, likes_count: Math.max(0, likes - 1) });
       } else {
         const { error } = await supabase.from("likes").insert({ post_id: post.id, user_id: me.id });
         if (error) throw error;
         setLiked(true);
         setLikes((value) => value + 1);
+        onEngagementChanged?.(post.id, { liked_by_me: true, likes_count: likes + 1 });
       }
     });
   }
@@ -330,21 +449,27 @@ function ReelItem({
         const { error } = await supabase.from("saved_posts").delete().eq("post_id", post.id).eq("user_id", me.id);
         if (error) throw error;
         setSaved(false);
+        onEngagementChanged?.(post.id, { saved_by_me: false });
         onNotice("Vídeo removido dos salvos.");
       } else {
         const { error } = await supabase.from("saved_posts").insert({ post_id: post.id, user_id: me.id });
         if (error) throw error;
         setSaved(true);
+        onEngagementChanged?.(post.id, { saved_by_me: true });
         onNotice("Vídeo salvo.");
       }
     });
   }
 
   async function sharePost() {
+    if (shareBusyRef.current) return;
+    shareBusyRef.current = true;
+    try {
     const url = `${window.location.origin}/?post=${post.id}`;
     let channel: "link" | "external" | null = null;
     if (navigator.share) {
       try {
+        markExternalUiOpening();
         await navigator.share({ title: "Movah", text: post.caption || "Veja este vídeo na Movah", url });
         channel = "external";
       } catch (err) {
@@ -362,17 +487,32 @@ function ReelItem({
         return;
       }
     }
-    const { error } = await getSupabase()
-      .from("post_shares")
-      .insert({ post_id: post.id, user_id: me.id, channel });
-    if (error) {
+    try {
+      const counted = await countShareOnce(post.id, me.id, channel);
+      if (counted) {
+        setShares((value) => value + 1);
+        onEngagementChanged?.(post.id, { shares_count: shares + 1 });
+      }
+    } catch {
       onError("Você compartilhou, mas o contador não atualizou agora.");
-      return;
     }
-    setShares((value) => value + 1);
+    } finally {
+      shareBusyRef.current = false;
+    }
   }
 
   async function toggleFollow() {
+    const author = post.author;
+    if (isMine || !author) return;
+    // Desseguir perfil privado pede confirmação: voltar exige nova aprovação.
+    if (followStatus === "accepted" && author.is_private) {
+      setConfirmingUnfollow(true);
+      return;
+    }
+    await applyFollowToggle();
+  }
+
+  async function applyFollowToggle() {
     const author = post.author;
     if (isMine || !author) return;
     await run(async () => {
@@ -381,56 +521,51 @@ function ReelItem({
         const { error } = await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", post.author_id);
         if (error) throw error;
         setFollowStatus(null);
+        onFollowChanged?.(post.author_id, null);
         onNotice(followStatus === "pending" ? "Solicitação cancelada." : `Você deixou de seguir @${author.username}.`);
       } else {
         const status = author.is_private ? "pending" : "accepted";
         const { error } = await supabase.from("follows").insert({ follower_id: me.id, following_id: post.author_id, status });
         if (error) throw error;
         setFollowStatus(status);
+        onFollowChanged?.(post.author_id, status);
         onNotice(status === "pending" ? "Solicitação enviada." : `Você começou a seguir @${author.username}.`);
       }
+      setConfirmingUnfollow(false);
     });
   }
 
-  async function loadComments() {
-    const { data, error } = await getSupabase()
-      .from("comments")
-      .select("*")
-      .eq("post_id", post.id)
-      .order("created_at", { ascending: true });
-    if (error) throw error;
-    const rows = (data ?? []) as CommentRow[];
-    const authors = await getProfiles(rows.map((row) => row.author_id));
-    setComments(rows.map((row) => ({ ...row, author: authors.get(row.author_id) })));
-    setCommentsCount(rows.length);
-  }
-
-  async function openComments() {
-    setShowComments(true);
-    await run(loadComments);
-  }
-
-  async function submitComment(event: FormEvent) {
-    event.preventDefault();
-    if (!commentBody.trim()) return;
+  async function saveCaption() {
+    if (caption.length > 2200) {
+      onError("A legenda passa do limite de 2200 caracteres.");
+      return;
+    }
     await run(async () => {
-      const { error } = await getSupabase().from("comments").insert({
-        post_id: post.id,
-        author_id: me.id,
-        body: commentBody.trim(),
-      });
+      const { error } = await getSupabase().from("posts").update({ caption }).eq("id", post.id);
       if (error) throw error;
-      setCommentBody("");
-      await loadComments();
+      setEditingCaption(false);
+      onEngagementChanged?.(post.id, { caption });
+      onNotice("Legenda atualizada.");
     });
   }
 
-  async function deleteComment(comment: CommentRow) {
-    if (!window.confirm("Excluir este comentário?")) return;
+  async function deleteReel() {
     await run(async () => {
-      const { error } = await getSupabase().from("comments").delete().eq("id", comment.id);
+      const supabase = getSupabase();
+      const paths = post.media?.map((item) => item.storage_path) ?? [];
+      const { error } = await supabase.from("posts").delete().eq("id", post.id);
       if (error) throw error;
-      await loadComments();
+      setConfirmingDelete(false);
+      if (paths.length) {
+        const { error: mediaError } = await supabase.storage.from("post-media").remove(paths);
+        if (mediaError) {
+          onError("O vídeo foi excluído, mas a mídia dele não pôde ser apagada agora.");
+          onDeleted?.(post.id);
+          return;
+        }
+      }
+      onNotice("Vídeo curto excluído.");
+      onDeleted?.(post.id);
     });
   }
 
@@ -450,7 +585,7 @@ function ReelItem({
           loop
           muted={muted}
           playsInline
-          preload={active ? "auto" : nearby ? "metadata" : "none"}
+          preload={active ? "auto" : "none"}
           onClick={onTogglePlayback}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
@@ -539,7 +674,51 @@ function ReelItem({
             </button>
           )}
         </div>
-        {post.caption && <p className="reel-caption">{post.caption}</p>}
+        {caption && (
+          <div className="reel-caption-wrap">
+            <p className={`reel-caption ${captionExpanded ? "expanded" : ""}`}>
+              <RichText text={caption} onHashtag={onHashtag} onMention={onMention} />
+            </p>
+            {caption.length > 90 && (
+              <button
+                type="button"
+                className="reel-caption-more"
+                aria-expanded={captionExpanded}
+                tabIndex={active ? 0 : -1}
+                onClick={() => setCaptionExpanded((value) => !value)}
+              >
+                {captionExpanded ? "ver menos" : "ver mais"}
+              </button>
+            )}
+          </div>
+        )}
+        {editingCaption && (
+          <div className="reel-edit-caption">
+            <label>
+              Legenda
+              <textarea
+                rows={3}
+                value={caption}
+                maxLength={2200}
+                onChange={(event) => setCaption(event.target.value)}
+              />
+            </label>
+            <span className="char-counter" aria-live="polite">{caption.length}/2200</span>
+            <div className="row">
+              <button type="button" className="btn small" disabled={busy} onClick={() => void saveCaption()}>
+                Salvar legenda
+              </button>
+              <button
+                type="button"
+                className="btn secondary small"
+                disabled={busy}
+                onClick={() => { setCaption(post.caption); setEditingCaption(false); }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
         {hasCta && (
           <button
             type="button"
@@ -566,7 +745,7 @@ function ReelItem({
         <button type="button" className={liked ? "active" : ""} onClick={toggleLike} disabled={busy} aria-label={liked ? "Descurtir vídeo" : "Curtir vídeo"} title={liked ? "Descurtir" : "Curtir"} aria-pressed={liked} tabIndex={active ? 0 : -1}>
           <Icon name="heart" filled={liked} /><span>{likes}</span>
         </button>
-        <button type="button" onClick={openComments} disabled={busy} aria-label="Abrir comentários" title="Comentários" tabIndex={active ? 0 : -1}>
+        <button type="button" onClick={() => setShowComments(true)} tabIndex={active ? 0 : -1} aria-label="Abrir comentários" title="Comentários">
           <Icon name="comment" /><span>{commentsCount}</span>
         </button>
         <button type="button" onClick={sharePost} disabled={busy} aria-label="Compartilhar vídeo" title="Compartilhar" tabIndex={active ? 0 : -1}>
@@ -575,64 +754,74 @@ function ReelItem({
         <button type="button" className={saved ? "active" : ""} onClick={toggleSaved} disabled={busy} aria-label={saved ? "Remover dos salvos" : "Salvar vídeo"} title={saved ? "Salvo" : "Salvar"} aria-pressed={saved} tabIndex={active ? 0 : -1}>
           <Icon name="bookmark" filled={saved} />
         </button>
-        {!isMine && (
-          <ActionMenu
-            label="Opções do vídeo"
-            items={[{ icon: "flag", label: "Denunciar vídeo", onClick: () => onReport("post", post.id) }]}
-          />
-        )}
+        <ActionMenu
+          label="Opções do vídeo"
+          items={isMine
+            ? [
+                { icon: "profile", label: "Ver meu perfil", onClick: () => onOpenProfile(post.author_id) },
+                { icon: "edit", label: editingCaption ? "Fechar edição" : "Editar legenda", disabled: busy, onClick: () => setEditingCaption((value) => !value) },
+                { icon: "trash", label: "Excluir vídeo", danger: true, disabled: busy, onClick: () => setConfirmingDelete(true) },
+              ]
+            : [
+                { icon: "profile", label: "Ver perfil", onClick: () => onOpenProfile(post.author_id) },
+                { icon: "flag", label: "Denunciar vídeo", onClick: () => onReport("post", post.id) },
+                ...(me.role !== "user"
+                  ? [{ icon: "trash" as const, label: "Excluir vídeo (moderação)", danger: true, disabled: busy, onClick: () => setConfirmingDelete(true) }]
+                  : []),
+              ]}
+        />
       </div>
 
       <div className="reel-progress" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>
 
       {showComments && active && (
         <section className="reel-comments" aria-label="Comentários do vídeo">
-          <header>
-            <strong>Comentários</strong><span className="badge">{commentsCount}</span>
-            <button type="button" onClick={() => setShowComments(false)} aria-label="Fechar comentários">
-              <Icon name="close" />
-            </button>
-          </header>
-          <div className="reel-comments-list">
-            {busy && comments.length === 0 && <p className="muted" role="status" aria-label="Carregando comentários"><MovahLoader small /></p>}
-            {!busy && comments.length === 0 && <p className="muted">Ainda não há comentários. Seja a primeira pessoa a comentar.</p>}
-            {comments.map((comment) => (
-              <div className="comment" key={comment.id}>
-                <Avatar profile={comment.author} size={34} />
-                <div className="grow">
-                  <strong>@{comment.author?.username ?? "usuario"}</strong>{" "}
-                  <span className="muted small">{timeAgo(comment.created_at)}</span>
-                  <div>{comment.body}</div>
-                </div>
-                <ActionMenu
-                  label="Opções do comentário"
-                  items={[
-                    ...((comment.author_id === me.id || isMine || me.role !== "user")
-                      ? [{ icon: "trash" as const, label: "Excluir comentário", danger: true, onClick: () => void deleteComment(comment) }]
-                      : []),
-                    ...(comment.author_id !== me.id
-                      ? [{ icon: "flag" as const, label: "Denunciar comentário", onClick: () => onReport("comment", comment.id) }]
-                      : []),
-                  ]}
-                />
-              </div>
-            ))}
-          </div>
-          {post.allow_comments || isMine ? (
-            <form className="inline-form" onSubmit={submitComment}>
-              <input
-                value={commentBody}
-                onChange={(event) => setCommentBody(event.target.value)}
-                placeholder="Adicione um comentário..."
-                maxLength={1000}
-                aria-label="Escrever comentário"
-              />
-              <IconButton icon="send" label="Enviar comentário" className="comment-send" type="submit" disabled={busy || !commentBody.trim()} />
-            </form>
-          ) : (
-            <p className="muted">Os comentários estão desativados neste vídeo.</p>
-          )}
+          <Comments
+            post={post}
+            me={me}
+            variant="reel"
+            header={(
+              <header>
+                <strong>Comentários</strong><span className="badge">{commentsCount}</span>
+                <button type="button" onClick={() => setShowComments(false)} aria-label="Fechar comentários">
+                  <Icon name="close" />
+                </button>
+              </header>
+            )}
+            onOpenProfile={onOpenProfile}
+            onReport={onReport}
+            onHashtag={onHashtag}
+            onMention={onMention}
+            onNotice={onNotice}
+            onError={onError}
+            onCountChange={(next) => {
+              setCommentsCount(next);
+              onEngagementChanged?.(post.id, { comments_count: next });
+            }}
+          />
         </section>
+      )}
+
+      {confirmingDelete && (
+        <ConfirmDialog
+          title="Excluir vídeo curto"
+          message="Excluir este vídeo definitivamente? Isso não tem volta."
+          confirmLabel="Excluir"
+          danger
+          busy={busy}
+          onConfirm={() => void deleteReel()}
+          onCancel={() => setConfirmingDelete(false)}
+        />
+      )}
+      {confirmingUnfollow && post.author && (
+        <ConfirmDialog
+          title={`Deixar de seguir @${post.author.username}?`}
+          message="Este perfil é privado. Se deixar de seguir, você perde o acesso às publicações e precisará ser aceito de novo para voltar."
+          confirmLabel="Deixar de seguir"
+          busy={busy}
+          onConfirm={() => void applyFollowToggle()}
+          onCancel={() => setConfirmingUnfollow(false)}
+        />
       )}
     </article>
   );

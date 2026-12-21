@@ -5,13 +5,16 @@
  * mensagem genérica em português (nunca inglês cru na tela).
  */
 
+import { detachPushSubscription } from "@/lib/push";
+import { getSupabase } from "@/lib/supabase";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Destino interno seguro para voltar depois do login/cadastro.
  * Aceita só rotas da própria Movah: "/", "/admin" e links
  * compartilhados "/?post=<id>", "/?profile=<id>", "/?programa=<id>",
- * "/?produto=<id>", "/?conversa=<id>". Qualquer outra coisa (URL externa, //dominio,
+ * "/?produto=<id>", "/?conversa=<id>", "/?story=<id>". Qualquer outra coisa (URL externa, //dominio,
  * javascript:) vira "/".
  */
 export function safeNextPath(raw: string | null | undefined): string {
@@ -24,7 +27,7 @@ export function safeNextPath(raw: string | null | undefined): string {
   }
   if (decoded === "/admin") return "/admin";
   if (decoded === "/") return "/";
-  const match = decoded.match(/^\/?\?(post|profile|programa|produto|conversa)=([0-9a-f-]{36})$/i);
+  const match = decoded.match(/^\/?\?(post|profile|programa|produto|conversa|story)=([0-9a-f-]{36})$/i);
   if (match && UUID.test(match[2])) return `/?${match[1].toLowerCase()}=${match[2]}`;
   return "/";
 }
@@ -33,7 +36,7 @@ export function safeNextPath(raw: string | null | undefined): string {
 export function currentSharedNext(): string {
   if (typeof window === "undefined") return "/";
   const params = new URLSearchParams(window.location.search);
-  for (const key of ["post", "profile", "programa", "produto", "conversa"]) {
+  for (const key of ["post", "profile", "programa", "produto", "conversa", "story"]) {
     const value = params.get(key);
     if (value && UUID.test(value)) return `/?${key}=${value}`;
   }
@@ -58,14 +61,101 @@ export function destinationAfterAuth(next: string): string {
  * Pra onde vai ao sair da conta: no navegador, volta pra página de
  * baixar (raiz); no aplicativo instalado, volta pra tela de login.
  */
+const FROM_APP_KEY = "movah-from-app";
+
+/**
+ * Captura o "?origem=app" do ícone instalado: guarda na sessão (vale
+ * pra aba inteira, inclusive depois de navegar pro login) e tira da
+ * URL, pra atualizar/compartilhar não carregar a marca junto.
+ */
+export function captureAppOrigin(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("origem") === "app") {
+      window.sessionStorage.setItem(FROM_APP_KEY, "1");
+      params.delete("origem");
+      const query = params.toString();
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+      );
+      return true;
+    }
+    return window.sessionStorage.getItem(FROM_APP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Única detecção de "aplicativo instalado" do app inteiro: modos de
+ * exibição do manifesto (fullscreen/standalone/minimal-ui), o sinal
+ * do iPhone e a marca de sessão do ícone (?origem=app capturado).
+ * Nenhuma tela deve reinventar essa conta.
+ */
+export function isInstalledApp(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia("(display-mode: fullscreen)").matches ||
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.matchMedia("(display-mode: minimal-ui)").matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    captureAppOrigin()
+  );
+}
+
 export function signOutDestination(): string {
   if (typeof window === "undefined") return "/";
-  const installed =
-    window.matchMedia("(display-mode: standalone)").matches ||
-    window.matchMedia("(display-mode: fullscreen)").matches ||
-    (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
-    new URLSearchParams(window.location.search).get("origem") === "app";
-  return installed ? "/login" : "/";
+  return isInstalledApp() ? "/login" : "/";
+}
+
+/**
+ * Limpa o estado de sessão da conta que saiu (conversa, rascunhos,
+ * perfil, rolagem, busca): nada disso pode vazar pra próxima conta
+ * que entrar no mesmo aparelho/aba. A marca do ícone instalado fica.
+ */
+export function clearMovahSessionState() {
+  if (typeof window === "undefined") return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key && key.startsWith("movah-") && key !== FROM_APP_KEY && key !== "movah-splash-seen") {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) window.sessionStorage.removeItem(key);
+  } catch {
+    // Sem armazenamento de sessão: nada pra limpar.
+  }
+}
+
+/**
+ * Sair da conta de verdade: desvincula o push deste aparelho, limpa o
+ * estado da sessão e navega com remontagem completa. Navegação só de
+ * hash/roteador deixava o feed montado na tela depois de sair no
+ * navegador (a raiz com "#/inicio" continuava mostrando o app).
+ */
+/**
+ * Navegação com remontagem garantida: trocar só o hash (ex.: sair de
+ * "/#/inicio" pra "/") não remonta nada e o feed continuava na tela.
+ * Mesmo caminho = replace + reload; caminho diferente já navega inteiro.
+ */
+export function hardNavigate(destination: string) {
+  const target = new URL(destination, window.location.origin);
+  const samePath = target.pathname === window.location.pathname;
+  window.location.replace(destination);
+  if (samePath) window.location.reload();
+}
+
+export async function signOutMovah(): Promise<void> {
+  const destination = signOutDestination();
+  await detachPushSubscription();
+  clearMovahSessionState();
+  await getSupabase().auth.signOut().catch(() => undefined);
+  hardNavigate(destination);
 }
 
 export function loginUrlWithNext(next: string): string {

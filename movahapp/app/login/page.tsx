@@ -6,7 +6,7 @@ import { FormEvent, useEffect, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { DownloadAppButton } from "@/components/InstallApp";
-import { PasswordField } from "@/components/ui";
+import { Loading, PasswordField } from "@/components/ui";
 import { authErrorMessage, cadastroUrlWithNext, destinationAfterAuth, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
@@ -24,6 +24,9 @@ export default function LoginPage() {
     new URLSearchParams(window.location.search).get("conta-excluida") === "1");
   const [next] = useState(() =>
     typeof window === "undefined" ? "/" : safeNextPath(new URLSearchParams(window.location.search).get("next")));
+  // Enquanto confere se já está logado, fica o carregamento do M —
+  // nada de piscar o formulário pra quem vai direto pro feed.
+  const [checkingSession, setCheckingSession] = useState(isSupabaseConfigured && !deletedNotice);
   // Já logado não fica no login: vai direto pro aplicativo (feed).
   // É o Entrar da página de baixar e o ícone instalado sem sessão
   // caindo aqui já com a conta salva.
@@ -32,14 +35,17 @@ export default function LoginPage() {
     let cancelled = false;
     getSupabase().auth.getSession()
       .then(({ data }) => {
-        if (!cancelled && data.session?.user) router.replace(destinationAfterAuth(next));
+        if (cancelled) return;
+        if (data.session?.user) router.replace(destinationAfterAuth(next));
+        else setCheckingSession(false);
       })
-      .catch(() => undefined);
+      .catch(() => { if (!cancelled) setCheckingSession(false); });
     return () => {
       cancelled = true;
     };
   }, [deletedNotice, next, router]);
   if (!isSupabaseConfigured) return <SetupNotice />;
+  if (checkingSession) return <main className="auth-wrap"><Loading text="Abrindo a Movah..." /></main>;
   async function submit(event: FormEvent) {
     event.preventDefault(); setLoading(true); setError(""); setMessage("");
     const { error: authError } = await getSupabase().auth.signInWithPassword({ email: email.trim(), password });
@@ -84,7 +90,7 @@ export default function LoginPage() {
         </button>
       )}
     </form>
-    <p className="muted"><Link href="/recuperar-senha">Esqueci minha senha</Link></p>
+    <p className="muted"><Link href={next === "/" ? "/recuperar-senha" : `/recuperar-senha?next=${encodeURIComponent(next)}`}>Esqueci minha senha</Link></p>
     <p className="muted">Ainda não tem conta? <Link href={cadastroUrlWithNext(next)}><strong>Cadastre-se</strong></Link></p>
     <p className="muted small legal-links">
       <Link href="/termos">Termos de Uso</Link>

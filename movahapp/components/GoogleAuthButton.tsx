@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { authErrorMessage, safeNextPath } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
+import { markExternalUiOpening } from "@/lib/notificationSounds";
 
 /** Botão "Continuar com Google" (login e cadastro são o mesmo fluxo OAuth).
  * Preserva o destino (link compartilhado) através do callback. */
@@ -10,12 +11,25 @@ export default function GoogleAuthButton({ label = "Continuar com Google" }: { l
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // Voltar do Google pelo botão voltar (página restaurada do cache)
+  // não pode deixar o botão preso em "Abrindo o Google...".
+  useEffect(() => {
+    const reset = () => setLoading(false);
+    window.addEventListener("pageshow", reset);
+    const timer = loading ? window.setTimeout(reset, 20000) : null;
+    return () => {
+      window.removeEventListener("pageshow", reset);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [loading]);
+
   async function signInWithGoogle() {
     setLoading(true);
     setError("");
     const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
     const callback = new URL("/auth/callback", window.location.origin);
     if (next !== "/") callback.searchParams.set("next", next);
+    markExternalUiOpening();
     const { error: authError } = await getSupabase().auth.signInWithOAuth({
       provider: "google",
       options: {

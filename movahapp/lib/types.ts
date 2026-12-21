@@ -23,6 +23,10 @@ export interface Profile {
   suggestion_reason?: string;
   /** Segue você / você segue, para botões em listas e busca. */
   follow_status?: "accepted" | "pending" | null;
+  /** Só nome mínimo de co-participante de conversa (bloqueado/suspenso):
+   * aparece na conversa, mas não abre perfil. */
+  co_participant_only?: boolean;
+  blocked_between?: boolean;
 }
 
 export interface PostMedia {
@@ -119,6 +123,7 @@ export interface Conversation {
   updated_at: string;
   participants?: Profile[];
   participant_reads?: Record<string, string | null>;
+  participant_roles?: Record<string, string>;
   /** Quando apaguei esta conversa pra mim (histórico até aqui não volta). */
   cleared_at?: string | null;
   unread_count?: number;
@@ -313,6 +318,9 @@ export interface Order {
   delivery_estimate_text?: string | null;
   shipping_address_updated_at?: string | null;
   address_correction_count?: number;
+  /** Frete a combinar já registrado pelo admin (valor em shipping_cents). */
+  shipping_agreed_at?: string | null;
+  shipping_agreed_by?: string | null;
   /** Histórico de correções de endereço: só vem nas RPCs do Admin. */
   shipping_address_history?: Array<{
     previous_address: Record<string, unknown>;
@@ -360,6 +368,12 @@ export interface Payment {
   /** Comprador avisou "já paguei" (não confirma nada sozinho). */
   buyer_paid_reported_at?: string | null;
   buyer_paid_reported_by?: string | null;
+  /** Snapshot congelado na criação da solicitação (número/recebedor). */
+  sales_whatsapp_number_snapshot?: string | null;
+  pix_recipient_name_snapshot?: string | null;
+  refunded_at?: string | null;
+  refunded_by?: string | null;
+  refund_reason?: string | null;
   created_at: string;
   updated_at: string;
   /** Evento bruto interno: só vem nas RPCs do Admin, nunca para o comprador. */
@@ -736,8 +750,9 @@ export function canPublishPermanent(profile: Pick<Profile, "role" | "can_publish
 export function temporaryPostLabel(post: Pick<Post, "expires_at">): string | null {
   if (!post.expires_at) return null;
   const ms = new Date(post.expires_at).getTime() - Date.now();
-  if (ms <= 0) return "expirando";
+  if (ms <= 0) return null;
   const minutes = Math.ceil(ms / 60000);
   if (minutes < 60) return `some em ${minutes}min`;
-  return `some em ${Math.ceil(minutes / 60)}h`;
+  // Hora cheia pra baixo: 1h59 restante é "some em 1h", não 2h.
+  return `some em ${Math.floor(minutes / 60)}h`;
 }

@@ -3,6 +3,7 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { lockScroll } from "@/lib/scrollLock";
+import { validateMediaFiles } from "@/lib/mediaValidation";
 
 export type CaptureMode = "photo" | "video";
 type FacingMode = "user" | "environment";
@@ -87,6 +88,21 @@ export function CameraCapture({
   const timerRef = useRef<number | null>(null);
   const discardRef = useRef(false);
   const startTokenRef = useRef(0);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const facingRef = useRef(facingMode);
+  facingRef.current = facingMode;
+  const mirrorCleanupRef = useRef<(() => void) | null>(null);
+
+  // O pai trocou o tipo de criação (Publicação/Story/Vídeo curto):
+  // acompanha o modo sem remontar a câmera nem pedir permissão de novo.
+  const initialModeRef = useRef(initialMode);
+  useEffect(() => {
+    if (initialModeRef.current === initialMode) return;
+    initialModeRef.current = initialMode;
+    void changeMode(initialMode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMode]);
 
   const stopTracks = useCallback(() => {
     setFlashOn(false);
@@ -169,17 +185,75 @@ export function CameraCapture({
         discardRef.current = true;
         recorderRef.current.stop();
       }
+      mirrorCleanupRef.current?.();
       stopTracks();
     };
   }, [clearTimer, stopTracks]);
 
   useEffect(() => {
-    // A câmera é um sistema externo; o estado reflete abertura/permissão dela.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (!review) void startCamera(facingMode, mode);
-    // A câmera reinicia ao trocar modo/lado; review mantém a prévia capturada.
+    // Abre uma vez; trocar modo/lado reaproveita o fluxo (changeMode/
+    // switchFacing), sem tela de "abrindo câmera" a cada toque.
+    void startCamera(facingRef.current, modeRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [facingMode, mode]);
+  }, []);
+
+  async function changeMode(nextMode: CaptureMode) {
+    if (nextMode === modeRef.current || recording) return;
+    setMode(nextMode);
+    const stream = streamRef.current;
+    if (!stream || review) return;
+    if (nextMode === "video" && stream.getAudioTracks().length === 0) {
+      // Só acrescenta o microfone ao fluxo que já está aberto.
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+        audioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      } catch {
+        // Sem microfone, grava sem som (mesmo caminho da abertura).
+      }
+    }
+  }
+
+  async function switchFacing() {
+    if (recording || starting) return;
+    const nextFacing: FacingMode = facingRef.current === "environment" ? "user" : "environment";
+    const stream = streamRef.current;
+    if (!stream) {
+      setFacingMode(nextFacing);
+      void startCamera(nextFacing, modeRef.current);
+      return;
+    }
+    try {
+      // Troca só a faixa de vídeo; áudio e tela continuam os mesmos.
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 1280 },
+        },
+        audio: false,
+      });
+      const nextTrack = nextStream.getVideoTracks()[0];
+      if (!nextTrack) throw new Error("sem-camera");
+      stream.getVideoTracks().forEach((track) => {
+        stream.removeTrack(track);
+        track.stop();
+      });
+      stream.addTrack(nextTrack);
+      setFacingMode(nextFacing);
+      const capabilities = nextTrack.getCapabilities?.() as { torch?: boolean } | undefined;
+      setFlashSupported(Boolean(capabilities?.torch));
+      setFlashOn(false);
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => undefined);
+      }
+    } catch {
+      setError("Não foi possível trocar de câmera agora. Tente de novo.");
+    }
+  }
 
   useEffect(() => () => {
     if (review) URL.revokeObjectURL(review.url);
@@ -242,20 +316,49 @@ export function CameraCapture({
     }
     try {
       const mimeType = pickVideoMimeType();
+      // Câmera frontal: a prévia é espelhada e a foto também; o vídeo
+      // gravado precisa sair igual ao que a pessoa viu (canvas espelhado).
+      let recordStream = stream;
+      if (facingRef.current === "user" && videoRef.current) {
+        const source = videoRef.current;
+        const canvas = document.createElement("canvas");
+        canvas.width = source.videoWidth || 720;
+        canvas.height = source.videoHeight || 1280;
+        const context = canvas.getContext("2d");
+        if (context && typeof canvas.captureStream === "function") {
+          let raf = 0;
+          const draw = () => {
+            context.save();
+            context.translate(canvas.width, 0);
+            context.scale(-1, 1);
+            context.drawImage(source, 0, 0, canvas.width, canvas.height);
+            context.restore();
+            raf = requestAnimationFrame(draw);
+          };
+          draw();
+          const canvasStream = canvas.captureStream(30);
+          stream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
+          recordStream = canvasStream;
+          mirrorCleanupRef.current = () => {
+            cancelAnimationFrame(raf);
+            canvasStream.getVideoTracks().forEach((track) => track.stop());
+          };
+        }
+      }
       // ~2,5 Mbps de vídeo + 96 kbps de áudio; se o navegador recusar as
       // opções, cai pra gravação padrão dele em vez de travar.
       let recorder: MediaRecorder;
       try {
-        recorder = new MediaRecorder(stream, {
+        recorder = new MediaRecorder(recordStream, {
           ...(mimeType ? { mimeType } : {}),
           videoBitsPerSecond: 2_500_000,
           audioBitsPerSecond: 96_000,
         });
       } catch {
         try {
-          recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+          recorder = new MediaRecorder(recordStream, mimeType ? { mimeType } : undefined);
         } catch {
-          recorder = new MediaRecorder(stream);
+          recorder = new MediaRecorder(recordStream);
         }
       }
       chunksRef.current = [];
@@ -265,11 +368,15 @@ export function CameraCapture({
       };
       recorder.onerror = () => {
         clearTimer();
+        mirrorCleanupRef.current?.();
+        mirrorCleanupRef.current = null;
         setRecording(false);
         setError("A gravação foi interrompida. Tente novamente ou use a câmera do aparelho.");
       };
       recorder.onstop = () => {
         clearTimer();
+        mirrorCleanupRef.current?.();
+        mirrorCleanupRef.current = null;
         setRecording(false);
         stopTracks();
         if (discardRef.current) {
@@ -282,7 +389,7 @@ export function CameraCapture({
         chunksRef.current = [];
         if (blob.size === 0) {
           setError("O vídeo gravado ficou vazio. Tente gravar novamente.");
-          void startCamera(facingMode, "video");
+          void startCamera(facingRef.current, "video");
           return;
         }
         const file = new File([blob], `movah-video-${Date.now()}.${extension}`, { type });
@@ -320,13 +427,12 @@ export function CameraCapture({
     if (review) URL.revokeObjectURL(review.url);
     setReview(null);
     setSeconds(0);
-    void startCamera(facingMode, mode);
+    void startCamera(facingRef.current, modeRef.current);
   }
 
   function discardReview() {
-    if (review) URL.revokeObjectURL(review.url);
-    setReview(null);
-    onClose();
+    // Descartar volta pra câmera (não fecha a criação).
+    retake();
   }
 
   const progress = Math.min(1, seconds / Math.max(1, maxVideoSeconds));
@@ -415,10 +521,10 @@ export function CameraCapture({
             <>
               {!hideModeTabs && allowPhoto && allowVideo && (
                 <div className="camera-mode-tabs" role="tablist" aria-label="Modo da câmera">
-                  <button type="button" role="tab" aria-selected={mode === "photo"} className={mode === "photo" ? "active" : ""} disabled={recording} onClick={() => setMode("photo")}>
+                  <button type="button" role="tab" aria-selected={mode === "photo"} className={mode === "photo" ? "active" : ""} disabled={recording} onClick={() => void changeMode("photo")}>
                     Foto
                   </button>
-                  <button type="button" role="tab" aria-selected={mode === "video"} className={mode === "video" ? "active" : ""} disabled={recording} onClick={() => setMode("video")}>
+                  <button type="button" role="tab" aria-selected={mode === "video"} className={mode === "video" ? "active" : ""} disabled={recording} onClick={() => void changeMode("video")}>
                     Vídeo
                   </button>
                 </div>
@@ -462,7 +568,7 @@ export function CameraCapture({
                   type="button"
                   className="camera-glass-btn large"
                   disabled={starting || recording}
-                  onClick={() => setFacingMode((current) => current === "environment" ? "user" : "environment")}
+                  onClick={() => void switchFacing()}
                   aria-label="Trocar câmera frontal/traseira" title="Trocar câmera frontal/traseira"
                 >
                   <Icon name="switchCamera" />
@@ -493,13 +599,23 @@ export default function MediaPicker({
   onError,
 }: MediaPickerProps) {
   const galleryRef = useRef<HTMLInputElement | null>(null);
+  const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
   const capturePhotoRef = useRef<HTMLInputElement | null>(null);
   const captureVideoRef = useRef<HTMLInputElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CaptureMode | null>(null);
+
+  // Cancelar a galeria/câmera do aparelho devolve o foco pra quem abriu.
+  useEffect(() => {
+    const inputs = [galleryRef.current, capturePhotoRef.current, captureVideoRef.current]
+      .filter(Boolean) as HTMLInputElement[];
+    const onCancel = () => galleryButtonRef.current?.focus();
+    inputs.forEach((input) => input.addEventListener("cancel", onCancel));
+    return () => inputs.forEach((input) => input.removeEventListener("cancel", onCancel));
+  }, []);
   const [localError, setLocalError] = useState("");
 
   const accept = [
-    allowPhoto ? "image/jpeg,image/png,image/webp,image/gif" : "",
+    allowPhoto ? "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" : "",
     allowVideo ? "video/mp4,video/quicktime,video/webm" : "",
     allowPdf ? "application/pdf" : "",
   ].filter(Boolean).join(",");
@@ -520,30 +636,21 @@ export default function MediaPicker({
     onError?.(message);
   }, [onError]);
 
-  const addFiles = useCallback((incoming: File[]) => {
+  const addFiles = useCallback(async (incoming: File[]) => {
     if (!incoming.length) return;
-    const valid: File[] = [];
-    for (const file of incoming) {
-      const isPhoto = file.type.startsWith("image/");
-      const isVideo = file.type.startsWith("video/");
-      const isPdf = file.type === "application/pdf";
-      if ((isPhoto && !allowPhoto) || (isVideo && !allowVideo) || (isPdf && !allowPdf) || (!isPhoto && !isVideo && !isPdf)) {
-        reportError(`O arquivo “${file.name}” não é aceito aqui.`);
-        continue;
-      }
-      if (file.size > maxSizeMb * 1024 * 1024) {
-        reportError(`O arquivo “${file.name}” passa do limite de ${maxSizeMb} MB.`);
-        continue;
-      }
-      valid.push(file);
-    }
+    const { valid, errors } = await validateMediaFiles(incoming, {
+      allowPhoto,
+      allowVideo,
+      allowPdf,
+      maxVideoSeconds,
+      maxSizeMb,
+      remainingSlots: multiple ? Math.max(0, maxFiles - files.length) : 1,
+    });
+    if (errors.length) reportError(errors.join(" "));
     if (!valid.length) return;
-    setLocalError("");
-    onChange((multiple ? [...files, ...valid] : valid).slice(0, maxFiles));
-    if (multiple && files.length + valid.length > maxFiles) {
-      reportError(`Você pode selecionar no máximo ${maxFiles} arquivos.`);
-    }
-  }, [allowPdf, allowPhoto, allowVideo, files, maxFiles, maxSizeMb, multiple, onChange, reportError]);
+    if (!errors.length) setLocalError("");
+    onChange(multiple ? [...files, ...valid] : valid);
+  }, [allowPdf, allowPhoto, allowVideo, files, maxFiles, maxSizeMb, maxVideoSeconds, multiple, onChange, reportError]);
 
   function handleFallback(mode: CaptureMode | "gallery") {
     setCameraMode(null);
@@ -576,7 +683,7 @@ export default function MediaPicker({
             <span className="media-picker-action-label">Vídeo</span>
           </button>
         )}
-        <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => galleryRef.current?.click()} aria-label={allowPdf ? "Escolher foto, vídeo ou PDF da galeria" : "Escolher da galeria"}>
+        <button type="button" ref={galleryButtonRef} className="media-picker-action" disabled={disabled || full} onClick={() => galleryRef.current?.click()} aria-label={allowPdf ? "Escolher foto, vídeo ou PDF da galeria" : "Escolher da galeria"}>
           <span className="media-picker-action-icon"><Icon name="gallery" /></span>
           <span className="media-picker-action-label">Galeria</span>
         </button>      </div>
@@ -589,8 +696,9 @@ export default function MediaPicker({
         multiple={multiple}
         disabled={disabled}
         onChange={(event) => {
-          addFiles([...(event.target.files ?? [])]);
+          void addFiles([...(event.target.files ?? [])]);
           event.target.value = "";
+          galleryButtonRef.current?.focus();
         }}
       />
       <input
@@ -601,7 +709,7 @@ export default function MediaPicker({
         capture="environment"
         disabled={disabled}
         onChange={(event) => {
-          addFiles([...(event.target.files ?? [])]);
+          void addFiles([...(event.target.files ?? [])]);
           event.target.value = "";
         }}
       />
@@ -613,7 +721,7 @@ export default function MediaPicker({
         capture="environment"
         disabled={disabled}
         onChange={(event) => {
-          addFiles([...(event.target.files ?? [])]);
+          void addFiles([...(event.target.files ?? [])]);
           event.target.value = "";
         }}
       />
@@ -662,7 +770,7 @@ export default function MediaPicker({
           maxVideoSeconds={maxVideoSeconds}
           onClose={() => setCameraMode(null)}
           onPick={(file) => {
-            addFiles([file]);
+            void addFiles([file]);
             setCameraMode(null);
           }}
           onFallback={(mode) => handleFallback(mode)}

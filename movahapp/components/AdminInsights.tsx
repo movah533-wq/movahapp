@@ -201,7 +201,7 @@ export function AdminDashboard({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
-  if (loading && !data) return <Loading text="Carregando dashboard da Movah..." />;
+  if (loading && !data) return <Loading inline text="Carregando dashboard da Movah..." />;
   if (!data) {
     return (
       <Empty title="Dashboard indisponível">
@@ -874,7 +874,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
       </form>
 
       {loading ? (
-        <Loading text="Carregando clientes..." />
+        <Loading inline text="Carregando clientes..." />
       ) : rows.length === 0 ? (
         <Empty title="Nenhum usuário encontrado"><p>Ajuste a busca ou os filtros.</p></Empty>
       ) : (
@@ -1158,9 +1158,9 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
               <Kpi label="Seguidores" value={detail.counts.followers} hint={`Segue ${detail.counts.following}`} />
               <Kpi label="Posts / vídeos" value={`${detail.counts.posts} / ${detail.counts.reels}`} hint={`${detail.counts.stories} stories · ${detail.counts.comments} comentários`} />
               <Kpi
-                label="Evolução (só contagem)"
-                value={detail.counts.evolution_entries}
-                hint={`${detail.counts.evolution_public_entries} registros públicos · fotos e medidas não exibidas`}
+                label="Evolução pública"
+                value={detail.counts.evolution_public_entries}
+                hint="Registros privados não são contados nem exibidos"
               />
               <Kpi label="Matrículas" value={detail.counts.enrollments} hint={`${detail.counts.orders} pedidos · ${detail.counts.payments_pending} Pix pendentes`} />
               <Kpi label="Denúncias" value={detail.counts.reports_against} hint={`${detail.counts.reports_made} feitas por este usuário`} />
@@ -1477,7 +1477,7 @@ export function AdminActivityFeed({
       </form>
 
       {loading ? (
-        <Loading text="Carregando rastreio..." />
+        <Loading inline text="Carregando rastreio..." />
       ) : events.length === 0 ? (
         <Empty title="Nenhum evento encontrado"><p>Ajuste tipo, usuário, busca ou período.</p></Empty>
       ) : (

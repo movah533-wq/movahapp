@@ -98,54 +98,106 @@ export async function isSoleActiveAdmin(
   return (count ?? 0) <= 1;
 }
 
+const PAGE = 1000;
+
+/** Lê todas as linhas de uma consulta, paginando (sem teto silencioso). */
+async function collectAll<T>(
+  build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return rows;
+}
+
 async function collectStoragePaths(
   service: SupabaseClient,
   target: ProfileRow,
 ): Promise<Map<string, string[]>> {
   const paths = new Map<string, string[]>();
+  const seen = new Map<string, Set<string>>();
   const add = (bucket: string, path: string | null | undefined) => {
     if (!path) return;
+    const bucketSeen = seen.get(bucket) ?? new Set<string>();
+    if (bucketSeen.has(path)) return;
+    bucketSeen.add(path);
+    seen.set(bucket, bucketSeen);
     const current = paths.get(bucket) ?? [];
-    if (!current.includes(path)) current.push(path);
+    current.push(path);
     paths.set(bucket, current);
   };
   add("avatars", target.avatar_path);
 
-  const [postsResult, storiesResult, evolutionResult, messagesResult] = await Promise.all([
-    service.from("posts").select("id").eq("author_id", target.id),
-    service.from("stories").select("storage_path").eq("author_id", target.id),
-    service.from("evolution_entries").select("photo_path").eq("user_id", target.id),
-    service.from("messages").select("media_path").eq("sender_id", target.id).not("media_path", "is", null),
+  // Paginado: conta com milhares de posts/stories/mensagens não pode
+  // deixar arquivo órfão por teto de leitura (o padrão do PostgREST
+  // cortaria em 1.000 linhas sem avisar).
+  const [posts, stories, evolution, messages] = await Promise.all([
+    collectAll<{ id: string }>((from, to) =>
+      service.from("posts").select("id").eq("author_id", target.id)
+        .order("created_at", { ascending: true }).range(from, to)),
+    collectAll<{ storage_path: string }>((from, to) =>
+      service.from("stories").select("storage_path").eq("author_id", target.id)
+        .order("created_at", { ascending: true }).range(from, to)),
+    collectAll<{ photo_path: string | null }>((from, to) =>
+      service.from("evolution_entries").select("photo_path").eq("user_id", target.id)
+        .order("recorded_on", { ascending: true }).range(from, to)),
+    collectAll<{ media_path: string | null }>((from, to) =>
+      service.from("messages").select("media_path").eq("sender_id", target.id)
+        .not("media_path", "is", null)
+        .order("created_at", { ascending: true }).range(from, to)),
   ]);
-  for (const result of [postsResult, storiesResult, evolutionResult, messagesResult]) {
-    if (result.error) throw result.error;
+  const postIds = posts.map((post) => post.id);
+  for (let index = 0; index < postIds.length; index += 200) {
+    const chunk = postIds.slice(index, index + 200);
+    const media = await collectAll<{ storage_path: string }>((from, to) =>
+      service.from("post_media").select("storage_path").in("post_id", chunk)
+        .order("created_at", { ascending: true }).range(from, to));
+    for (const item of media) add("post-media", item.storage_path);
   }
-  const postIds = (postsResult.data ?? []).map((post: { id: string }) => post.id);
-  if (postIds.length) {
-    const { data: media, error } = await service
-      .from("post_media")
-      .select("storage_path")
-      .in("post_id", postIds);
-    if (error) throw error;
-    for (const item of media ?? []) add("post-media", item.storage_path as string);
-  }
-  for (const story of storiesResult.data ?? []) add("story-media", story.storage_path as string);
-  for (const entry of evolutionResult.data ?? []) add("evolution-media", entry.photo_path as string | null);
-  for (const message of messagesResult.data ?? []) add("message-media", message.media_path as string | null);
+  for (const story of stories) add("story-media", story.storage_path);
+  for (const entry of evolution) add("evolution-media", entry.photo_path);
+  for (const message of messages) add("message-media", message.media_path);
   return paths;
 }
 
+/**
+ * Remove os arquivos; o que falhar entra na fila de limpeza
+ * (media_cleanup_queue) pra rotina apagar depois — aviso não fica
+ * só no retorno de quem já excluiu a conta.
+ */
 async function removeStoragePaths(
   service: SupabaseClient,
   pathsByBucket: Map<string, string[]>,
 ): Promise<string[]> {
   const warnings: string[] = [];
+  const failed: Array<{ bucket: string; storage_path: string }> = [];
   for (const [bucket, paths] of pathsByBucket.entries()) {
     for (let index = 0; index < paths.length; index += 100) {
       const batch = paths.slice(index, index + 100);
       const { error } = await service.storage.from(bucket).remove(batch);
-      if (error) warnings.push(`${bucket}: ${error.message}`);
+      if (error) {
+        warnings.push(`${bucket}: ${error.message}`);
+        for (const storage_path of batch) failed.push({ bucket, storage_path });
+      }
     }
+  }
+  if (failed.length) {
+    for (let index = 0; index < failed.length; index += 500) {
+      const { error } = await service
+        .from("media_cleanup_queue")
+        .upsert(failed.slice(index, index + 500), { onConflict: "bucket,storage_path" });
+      if (error) warnings.push(`fila de limpeza: ${error.message}`);
+    }
+    // Dispara a rotina de limpeza já (sem esperar o próximo ciclo).
+    await service.rpc("dispatch_media_cleanup").then(
+      () => undefined,
+      () => undefined,
+    );
   }
   return warnings;
 }
@@ -211,8 +263,9 @@ export async function deleteUserAccount(
     const { error: deleteAuthError } = await service.auth.admin.deleteUser(target.id);
     if (deleteAuthError) {
       throw new Error(
-        `Pedidos e pagamentos já foram anonimizados, mas o usuário do Supabase Auth não foi ` +
-          `excluído (${deleteAuthError.message}). A conta ainda existe; tente de novo ou avise a Movah.`,
+        "Pedidos e pagamentos já foram anonimizados, mas a conta de acesso ainda " +
+          "não foi excluída. A conta ainda existe; tente de novo ou avise a Movah. " +
+          `Detalhe técnico: ${deleteAuthError.message}`,
       );
     }
   } else {
@@ -247,7 +300,7 @@ export async function deleteUserAccount(
     ordersAnonymized: counts.orders_anonymized ?? 0,
     paymentsAnonymized: counts.payments_anonymized ?? 0,
     warnings: [
-      ...storageWarnings.map((warning) => `Arquivo não removido do Storage (${warning}).`),
+      ...storageWarnings.map((warning) => `Arquivo entrou na fila de limpeza para remoção (${warning}).`),
       ...(completionAuditError
         ? ["Conta excluída, mas o registro final de auditoria falhou; a solicitação inicial ficou registrada."]
         : []),

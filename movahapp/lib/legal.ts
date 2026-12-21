@@ -7,7 +7,7 @@ import type { PlatformSettings, UserLegalConsent } from "@/lib/types";
  * aceitou a anterior verá a tela de aceite de novo no próximo acesso.
  */
 export const TERMS_VERSION = "2026-12-21.1";
-export const PRIVACY_VERSION = "2026-12-21.1";
+export const PRIVACY_VERSION = "2026-12-21.2";
 export const LEGAL_UPDATED_LABEL = "21 de dezembro de 2026";
 export const MINIMUM_AGE = 18;
 
@@ -78,7 +78,8 @@ export function isAdultBirthDate(value: string): boolean {
 export type ConsentStatus =
   | { state: "accepted"; consent?: UserLegalConsent }
   | { state: "missing" }
-  | { state: "unavailable" };
+  | { state: "unavailable" }
+  | { state: "error" };
 
 /**
  * Lê o aceite do próprio usuário. "unavailable" = tabela/RPC ainda
@@ -92,8 +93,14 @@ export async function loadMyConsent(userId: string): Promise<ConsentStatus> {
     .eq("user_id", userId)
     .maybeSingle();
   if (error) {
+    // Só a janela de publicação (tabela/função ainda não aplicada)
+    // libera sem travar. Erro de rede/permissão NÃO libera o portão:
+    // vira "tentar de novo", pra aceite não ser pulado por falha.
+    const missingSchema = /user_legal_consents|does not exist|pgrst20[25]|42p01/i.test(
+      `${error.code ?? ""} ${error.message}`,
+    );
     console.warn("Aceite legal indisponível no banco:", error.message);
-    return { state: "unavailable" };
+    return { state: missingSchema ? "unavailable" : "error" };
   }
   if (!data) return { state: "missing" };
   const consent = data as UserLegalConsent;

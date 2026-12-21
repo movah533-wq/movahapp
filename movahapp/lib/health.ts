@@ -10,7 +10,7 @@ import { getSupabase } from "@/lib/supabase";
  */
 
 /** Versão vigente do consentimento de saúde. Subiu a versão, pede aceite de novo. */
-export const HEALTH_CONSENT_VERSION = "2026-12-20.1";
+export const HEALTH_CONSENT_VERSION = "2026-12-21.1";
 
 export interface HealthConsent {
   user_id: string;
@@ -28,7 +28,10 @@ export type CalorieGoal = "maintain" | "lose" | "gain";
 export interface HealthProfile {
   user_id: string;
   height_cm: number | null;
+  /** Legado: idade digitada uma vez (não envelhece sozinha). */
   age_years: number | null;
+  /** Ano de nascimento: a idade da conta se atualiza sozinha. */
+  birth_year: number | null;
   sex_for_formula: SexForFormula | null;
   water_goal_ml: number;
   activity_level: ActivityLevel;
@@ -243,6 +246,10 @@ export function basalMetabolicRate(
 export interface CalorieEstimate {
   bmr: number;
   tdee: number;
+  /** Piso de segurança aplicado (kcal/dia): nunca abaixo dele. */
+  floor: number;
+  /** true quando o piso segurou a faixa (déficit cortado). */
+  floored: boolean;
   /** Faixa estimada para o objetivo escolhido (kcal/dia). */
   targetMin: number;
   targetMax: number;
@@ -262,14 +269,26 @@ export function estimateCalories(input: {
 }): CalorieEstimate {
   const bmr = basalMetabolicRate(input.sex, input.weightKg, input.heightCm, input.ageYears);
   const tdee = bmr * ACTIVITY_FACTORS[input.activity].factor;
-  const [targetMin, targetMax] =
+  // Piso de segurança: a faixa nunca fica abaixo do gasto basal
+  // (TMB) nem do mínimo absoluto comum (1.200 kcal feminino /
+  // 1.500 masculino). Déficit que furaria o piso é cortado, não
+  // recomendado — comer abaixo do basal sem acompanhamento faz mal.
+  const floor = Math.max(bmr, input.sex === "female" ? 1200 : 1500);
+  let [targetMin, targetMax] =
     input.goal === "lose" ? [tdee - 500, tdee - 300]
     : input.goal === "gain" ? [tdee + 250, tdee + 500]
     : [tdee - 100, tdee + 100];
+  const floored = targetMin < floor;
+  if (floored) {
+    targetMin = floor;
+    targetMax = Math.max(targetMax, floor);
+  }
   const midpoint = (targetMin + targetMax) / 2;
   return {
     bmr: Math.round(bmr),
     tdee: Math.round(tdee),
+    floor: Math.round(floor),
+    floored,
     targetMin: Math.round(targetMin),
     targetMax: Math.round(targetMax),
     proteinG: Math.round((midpoint * 0.3) / 4),
@@ -289,4 +308,36 @@ export function formatDuration(totalSeconds: number): string {
   const seconds = totalSeconds % 60;
   if (minutes === 0) return `${seconds}s`;
   return seconds === 0 ? `${minutes}min` : `${minutes}min ${seconds}s`;
+}
+
+/**
+ * Combinação de números que não fecha (ex.: altura em metros
+ * digitada como centímetro, peso trocado): devolve a explicação
+ * simples pra tela, ou null quando está tudo plausível.
+ */
+export function implausibleBodyMessage(input: {
+  weightKg: number;
+  heightCm: number;
+  ageYears?: number;
+}): string | null {
+  const { weightKg, heightCm, ageYears } = input;
+  if (!(weightKg >= 20 && weightKg <= 500)) {
+    return "Confira seu peso em quilos (ex.: 72). Esse número não parece um peso de adulto.";
+  }
+  if (!(heightCm >= 100 && heightCm <= 250)) {
+    return "Confira sua altura em centímetros (ex.: 172 quer dizer 1,72 m).";
+  }
+  if (ageYears !== undefined && !(ageYears >= 18 && ageYears <= 120)) {
+    return "Confira seu ano de nascimento: a Movah e as ferramentas de saúde são para maiores de 18 anos.";
+  }
+  const bmi = weightKg / ((heightCm / 100) ** 2);
+  if (bmi < 12 || bmi > 70) {
+    return "Peso e altura não combinam: um dos dois provavelmente foi digitado trocado. Confira os dois números e tente de novo.";
+  }
+  return null;
+}
+
+/** Idade aproximada a partir do ano de nascimento (sem guardar o dia). */
+export function ageFromBirthYear(birthYear: number): number {
+  return new Date().getFullYear() - birthYear;
 }

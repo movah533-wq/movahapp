@@ -1,6 +1,6 @@
 import Link from "next/link";
 import MovahLogo from "@/components/MovahLogo";
-import { LEGAL_UPDATED_LABEL, type LegalIdentity } from "@/lib/legal";
+import { LEGAL_UPDATED_LABEL, missingLegalIdentityFields, type LegalIdentity } from "@/lib/legal";
 
 export type LegalDoc = "termos" | "privacidade" | "regras";
 
@@ -28,7 +28,10 @@ export function SellerIdentityBlock({ identity, showPendingNotice = true }: { id
       </div>
     );
   }
+  const missing = missingLegalIdentityFields(identity)
+    .filter((field) => !field.includes("DPO"));
   return (
+    <>
     <ul className="legal-identity">
       {identity.sellerLegalName && <li><strong>Responsável:</strong> {identity.sellerLegalName}</li>}
       {identity.sellerDocument && <li><strong>Documento (CPF/CNPJ):</strong> {identity.sellerDocument}</li>}
@@ -39,6 +42,14 @@ export function SellerIdentityBlock({ identity, showPendingNotice = true }: { id
       )}
       {identity.sellerContactPhone && <li><strong>Telefone/WhatsApp:</strong> {identity.sellerContactPhone}</li>}
     </ul>
+    {showPendingNotice && missing.length > 0 && (
+      <div className="notice">
+        Identificação do vendedor ainda incompleta: falta {missing.join(", ")}.
+        A Movah está completando esse cadastro; confira o número oficial e o
+        nome do recebedor antes de qualquer Pix.
+      </div>
+    )}
+    </>
   );
 }
 
@@ -46,10 +57,13 @@ export function DpoBlock({ identity }: { identity: LegalIdentity }) {
   if (!identity.dpoContactEmail && !identity.dpoName) {
     return (
       <p>
-        Para exercer seus direitos sobre dados pessoais, use primeiro as opções
-        dentro do aplicativo (exportar dados e excluir conta em Configurações)
-        e o canal de contato da Movah indicado acima. O contato direto do
-        encarregado de dados (DPO) será publicado nesta página.
+        O contato direto do encarregado de dados (DPO) ainda não foi
+        publicado nesta página — não prometa a si mesmo um e-mail que ainda
+        não existe aqui. Enquanto isso, exerça seus direitos pelas opções
+        dentro do aplicativo (exportar dados e excluir conta em
+        Configurações) e pelo canal de contato da Movah indicado acima,
+        quando ele estiver preenchido; se nenhum canal estiver publicado,
+        use o WhatsApp de vendas indicado na loja.
       </p>
     );
   }
@@ -113,7 +127,10 @@ function Termos({ identity }: { identity: LegalIdentity }) {
       <p>
         Sua linha de evolução (peso, medidas, notas e fotos) nasce privada:
         só você lê. Você pode compartilhar registro a registro com seguidores
-        ou publicamente, se quiser. A administração e a moderação{" "}
+        ou publicamente, se quiser — e, se seu perfil for privado, registro
+        “público” continua só para seguidores aceitos enquanto o perfil
+        estiver privado. Compartilhar mostra também título, anotação, peso e
+        medidas daquele registro para quem pode ver. A administração e a moderação{" "}
         <strong>não leem sua evolução privada nem suas mensagens privadas</strong>,
         nem mesmo quando há denúncia. Denúncia serve para a equipe avaliar o
         conteúdo público denunciado, remover o que quebra as regras e suspender
@@ -251,6 +268,17 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
         <li><strong>Compras:</strong> pedidos, itens, endereço de entrega (inclusive correções feitas por você enquanto o pedido aguarda Pix), código da solicitação, status do Pix manual e o aviso “já paguei”, quando você o envia. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
         <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
+        <li>
+          <strong>Avisos no aparelho (push), só se você ativar:</strong> guardamos
+          o endereço de envio do seu navegador/aparelho, as chaves técnicas
+          desse envio e o modelo do aparelho/navegador, para mandar aviso de
+          mensagem, curtida, comentário e compra. O conteúdo do aviso passa
+          pelo serviço de push do seu aparelho (Google, Apple ou Mozilla,
+          conforme o navegador). Você desativa quando quiser nas configurações
+          do aparelho ou da Movah; desativar apaga esse cadastro, e excluir a
+          conta também apaga. As chaves de envio nunca vão na exportação dos
+          seus dados.
+        </li>
       </ul>
       <p>Não vendemos seus dados pessoais e não usamos seus dados de saúde para propaganda.</p>
 
@@ -260,6 +288,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         <li><strong>Vercel</strong> — hospedagem do aplicativo.</li>
         <li><strong>Google</strong> — apenas se você entrar com sua conta Google.</li>
         <li><strong>WhatsApp (Meta)</strong> — a conversa de vendas que você inicia para pagar por Pix.</li>
+        <li><strong>Serviços de aviso no aparelho (Google, Apple e Mozilla)</strong> — só se você ativar os avisos: eles entregam a notificação no seu aparelho, sem ler suas mensagens privadas (o aviso leva só o resumo que aparece na tela).</li>
       </ul>
       <p>
         Esses provedores podem processar dados fora do Brasil, com as
@@ -273,6 +302,9 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         <li>Ao excluir a conta: perfil, conteúdo, evolução, dados de saúde, mensagens e mídias são apagados; pedidos/pagamentos ficam anonimizados pelo prazo de obrigação fiscal/contábil (em regra, 5 anos).</li>
         <li>Cópias de segurança dos provedores giram por período limitado e depois são substituídas.</li>
         <li>Denúncias e registros de moderação podem ficar pelo tempo necessário para segurança da comunidade e defesa de direitos, sem expor sua evolução ou mensagens privadas.</li>
+        <li>Avisos no aparelho (push): o cadastro do aparelho fica enquanto os avisos estiverem ativados; desativar ou excluir a conta apaga. Notificação lida some em 30 minutos; não lida fica até você ler ou excluir a conta.</li>
+        <li>Saúde e evolução: ficam enquanto você mantiver (evolução privada e Saúde são suas; apagar nas telas próprias remove de verdade, inclusive a foto da evolução). Revogar a Saúde para a coleta na hora; o que já estava guardado só sai se você mandar apagar.</li>
+        <li>Mensagem apagada só pra você sai da sua tela na hora; mensagem apagada pra todos vira um aviso de “mensagem apagada” na conversa, sem o conteúdo nem a mídia.</li>
       </ul>
 
       <h2>Seus direitos (LGPD)</h2>
@@ -281,8 +313,9 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         anonimização ou eliminação, pedir portabilidade, saber com quem
         compartilhamos e revogar consentimento. No aplicativo você já pode{" "}
         <strong>exportar seus dados</strong> e <strong>excluir sua conta</strong>{" "}
-        em Configurações. Para os demais pedidos, use o contato do encarregado
-        acima. Você também pode reclamar à ANPD (Autoridade Nacional de
+        em Configurações. Para os demais pedidos, use o canal indicado no
+        começo desta política (encarregado, quando publicado, ou o contato
+        da Movah). Você também pode reclamar à ANPD (Autoridade Nacional de
         Proteção de Dados).
       </p>
 

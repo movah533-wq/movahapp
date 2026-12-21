@@ -2,10 +2,10 @@
 
 import MovahLogo from "@/components/MovahLogo";
 import InstallApp from "@/components/InstallApp";
-import ConsentGate from "@/components/ConsentGate";
+import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import Onboarding from "@/components/Onboarding";
-import { authErrorMessage, currentSharedNext, friendlyErrorMessage, loginUrlWithNext, signOutDestination } from "@/lib/auth";
+import { authErrorMessage, captureAppOrigin, clearMovahSessionState, currentSharedNext, friendlyErrorMessage, hardNavigate, isInstalledApp, loginUrlWithNext, signOutDestination, signOutMovah } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
@@ -19,7 +19,9 @@ import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/Media
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage } from "@/components/ui";
+import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage } from "@/components/ui";
+import { validateMediaFiles } from "@/lib/mediaValidation";
+import { openOverlay } from "@/lib/overlay";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
@@ -46,6 +48,7 @@ import {
   loadSuggestions,
   loadTrendingHashtags,
   loadUnreadMessagesCount,
+  searchHashtags,
   searchPostsPage,
   searchProfiles,
   type Page,
@@ -65,8 +68,10 @@ import {
   openWhatsapp,
   orderShippingLabel,
   programWhatsappMessage,
+  isValidSalesWhatsapp,
   purchaseStatusLabel,
   reportManualPixPaid,
+  salesInactiveReason,
   reserveWhatsappPopup,
   sendWhatsappPopup,
   shippingAddressLines,
@@ -96,6 +101,20 @@ import type {
   Story,
   TrainingProgram,
 } from "@/lib/types";
+
+function lessonTypeLabel(type: string): string {
+  return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo" }[type] ?? "Aula";
+}
+function programStatusLabel(status: string): string {
+  return { published: "Publicado", draft: "Rascunho", archived: "Arquivado" }[status] ?? status;
+}
+function productStatusLabel(status: string): string {
+  return { active: "Ativo", draft: "Rascunho", archived: "Arquivado" }[status] ?? status;
+}
+function isSupplementProduct(product: { name: string; description?: string | null; category?: { name: string } | null }): boolean {
+  const text = `${product.name} ${product.description ?? ""} ${product.category?.name ?? ""}`.toLowerCase();
+  return /suplemento|whey|creatina|proteína|proteina|pré-treino|pre-treino|termogênico|termogenico|vitamina|colágeno|colageno|bcaa|glutamina|hipercalórico|hipercalorico/.test(text);
+}
 
 type View = "feed" | "explore" | "reels" | "create" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
 type NavTarget = View | "evolution" | "admin";
@@ -186,7 +205,7 @@ function viewFromHash(hash: string): View | null {
  * o destino e a pessoa cai de novo numa conversa/post antigo, mesmo
  * estando em outra tela.
  */
-const DESTINATION_PARAMS = ["conversa", "post", "profile", "programa", "produto"] as const;
+const DESTINATION_PARAMS = ["conversa", "post", "profile", "programa", "produto", "story"] as const;
 
 function urlWithoutDestinationParams(hash?: string): string {
   const url = new URL(window.location.href);
@@ -224,20 +243,40 @@ export default function SocialApp() {
   const [view, setView] = useState<View>("feed");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  // Toasts em fila: um de cada vez, nunca sobrepostos. Repetido igual
+  // ao que já está na tela/fila não entra de novo.
+  const [toast, setToast] = useState<{ id: number; kind: "notice" | "error"; message: string } | null>(null);
+  const toastQueueRef = useRef<Array<{ id: number; kind: "notice" | "error"; message: string }>>([]);
+  const toastIdRef = useRef(0);
+  const toastRef = useRef<typeof toast>(null);
+  useEffect(() => { toastRef.current = toast; }, [toast]);
+  const showToast = useCallback((kind: "notice" | "error", message: string) => {
+    if (!message) return;
+    if (toastRef.current?.kind === kind && toastRef.current.message === message) return;
+    if (toastQueueRef.current.some((item) => item.kind === kind && item.message === message)) return;
+    toastIdRef.current += 1;
+    const item = { id: toastIdRef.current, kind, message };
+    if (toastRef.current) {
+      toastQueueRef.current.push(item);
+    } else {
+      toastRef.current = item;
+      setToast(item);
+    }
+  }, []);
+  const showNotice = useCallback((message: string) => showToast("notice", message), [showToast]);
+  const showError = useCallback((message: string) => showToast("error", message), [showToast]);
+  const error = toast?.kind === "error" ? toast.message : "";
   useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 3600);
+    if (!toast) return;
+    const timer = window.setTimeout(() => {
+      const next = toastQueueRef.current.shift() ?? null;
+      toastRef.current = next;
+      setToast(next);
+    }, toast.kind === "error" ? 5200 : 3600);
     return () => window.clearTimeout(timer);
-  }, [notice]);
-  // Erro também é toast temporário: aparece sobreposto e some sozinho,
-  // sem bloco fixo empurrando a tela nem ficar preso no topo.
-  useEffect(() => {
-    if (!error) return;
-    const timer = window.setTimeout(() => setError(""), 5200);
-    return () => window.clearTimeout(timer);
-  }, [error]);
+  }, [toast]);
+  // Erro da tela de entrada não some sozinho: fica até a pessoa agir.
+  const [entryError, setEntryError] = useState("");
   useEffect(() => {
     const unlock = () => unlockNotificationSounds();
     window.addEventListener("pointerdown", unlock, { once: true });
@@ -249,6 +288,29 @@ export default function SocialApp() {
   }, []);
   const [posts, setPosts] = useState<Post[]>([]);
   const [reelStartId, setReelStartId] = useState<string | null>(null);
+  const [reelSeed, setReelSeed] = useState<Post | null>(null);
+  // Seguir/desseguir vale pra todas as telas: quem muda avisa aqui e
+  // sugestões, explorar, vídeos e perfil leem o mesmo estado.
+  const [followStatusById, setFollowStatusById] = useState<
+    Record<string, "pending" | "accepted" | null>
+  >({});
+  const handleFollowChanged = useCallback((
+    profileId: string,
+    status: "pending" | "accepted" | null,
+  ) => {
+    setFollowStatusById((current) => ({ ...current, [profileId]: status }));
+    setPosts((rows) => rows.map((post) => post.author_id === profileId
+      ? { ...post, follow_status: status }
+      : post));
+  }, []);
+  const handleEngagementChanged = useCallback((postId: string, patch: Partial<Post>) => {
+    setPosts((rows) => rows.map((post) => (post.id === postId ? { ...post, ...patch } : post)));
+    setReelSeed((seed) => (seed?.id === postId ? { ...seed, ...patch } : seed));
+  }, []);
+  const openReel = useCallback((post: Post) => {
+    setReelSeed(post);
+    setReelStartId(post.id);
+  }, []);
   const [stories, setStories] = useState<Story[]>([]);
   const [suggestions, setSuggestions] = useState<Profile[]>([]);
   const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
@@ -261,6 +323,7 @@ export default function SocialApp() {
   const [loadingMorePosts, setLoadingMorePosts] = useState(false);
   const [postsSource, setPostsSource] = useState<{ kind: "feed" | "explore" | "reels" | "search"; term?: string; goal?: string | null }>({ kind: "feed" });
   const [focusPostId, setFocusPostId] = useState<string | null>(null);
+  const [sharedPostOpen, setSharedPostOpen] = useState(false);
   const [focusComments, setFocusComments] = useState(false);
   const postsCursorRef = useRef<string | null>(null);
   // Sequência das cargas da lista principal: resposta antiga (ex.: feed
@@ -281,13 +344,21 @@ export default function SocialApp() {
   // Conversa que a notificação/perfil mandou abrir: vai por prop, não
   // por sessionStorage, pra abertura não depender de remontagem.
   const [pendingConversation, setPendingConversation] = useState<{ id: string; nonce: number } | null>(null);
+  // Mensagens, depois de abertas, ficam montadas (escondidas) ao
+  // trocar de tela: mensagem pendente/falha, rascunho e conversa não
+  // somem por navegar pra outra aba e voltar.
+  const [messagesMounted, setMessagesMounted] = useState(false);
+  if (view === "messages" && !messagesMounted) setMessagesMounted(true);
   const [createKey, setCreateKey] = useState(0);
   const [sectionErrors, setSectionErrors] = useState<{ stories?: string; suggestions?: string; feed?: string }>({});
   const [seenSuggestionIds, setSeenSuggestionIds] = useState<string[]>([]);
   const [onboarding, setOnboarding] = useState<"checking" | "show" | "done">("checking");
   const menuCloseRef = useRef<HTMLButtonElement>(null);
 
-  const refreshBadges = useCallback(async (profileId: string) => {
+  const badgesTimerRef = useRef<number | null>(null);
+  const badgesInFlightRef = useRef(false);
+  const badgesQueuedRef = useRef<string | null>(null);
+  const refreshBadgesNow = useCallback(async (profileId: string) => {
     // Badge é enfeite: se falhar, o app continua utilizável.
     try {
       const supabase = getSupabase();
@@ -305,6 +376,30 @@ export default function SocialApp() {
       // Mantém os contadores atuais.
     }
   }, []);
+
+  // Rajadas de eventos (realtime) viram uma recarga só de contadores.
+  const refreshBadges = useCallback(async (profileId: string) => {
+    if (badgesInFlightRef.current) {
+      badgesQueuedRef.current = profileId;
+      return;
+    }
+    if (badgesTimerRef.current) window.clearTimeout(badgesTimerRef.current);
+    await new Promise<void>((resolve) => {
+      badgesTimerRef.current = window.setTimeout(() => {
+        badgesTimerRef.current = null;
+        resolve();
+      }, 250);
+    });
+    badgesInFlightRef.current = true;
+    try {
+      await refreshBadgesNow(profileId);
+    } finally {
+      badgesInFlightRef.current = false;
+      const queued = badgesQueuedRef.current;
+      badgesQueuedRef.current = null;
+      if (queued) void refreshBadges(queued);
+    }
+  }, [refreshBadgesNow]);
 
   const refreshSuggestions = useCallback(async (profile: Profile, excludeIds: string[] = []) => {
     try {
@@ -367,20 +462,19 @@ export default function SocialApp() {
       if (postsLoadSeqRef.current !== seq) return;
       applyPostsPage(page, true);
     } catch (err) {
-      setError(errorMessage(err));
+      showError(errorMessage(err));
     } finally {
       setLoadingMorePosts(false);
     }
-  }, [applyPostsPage, loadingMorePosts, me, postsHasMore, postsSource]);
+  }, [applyPostsPage, loadingMorePosts, me, postsHasMore, postsSource, showError]);
 
   /** Filtro por meta do Explorar: recarrega a grade só com autores daquela meta. */
   const applyExploreGoal = useCallback(async (goal: string | null) => {
     if (!me) return;
     const seq = ++postsLoadSeqRef.current;
     setPostsSource({ kind: "explore", goal });
-    setPosts([]);
-    postsCursorRef.current = null;
-    setPostsHasMore(false);
+    // Mantém a grade atual até a nova chegar: se falhar, a pessoa não
+    // perde o contexto que estava vendo.
     setBusy(true);
     try {
       const page = await loadExplorePage(me.id, null, 20, goal);
@@ -427,7 +521,7 @@ export default function SocialApp() {
   useEffect(() => {
     const goOnline = () => {
       setOnline(true);
-      setNotice("Conexão de volta.");
+      showNotice("Conexão de volta.");
       if (me) void refreshBadges(me.id);
     };
     const goOffline = () => setOnline(false);
@@ -437,12 +531,14 @@ export default function SocialApp() {
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
     };
-  }, [me, refreshBadges]);
+  }, [me, refreshBadges, showNotice]);
 
   useEffect(() => {
     let cancelled = false;
+    let redirecting = false;
     async function init() {
       try {
+        captureAppOrigin();
         // Regra de entrada do dono:
         // - Navegador, raiz limpa: sempre a página de baixar, mesmo
         //   logado (Entrar/Cadastrar ficam em cima dela).
@@ -450,11 +546,7 @@ export default function SocialApp() {
         //   compartilhado ou já dentro do app (tela no hash, ex.:
         //   atualizar): nunca a página de baixar — logado entra no
         //   feed, sem sessão vai pro login.
-        const fromInstalledApp =
-          new URLSearchParams(window.location.search).get("origem") === "app" ||
-          window.matchMedia("(display-mode: standalone)").matches ||
-          window.matchMedia("(display-mode: fullscreen)").matches ||
-          (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+        const fromInstalledApp = isInstalledApp();
         const inApp =
           fromInstalledApp ||
           currentSharedNext() !== "/" ||
@@ -488,6 +580,9 @@ export default function SocialApp() {
           // compartilhado ou tela do app no hash): tela de entrar,
           // preservando o destino compartilhado. Nunca a página
           // de baixar aqui dentro.
+          // Mantém o carregamento do M até o login montar (sem
+          // piscar a tela de erro de entrada no caminho).
+          redirecting = true;
           router.replace(loginUrlWithNext(currentSharedNext()));
           return;
         }
@@ -531,6 +626,8 @@ export default function SocialApp() {
           await supabase.from("user_settings").upsert({ user_id: user.id });
         }
         if (cancelled) return;
+        // Aceite conferido em paralelo com o resto da abertura.
+        preloadConsent(profile.id);
         setMe(profile);
         const params = new URLSearchParams(window.location.search);
         const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -539,6 +636,7 @@ export default function SocialApp() {
         const requestedProductId = params.get("produto");
         const postId = params.get("post");
         const requestedConversationId = params.get("conversa");
+        const requestedStoryId = params.get("story");
         // Destino de link/notificação vale uma vez: captura, abre e
         // limpa da URL, deixando só o hash da tela. Assim, atualizar
         // a página depois mantém a pessoa onde ela está (pelo hash),
@@ -558,7 +656,16 @@ export default function SocialApp() {
           movahView: destinationView,
           profileId: requestedProfileId && uuid.test(requestedProfileId) ? requestedProfileId : profile.id,
         });
-        if (requestedConversationId && uuid.test(requestedConversationId)) {
+        if (requestedStoryId && uuid.test(requestedStoryId)) {
+          // Destino de story (push de curtida no story): abre o
+          // visualizador no autor daquele story, se ainda existir.
+          setSelectedProfileId(profile.id);
+          setView("feed");
+          const { data: storyRow } = await supabase
+            .from("stories").select("author_id").eq("id", requestedStoryId).maybeSingle();
+          if (storyRow?.author_id) setStoryAuthorId(storyRow.author_id);
+          else showNotice("Esse story não está mais disponível.");
+        } else if (requestedConversationId && uuid.test(requestedConversationId)) {
           // Clique em notificação do sistema/PWA: cai direto na conversa.
           setSelectedProfileId(profile.id);
           setPendingConversation({ id: requestedConversationId, nonce: 1 });
@@ -577,7 +684,7 @@ export default function SocialApp() {
           setView("shop");
         } else {
           const restoredView = viewFromHash(window.location.hash);
-          const restoredProfileId = sessionStorage.getItem("movah-profile-id");
+          const restoredProfileId = sessionStorage.getItem(`movah-profile-id:${profile.id}`);
           if (restoredView === "profile" && restoredProfileId && uuid.test(restoredProfileId)) {
             setSelectedProfileId(restoredProfileId);
             setView("profile");
@@ -587,20 +694,25 @@ export default function SocialApp() {
           }
         }
 
-        // Onboarding só para quem ainda não fez e não completou o perfil.
+        // Feed liberado já: sugestões, contadores, stories e a
+        // checagem de onboarding chegam em paralelo, sem segurar a
+        // abertura atrás deles.
+        if (!cancelled) setLoading(false);
         const profileComplete = Boolean(profile.avatar_url && profile.fitness_goal && profile.bio);
-        try {
-          const { data: settings, error: settingsError } = await supabase
-            .from("user_settings")
-            .select("onboarding_completed_at")
-            .eq("user_id", profile.id)
-            .maybeSingle();
-          if (!cancelled) {
-            setOnboarding(!settingsError && settings && !settings.onboarding_completed_at && !profileComplete ? "show" : "done");
+        void (async () => {
+          try {
+            const { data: settings, error: settingsError } = await supabase
+              .from("user_settings")
+              .select("onboarding_completed_at")
+              .eq("user_id", profile.id)
+              .maybeSingle();
+            if (!cancelled) {
+              setOnboarding(!settingsError && settings && !settings.onboarding_completed_at && !profileComplete ? "show" : "done");
+            }
+          } catch {
+            if (!cancelled) setOnboarding("done");
           }
-        } catch {
-          if (!cancelled) setOnboarding("done");
-        }
+        })();
 
         // Cada seção carrega por si: falha parcial não derruba o app.
         const loadPosts = async () => {
@@ -611,10 +723,11 @@ export default function SocialApp() {
               setPostsHasMore(false);
               postsCursorRef.current = null;
               setFocusPostId(shared.id);
+              setSharedPostOpen(true);
               setView("feed");
               return;
             }
-            setNotice("A publicação compartilhada não está disponível para a sua conta.");
+            showNotice("A publicação compartilhada não está disponível para a sua conta.");
           }
           const restoredView = viewFromHash(window.location.hash);
           if (restoredView === "explore" || restoredView === "reels") {
@@ -635,14 +748,14 @@ export default function SocialApp() {
           setSectionErrors((current) => ({ ...current, feed: "Não foi possível carregar seu feed agora." }));
         }
       } catch (err) {
-        if (!cancelled) setError(errorMessage(err));
+        if (!cancelled) setEntryError(errorMessage(err));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !redirecting) setLoading(false);
       }
     }
     void init();
     return () => { cancelled = true; };
-  }, [applyPostsPage, loadMainPosts, refreshBadges, refreshStories, refreshSuggestions, router]);
+  }, [applyPostsPage, loadMainPosts, refreshBadges, refreshStories, refreshSuggestions, router, showNotice]);
 
   // Avisa a camada de carregamento/atualização que o conteúdo ficou
   // pronto, pra ela sair de vez sem ficar girando na frente do app.
@@ -658,15 +771,33 @@ export default function SocialApp() {
     const channel = supabase
       .channel(`movah-notifications-${me.id}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, (payload) => {
-        const row = payload.new as { type?: string; actor_id?: string | null };
-        if (row.actor_id !== me.id) playNotificationSound(row.type ?? "default");
+        const row = payload.new as { id?: string; type?: string; actor_id?: string | null };
+        if (row.actor_id !== me.id) playNotificationSound(row.type ?? "default", row.id);
         void refreshBadges(me.id);
       })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => {
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, () => {
         void refreshBadges(me.id);
       })
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "notifications" }, () => {
+        void refreshBadges(me.id);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, () => {
+        void refreshBadges(me.id);
+      })
+      .subscribe((status) => {
+        // Reconectou depois de cair: contadores ressincronizam.
+        if (status === "SUBSCRIBED") void refreshBadges(me.id);
+      });
+    const resync = () => {
+      if (document.visibilityState === "visible") void refreshBadges(me.id);
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("online", resync);
+    return () => {
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("online", resync);
+      void supabase.removeChannel(channel);
+    };
   }, [me, refreshBadges]);
 
   useEffect(() => {
@@ -690,8 +821,8 @@ export default function SocialApp() {
     // um perfil visitado antes preso na sessão pra atualização cair nele.
     const effectiveProfileId = profileId ?? (next === "profile" && me ? me.id : selectedProfileId);
     try {
-      sessionStorage.setItem("movah-scroll", JSON.stringify(scrollByViewRef.current));
-      if (effectiveProfileId) sessionStorage.setItem("movah-profile-id", effectiveProfileId);
+      if (me) sessionStorage.setItem(`movah-scroll:${me.id}`, JSON.stringify(scrollByViewRef.current));
+      if (effectiveProfileId && me) sessionStorage.setItem(`movah-profile-id:${me.id}`, effectiveProfileId);
     } catch {
       // Histórico continua valendo sem o armazenamento da sessão.
     }
@@ -706,7 +837,7 @@ export default function SocialApp() {
   async function changeView(next: View, push = true) {
     if (push && historyReadyRef.current && next !== view) pushHistory(next);
     setView(next);
-    setError("");
+    
     if (next === "profile" && me) setSelectedProfileId(me.id);
     if (me && ["feed", "explore", "reels"].includes(next)) {
       // A lista é compartilhada entre feed/explorar/vídeos: ao trocar de
@@ -736,7 +867,6 @@ export default function SocialApp() {
 
   /** Abre direto aquela conversa (notificação de mensagem, perfil). */
   function openConversationById(conversationId: string) {
-    sessionStorage.setItem("movah-conversation", conversationId);
     setPendingConversation((current) => ({ id: conversationId, nonce: (current?.nonce ?? 0) + 1 }));
     void changeView("messages");
   }
@@ -782,7 +912,7 @@ export default function SocialApp() {
       }
       void changeView(target, false).then(() => {
         try {
-          const saved = JSON.parse(sessionStorage.getItem("movah-scroll") ?? "{}") as Record<string, number>;
+          const saved = JSON.parse(sessionStorage.getItem(`movah-scroll:${me.id}`) ?? "{}") as Record<string, number>;
           const y = saved[target];
           if (typeof y === "number") requestAnimationFrame(() => window.scrollTo(0, y));
         } catch {
@@ -821,14 +951,20 @@ export default function SocialApp() {
       setProfileViewKey((key) => key + 1);
       setSelectedProfileId(me.id);
       setView("profile");
-      setError("");
+      
       return;
     }
     if (target === "profile") {
       setProfileInitialTab("posts");
       setProfileViewKey((key) => key + 1);
     }
-    if (target === "create") { setCreateInitialMode("feed"); setCreateLocked(false); setCreateKey((key) => key + 1); }
+    if (target === "create") {
+      setCreateInitialMode("feed"); setCreateLocked(false); setCreateKey((key) => key + 1);
+      // Permissão de publicação fresca ao abrir o Criar.
+      if (me) void getProfile(me.id).then((fresh) => { if (fresh) setMe(fresh); }).catch(() => undefined);
+    }
+    if (target === "reels") { setReelSeed(null); setReelStartId(null); }
+    if (target === "feed") setSharedPostOpen(false);
     if (target === "programs") setCtaProgramId(null);
     if (target === "shop") setCtaProductId(null);
     void changeView(target);
@@ -855,9 +991,11 @@ export default function SocialApp() {
     return view === target;
   }
 
+  const followBusyRef = useRef<Set<string>>(new Set());
   async function followSuggestion(profile: Profile) {
-    if (!me) return;
-    setBusy(true); setError("");
+    if (!me || followBusyRef.current.has(profile.id)) return;
+    followBusyRef.current.add(profile.id);
+    setBusy(true); 
     try {
       const { error: followError } = await getSupabase().from("follows").insert({
         follower_id: me.id,
@@ -865,9 +1003,10 @@ export default function SocialApp() {
         status: profile.is_private ? "pending" : "accepted",
       });
       if (followError) throw followError;
+      handleFollowChanged(profile.id, profile.is_private ? "pending" : "accepted");
       const remaining = suggestions.filter((row) => row.id !== profile.id);
       setSuggestions(remaining);
-      setNotice(profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
+      showNotice(profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
       // Repõe a sugestão com gente nova, sem repetir quem já apareceu.
       const seen = [...seenSuggestionIds, profile.id, ...remaining.map((row) => row.id)];
       setSeenSuggestionIds(seen);
@@ -881,8 +1020,9 @@ export default function SocialApp() {
         try { await loadMainPosts(me, "feed"); } catch { /* feed mantém o que tem */ }
       }
     } catch (err) {
-      setError(errorMessage(err));
+      showError(errorMessage(err));
     } finally {
+      followBusyRef.current.delete(profile.id);
       setBusy(false);
     }
   }
@@ -904,9 +1044,25 @@ export default function SocialApp() {
     setStoryAuthorId(story.author_id);
   }
 
+  // Sessão expirada/revogada em outra aba (ou troca de conta):
+  // limpa o estado desta conta e volta conforme a regra de entrada
+  // (navegador → página de baixar; app instalado → login).
+  useEffect(() => {
+    if (!me) return;
+    const { data: subscription } = getSupabase().auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || (event === "TOKEN_REFRESHED" && !session)) {
+        clearMovahSessionState();
+        hardNavigate(signOutDestination());
+      } else if (session?.user && session.user.id !== me.id) {
+        clearMovahSessionState();
+        window.location.reload();
+      }
+    });
+    return () => subscription.subscription.unsubscribe();
+  }, [me]);
+
   async function signOut() {
-    await getSupabase().auth.signOut();
-    router.replace(signOutDestination());
+    await signOutMovah();
   }
 
   if (loading) return <main className="auth-wrap"><Loading text="Carregando a Movah..." /></main>;
@@ -916,7 +1072,7 @@ export default function SocialApp() {
       <main className="auth-wrap">
         <section className="card auth-card">
           <h1>Não foi possível carregar sua conta.</h1>
-          {error && <div className="error" role="alert">{error}</div>}
+          {entryError && <div className="error" role="alert">{entryError}</div>}
           <div className="row" style={{ flexWrap: "wrap" }}>
             <button className="btn" onClick={() => window.location.reload()}>Tentar de novo</button>
             <button className="btn secondary" onClick={() => router.replace(loginUrlWithNext(currentSharedNext()))}>Ir para o login</button>
@@ -994,7 +1150,7 @@ export default function SocialApp() {
         <p className="muted">Sem sugestões novas agora. Explore pessoas e hashtags em Explorar.</p>
       ) : (
         <div className="list">
-          {suggestions.map((profile) => (
+          {suggestions.filter((profile) => !followStatusById[profile.id]).map((profile) => (
             <div className="list-item" key={profile.id}>
               <Avatar profile={profile} />
               <button className="grow" style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }} onClick={() => openProfile(profile.id)}>
@@ -1075,10 +1231,17 @@ export default function SocialApp() {
             Você está sem internet. O que você escrever fica guardado aqui — quando a conexão voltar, tente de novo.
           </div>
         )}
-        <PwaSetup onNotice={setNotice} hideInstallCard={view === "messages" || view === "create" || view === "reels"} />
+        <PwaSetup onNotice={showNotice} hideInstallCard={view === "messages" || view === "create" || view === "reels" || view === "cart" || view === "purchases" || Boolean(toast)} />
 
-        {error && <div className="toast toast-error" role="alert">{error}</div>}
-        {notice && <div className="toast" role="status">{notice}</div>}
+        {toast && (
+          <div
+            key={toast.id}
+            className={`toast ${toast.kind === "error" ? "toast-error" : ""}`}
+            role={toast.kind === "error" ? "alert" : "status"}
+          >
+            {toast.message}
+          </div>
+        )}
         {me.is_suspended && <div className="error">Sua conta está suspensa pela moderação. Você pode consultar seu perfil, mas não publicar ou interagir.</div>}
 
         {view === "explore" && (
@@ -1104,15 +1267,18 @@ export default function SocialApp() {
               }}
               onGoalFilter={(goal) => void applyExploreGoal(goal)}
               onOpenProfile={openProfile}
-              onOpenReel={(post) => { setReelStartId(post.id); void changeView("reels"); }}
+              onOpenReel={(post) => { openReel(post); void changeView("reels"); }}
+              followStatusById={followStatusById}
+              onFollowChanged={handleFollowChanged}
+              onEngagementChanged={handleEngagementChanged}
               onOpenProgram={(id) => { setCtaProgramId(id); setCtaProductId(null); void changeView("programs"); }}
               onOpenProduct={(id) => { setCtaProductId(id); setCtaProgramId(null); void changeView("shop"); }}
               onCreate={() => navigate("create")}
               onReport={(type, id) => setReportTarget({ type, id })}
               onRefreshPost={refreshSinglePost}
               onOpenCta={openPostCta}
-              onError={setError}
-              onNotice={setNotice}
+              onError={showError}
+              onNotice={showNotice}
             />
           )
         )}
@@ -1123,6 +1289,23 @@ export default function SocialApp() {
               <SectionError message={sectionErrors.stories} onRetry={() => void refreshStories(me.id)} />
             ) : (
               <StoriesBar stories={stories} me={me} onOpen={openStory} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
+            )}
+            {sharedPostOpen && (
+              <div className="shared-post-banner" role="status">
+                <span>Você está vendo uma publicação compartilhada.</span>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    setSharedPostOpen(false);
+                    setFocusPostId(null);
+                    setFocusComments(false);
+                    void changeView("feed");
+                  }}
+                >
+                  Ver meu feed
+                </button>
+              </div>
             )}
             {suggestionsBlock("suggestions-mobile")}
             {busy && posts.length === 0 && (
@@ -1148,9 +1331,10 @@ export default function SocialApp() {
                 </div>
               </Empty>
             )}
-            {posts.map((post) => (
+            {posts.map((post, postIndex) => (
               <PostCard
                 key={post.id}
+                eagerMedia={postIndex === 0}
                 post={post}
                 me={me}
                 onOpenProfile={openProfile}
@@ -1158,19 +1342,24 @@ export default function SocialApp() {
                 onChanged={() => void refreshSinglePost(post.id)}
                 initialShowComments={focusComments && focusPostId === post.id}
                 onOpenCta={openPostCta}
-                onOpenReel={(post) => { setReelStartId(post.id); void changeView("reels"); }}
+                onOpenReel={(post) => { openReel(post); void changeView("reels"); }}
+                onEngagementChanged={handleEngagementChanged}
                 onHashtag={(tag) => {
-                  sessionStorage.setItem("movah-explore-term", `#${tag}`);
+                  sessionStorage.setItem(`movah-explore-term:${me.id}`, `#${tag}`);
                   void changeView("explore");
                 }}
-                onNotice={setNotice}
-                onError={setError}
+                onMention={(username) => {
+                  sessionStorage.setItem(`movah-explore-term:${me.id}`, `@${username}`);
+                  void changeView("explore");
+                }}
+                onNotice={showNotice}
+                onError={showError}
               />
             ))}
             {postsHasMore && (
               <div ref={loadMoreSentinelRef} className="load-more-row">
                 <button type="button" className="btn secondary" disabled={loadingMorePosts} onClick={() => void loadMorePosts()}>
-                  {loadingMorePosts ? "Carregando..." : "Carregar mais publicações"}
+                  {loadingMorePosts ? <MovahLoader small /> : "Carregar mais publicações"}
                 </button>
               </div>
             )}
@@ -1194,8 +1383,24 @@ export default function SocialApp() {
             onRetry={() => void changeView("reels")}
             onOpenCta={openPostCta}
             initialPostId={reelStartId}
-            onNotice={setNotice}
-            onError={setError}
+            seedPost={reelSeed}
+            followStatusById={followStatusById}
+            onFollowChanged={handleFollowChanged}
+            onEngagementChanged={handleEngagementChanged}
+            onDeleted={(postId) => {
+              setPosts((rows) => rows.filter((row) => row.id !== postId));
+              setReelSeed((seed) => (seed?.id === postId ? null : seed));
+            }}
+            onHashtag={(tag) => {
+              sessionStorage.setItem(`movah-explore-term:${me.id}`, `#${tag}`);
+              void changeView("explore");
+            }}
+            onMention={(username) => {
+              sessionStorage.setItem(`movah-explore-term:${me.id}`, `@${username}`);
+              void changeView("explore");
+            }}
+            onNotice={showNotice}
+            onError={showError}
             hasMore={postsHasMore}
             onLoadMore={() => void loadMorePosts()}
           />
@@ -1209,11 +1414,11 @@ export default function SocialApp() {
             lockMode={createLocked}
             onClose={() => void changeView("feed")}
             onDone={async (message) => {
-              setNotice(message);
+              showNotice(message);
               void refreshStories(me.id);
               await changeView("feed");
             }}
-            onError={setError}
+            onError={showError}
           />
         )}
         {view === "profile" && (
@@ -1225,12 +1430,19 @@ export default function SocialApp() {
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
             onOpenCta={openPostCta}
-            onNotice={setNotice}
-            onError={setError}
+            onOpenReel={(post) => { openReel(post); void changeView("reels"); }}
+            followStatusById={followStatusById}
+            onFollowChanged={handleFollowChanged}
+            onNotice={showNotice}
+            onError={showError}
             onCreatePost={() => navigate("create")}
             onOpenSettings={() => void changeView("settings")}
             onHashtag={(tag) => {
-              sessionStorage.setItem("movah-explore-term", `#${tag}`);
+              sessionStorage.setItem(`movah-explore-term:${me.id}`, `#${tag}`);
+              void changeView("explore");
+            }}
+            onMention={(username) => {
+              sessionStorage.setItem(`movah-explore-term:${me.id}`, `@${username}`);
               void changeView("explore");
             }}
             onMessage={async (profileId) => {
@@ -1238,50 +1450,54 @@ export default function SocialApp() {
                 const { data, error: rpcError } = await getSupabase().rpc("get_or_create_direct_conversation", { other_user_id: profileId });
                 if (rpcError) throw rpcError;
                 openConversationById(String(data));
-              } catch (err) { setError(errorMessage(err)); }
+              } catch (err) { showError(errorMessage(err)); }
             }}
           />
         )}
-        {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={setNotice} onError={setError} />}
+        {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={showNotice} onError={showError} />}
         {view === "shop" && (
-          <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={setNotice} onError={setError} onCartChanged={() => refreshBadges(me.id)} />
+          <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} />
         )}
         {view === "cart" && (
-          <CartView me={me} onNotice={setNotice} onError={setError} onCartChanged={() => refreshBadges(me.id)} onShop={() => void changeView("shop")} onPurchases={() => void changeView("purchases")} />
+          <CartView me={me} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} onShop={() => void changeView("shop")} onPurchases={() => void changeView("purchases")} />
         )}
         {view === "purchases" && (
-          <PurchasesView me={me} onNotice={setNotice} onError={setError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onShop={() => void changeView("shop")} />
+          <PurchasesView me={me} onNotice={showNotice} onError={showError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onShop={() => void changeView("shop")} />
         )}
-        {view === "messages" && (
+        {(view === "messages" || messagesMounted) && (
+          <div hidden={view !== "messages"}>
           <MessagesView
-            key={pendingConversation ? `conv-${pendingConversation.nonce}` : "conv"}
             me={me}
             stories={stories}
+            active={view === "messages"}
             initialConversationId={pendingConversation?.id ?? null}
+            initialConversationNonce={pendingConversation?.nonce ?? 0}
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
-            onNotice={setNotice}
-            onError={setError}
+            onNotice={showNotice}
+            onError={showError}
             onUnreadChanged={() => refreshBadges(me.id)}
           />
+          </div>
         )}
         {view === "notifications" && (
           <NotificationsView
             me={me}
             onOpenProfile={openProfile}
-            onNotice={setNotice}
-            onError={setError}
+            onNotice={showNotice}
+            onError={showError}
             onRead={() => refreshBadges(me.id)}
             onOpenPost={async (postId, openComments) => {
               const post = await loadPostById(me.id, postId).catch(() => null);
               if (!post) {
-                setNotice("Essa publicação não está mais disponível.");
+                showNotice("Essa publicação não está mais disponível.");
                 return;
               }
               setPosts([post]);
               setPostsHasMore(false);
               postsCursorRef.current = null;
               setFocusPostId(post.id);
+              setSharedPostOpen(true);
               setFocusComments(openComments);
               await changeView("feed");
             }}
@@ -1308,15 +1524,15 @@ export default function SocialApp() {
         {view === "health" && (
           <HealthView
             me={me}
-            onNotice={setNotice}
-            onError={setError}
+            onNotice={showNotice}
+            onError={showError}
             onOpenEvolution={() => navigate("evolution")}
             onOpenPrograms={() => { setCtaProgramId(null); void changeView("programs"); }}
             onOpenShop={() => { setCtaProductId(null); void changeView("shop"); }}
           />
         )}
         {view === "settings" && (
-          <SettingsView me={me} onProfileUpdated={setMe} onNotice={setNotice} onError={setError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} />
+          <SettingsView me={me} onProfileUpdated={setMe} onNotice={showNotice} onError={showError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} />
         )}
       </main>
 
@@ -1384,8 +1600,8 @@ export default function SocialApp() {
           onLikeChanged={(storyId, liked, count) => setStories((rows) => rows.map((row) => row.id === storyId ? { ...row, liked_by_me: liked, likes_count: count } : row))}
           onDeleted={(storyId) => setStories((rows) => rows.filter((row) => row.id !== storyId))}
           onReport={(storyId) => setReportTarget({ type: "story", id: storyId })}
-          onNotice={setNotice}
-          onError={setError}
+          onNotice={showNotice}
+          onError={showError}
         />
       )}
 
@@ -1394,8 +1610,8 @@ export default function SocialApp() {
           me={me}
           target={reportTarget}
           onClose={() => setReportTarget(null)}
-          onDone={() => { setReportTarget(null); setNotice("Denúncia enviada para a moderação."); }}
-          onError={setError}
+          onDone={() => { setReportTarget(null); showNotice("Denúncia enviada para a moderação."); }}
+          onError={showError}
         />
       )}
     </div>
@@ -1409,9 +1625,18 @@ function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: P
     for (const story of stories) {
       if (story.author_id === me.id) continue;
       const current = map.get(story.author_id);
-      if (!current || (current.viewed && !story.viewed)) map.set(story.author_id, story);
+      if (!current
+        || (current.viewed && !story.viewed)
+        || (Boolean(current.viewed) === Boolean(story.viewed)
+          && +new Date(story.created_at) > +new Date(current.created_at))) {
+        map.set(story.author_id, story);
+      }
     }
-    return [...map.values()];
+    // Não-vistos primeiro; entre iguais, o story mais recente primeiro.
+    return [...map.values()].sort((a, b) => {
+      if (Boolean(a.viewed) !== Boolean(b.viewed)) return a.viewed ? 1 : -1;
+      return +new Date(b.created_at) - +new Date(a.created_at);
+    });
   }, [stories, me.id]);
   const ownStory = stories.find((story) => story.author_id === me.id);
   return (
@@ -1457,7 +1682,7 @@ function ExploreView({
   me, posts, busy, hasMore, loadingMore, loadMoreRef, onLoadMore,
   suggestions, onSearchPage, onGoalFilter, onOpenProfile, onOpenReel,
   onOpenProgram, onOpenProduct, onCreate, onReport, onRefreshPost,
-  onOpenCta, onError, onNotice,
+  onOpenCta, onError, onNotice, followStatusById, onFollowChanged, onEngagementChanged,
 }: {
   me: Profile;
   posts: Post[];
@@ -1479,9 +1704,12 @@ function ExploreView({
   onOpenCta: (post: Post) => void;
   onError: (message: string) => void;
   onNotice: (message: string) => void;
+  followStatusById: Record<string, "pending" | "accepted" | null>;
+  onFollowChanged: (profileId: string, status: "pending" | "accepted" | null) => void;
+  onEngagementChanged: (postId: string, patch: Partial<Post>) => void;
 }) {
   const [term, setTerm] = useState(() =>
-    typeof window === "undefined" ? "" : sessionStorage.getItem("movah-explore-term") ?? "");
+    typeof window === "undefined" ? "" : sessionStorage.getItem(`movah-explore-term:${me.id}`) ?? "");
   const [tab, setTab] = useState<ExploreTab>("all");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [hashtags, setHashtags] = useState<Array<{ name: string; count: number }>>([]);
@@ -1494,8 +1722,16 @@ function ExploreView({
   const [searchedTerm, setSearchedTerm] = useState<string | null>(null);
   const [searchError, setSearchError] = useState("");
   const [selectedPost, setSelectedPost] = useState<Post | null>(null);
-  const [overrides, setOverrides] = useState<Record<string, Profile>>({});
+  const [searchedTags, setSearchedTags] = useState<Array<{ name: string; count: number }>>([]);
+  const [followBusyIds, setFollowBusyIds] = useState<Set<string>>(new Set());
+  const [confirmingUnfollow, setConfirmingUnfollow] = useState<Profile | null>(null);
   const seqRef = useRef(0);
+  // Selo do temporário acompanha o relógio na grade.
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick((value) => value + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const runSearch = useCallback(async (rawTerm: string) => {
     const clean = rawTerm.trim();
@@ -1503,13 +1739,16 @@ function ExploreView({
     setSearchBusy(true);
     setSearchError("");
     try {
-      const [foundPage, foundProfiles] = await Promise.all([
+      const [foundPage, foundProfiles, foundTags] = await Promise.all([
         searchPostsPage(me.id, clean),
         searchProfiles(clean, me.id),
+        // Hashtag buscada pelo termo no banco, não só entre as mais usadas.
+        searchHashtags(me.id, clean).catch(() => [] as Array<{ name: string; count: number }>),
       ]);
       if (seqRef.current !== seq) return;
       onSearchPage(foundPage, clean);
       setProfiles(foundProfiles.filter((profile) => profile.id !== me.id));
+      setSearchedTags(foundTags);
       setSearchedTerm(clean);
     } catch {
       if (seqRef.current !== seq) return;
@@ -1540,9 +1779,9 @@ function ExploreView({
         setProducts(productRows.value.filter((product) => product.status === "active"));
       }
     });
-    const pending = sessionStorage.getItem("movah-explore-term");
+    const pending = sessionStorage.getItem(`movah-explore-term:${me.id}`);
     if (pending) {
-      sessionStorage.removeItem("movah-explore-term");
+      sessionStorage.removeItem(`movah-explore-term:${me.id}`);
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void runSearch(pending);
     }
@@ -1595,7 +1834,20 @@ function ExploreView({
   }
 
   async function toggleFollow(profile: Profile) {
-    const following = profile.follow_status === "accepted" || profile.follow_status === "pending";
+    const currentStatus = followStatusById[profile.id] !== undefined
+      ? followStatusById[profile.id]
+      : profile.follow_status ?? null;
+    const following = currentStatus === "accepted" || currentStatus === "pending";
+    if (currentStatus === "accepted" && profile.is_private) {
+      setConfirmingUnfollow(profile);
+      return;
+    }
+    await applyFollowToggle(profile, following);
+  }
+
+  async function applyFollowToggle(profile: Profile, following: boolean) {
+    if (followBusyIds.has(profile.id)) return;
+    setFollowBusyIds((current) => new Set(current).add(profile.id));
     try {
       const supabase = getSupabase();
       const { error } = following
@@ -1606,26 +1858,40 @@ function ExploreView({
             status: profile.is_private ? "pending" : "accepted",
           });
       if (error) throw error;
-      const next = {
-        ...profile,
-        follow_status: following ? null : profile.is_private ? "pending" as const : "accepted" as const,
-      };
-      setOverrides((current) => ({ ...current, [profile.id]: next }));
-      setProfiles((rows) => rows.map((row) => (row.id === profile.id ? next : row)));
+      const nextStatus = following ? null : profile.is_private ? "pending" as const : "accepted" as const;
+      onFollowChanged(profile.id, nextStatus);
+      setProfiles((rows) => rows.map((row) => (row.id === profile.id
+        ? { ...row, follow_status: nextStatus }
+        : row)));
+      setConfirmingUnfollow(null);
       onNotice(following
         ? `Você deixou de seguir @${profile.username}.`
         : profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
     } catch (err) {
       onError(errorMessage(err));
+    } finally {
+      setFollowBusyIds((current) => {
+        const next = new Set(current);
+        next.delete(profile.id);
+        return next;
+      });
     }
   }
+
+  const withFollowStatus = (profile: Profile): Profile => (
+    followStatusById[profile.id] !== undefined
+      ? { ...profile, follow_status: followStatusById[profile.id] }
+      : profile
+  );
 
   const followLabel = (profile: Profile) =>
     profile.follow_status === "accepted" ? "Seguindo"
       : profile.follow_status === "pending" ? "Solicitado"
         : profile.is_private ? "Solicitar" : "Seguir";
 
-  const personRow = (profile: Profile) => (
+  const personRow = (rawProfile: Profile) => {
+    const profile = withFollowStatus(rawProfile);
+    return (
     <div className="list-item" key={profile.id}>
       <Avatar profile={profile} />
       <button
@@ -1642,12 +1908,14 @@ function ExploreView({
       <button
         type="button"
         className={`btn small ${profile.follow_status ? "secondary" : ""}`}
+        disabled={followBusyIds.has(profile.id)}
         onClick={() => void toggleFollow(profile)}
       >
         {followLabel(profile)}
       </button>
     </div>
-  );
+    );
+  };
 
   const gridTile = (post: Post) => {
     const media = post.media?.[0];
@@ -1664,13 +1932,13 @@ function ExploreView({
       >
         {media?.url ? (
           media.media_type === "video"
-            ? <video src={media.url} muted playsInline preload="metadata" />
-            : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt={post.caption || "Publicação"} transformWidth={540} width={540} height={540} />
+            ? <video src={media.url} muted playsInline preload="none" />
+            : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
         ) : (
           <span className="explore-tile-text">{post.caption || `@${post.author?.username ?? ""}`}</span>
         )}
         {official && <span className="explore-tile-official">Oficial Movah</span>}
-        {temporaryPostLabel(post) && <span className="explore-tile-temp">⏳ {temporaryPostLabel(post)}</span>}
+        {temporaryPostLabel(post) && <span className="explore-tile-temp"><Icon name="timer" size={13} /> {temporaryPostLabel(post)}</span>}
         {post.post_type === "reel" ? (
           <span className="explore-tile-play"><Icon name="play" filled /></span>
         ) : (post.media?.length ?? 0) > 1 ? (
@@ -1681,9 +1949,33 @@ function ExploreView({
     );
   };
 
+  // Grade estável: paginar anexa os novos (misturados entre si) sem
+  // reorganizar os que a pessoa já viu. Lista nova (busca/meta) recomeça.
+  const gridOrderRef = useRef<{ key: string; ids: string[] }>({ key: "", ids: [] });
+  const stableGrid = (list: Post[]): Post[] => {
+    const key = `${searchedTerm ?? ""}|${selectedGoal ?? ""}`;
+    const byId = new Map(list.map((post) => [post.id, post]));
+    const previous = gridOrderRef.current;
+    const kept = previous.key === key
+      ? previous.ids.filter((id) => byId.has(id))
+      : [];
+    const keptSet = new Set(kept);
+    const fresh = list.filter((post) => !keptSet.has(post.id));
+    const lastKeptAuthor = kept.length ? byId.get(kept[kept.length - 1])?.author_id : undefined;
+    const orderedFresh = mixAuthors(fresh);
+    if (orderedFresh.length > 1 && orderedFresh[0].author_id === lastKeptAuthor) {
+      const swapIndex = orderedFresh.findIndex((post) => post.author_id !== lastKeptAuthor);
+      if (swapIndex > 0) {
+        [orderedFresh[0], orderedFresh[swapIndex]] = [orderedFresh[swapIndex], orderedFresh[0]];
+      }
+    }
+    const ids = [...kept, ...orderedFresh.map((post) => post.id)];
+    gridOrderRef.current = { key, ids };
+    return ids.map((id) => byId.get(id)).filter((post): post is Post => Boolean(post));
+  };
   const renderGrid = (list: Post[]) => (
     <section className="grid explore-grid" aria-label="Grade de descoberta">
-      {mixAuthors(list).map(gridTile)}
+      {stableGrid(list).map(gridTile)}
     </section>
   );
 
@@ -1692,10 +1984,7 @@ function ExploreView({
   const visiblePosts = posts.filter((post) => post.author_id !== me.id);
   const visibleReels = reels.filter((post) => post.author_id !== me.id);
   const searching = searchedTerm !== null && searchedTerm !== "";
-  const cleanTag = (searchedTerm ?? "").replace(/^#/, "").toLowerCase();
-  const matchingTags = searching
-    ? hashtags.filter((tag) => tag.name.toLowerCase().includes(cleanTag))
-    : [];
+  const matchingTags = searching ? searchedTags : [];
   // Hashtag só vira seção com volume de verdade, nunca "em destaque" com 1 uso.
   const discoveryTags = hashtags.filter((tag) => tag.count >= 2);
   const showTags = discoveryTags.length >= 3;
@@ -1703,13 +1992,15 @@ function ExploreView({
   const showGoals = peopleWithGoals >= 2;
   const suggestionCards = suggestions
     .filter((profile) => profile.id !== me.id)
-    .map((profile) => overrides[profile.id] ?? profile)
+    .map(withFollowStatus)
+    .filter((profile) => !profile.follow_status)
     .filter((profile) => !selectedGoal
       || (profile.fitness_goal ?? "").trim().toLowerCase() === selectedGoal.trim().toLowerCase());
+  // Vitrine oficial limitada: aparece, sem tomar a descoberta toda.
   const officialItems = [
     ...programs.map((program) => ({ kind: "program" as const, program })),
     ...products.map((product) => ({ kind: "product" as const, product })),
-  ];
+  ].slice(0, 8);
   const nothingFound = searching && !searchBusy && !searchError
     && profiles.length === 0 && visiblePosts.length === 0 && matchingTags.length === 0;
 
@@ -1754,6 +2045,11 @@ function ExploreView({
       )}
 
       {searchError && <SectionError message={searchError} onRetry={() => void runSearch(term)} />}
+      {searchBusy && (
+        <p className="muted movah-loading-inline" role="status" aria-label="Buscando">
+          <MovahLoader small /> Buscando pessoas e publicações…
+        </p>
+      )}
 
       {nothingFound && (
         <div className="search-empty" role="status">
@@ -1803,6 +2099,7 @@ function ExploreView({
                 <button
                   type="button"
                   className={`btn small ${profile.follow_status ? "secondary" : ""}`}
+                  disabled={followBusyIds.has(profile.id)}
                   onClick={() => void toggleFollow(profile)}
                 >
                   {followLabel(profile)}
@@ -1827,7 +2124,7 @@ function ExploreView({
                   aria-label={`Abrir vídeo curto de @${post.author?.username ?? "usuário"}`}
                   onClick={() => onOpenReel(post)}
                 >
-                  {media?.url && <video src={media.url} muted playsInline preload="metadata" />}
+                  {media?.url && <video src={media.url} muted playsInline preload="none" />}
                   <span className="explore-tile-play"><Icon name="play" filled /></span>
                   <span className="explore-reel-author">@{post.author?.username}</span>
                 </button>
@@ -1933,7 +2230,9 @@ function ExploreView({
               {searching && tab === "all" && <h2 className="explore-section-title">Publicações</h2>}
               {renderGrid(visiblePosts)}
             </>
-          ) : !searching && !busy ? (
+          ) : !searching && !busy && (selectedGoal
+            || (suggestionCards.length === 0 && visibleReels.length === 0
+              && !showTags && officialItems.length === 0)) ? (
             <Empty title={selectedGoal ? "Nada nessa meta ainda" : "Nada por aqui ainda"}>
               <p>
                 {selectedGoal
@@ -1953,7 +2252,7 @@ function ExploreView({
           {hasMore && visiblePosts.length > 0 && (
             <div ref={loadMoreRef} className="load-more-row">
               <button type="button" className="btn secondary" disabled={loadingMore} onClick={onLoadMore}>
-                {loadingMore ? "Carregando..." : "Carregar mais"}
+                {loadingMore ? <MovahLoader small /> : "Carregar mais"}
               </button>
             </div>
           )}
@@ -1976,10 +2275,31 @@ function ExploreView({
             onOpenCta={(post) => { setSelectedPost(null); onOpenCta(post); }}
             onOpenReel={(post) => { setSelectedPost(null); onOpenReel(post); }}
             onHashtag={(tag) => { setSelectedPost(null); pickHashtag(tag); }}
+            onMention={(username) => {
+              setSelectedPost(null);
+              const next = `@${username}`;
+              termRef.current = next;
+              setTerm(next);
+              void runSearch(next);
+            }}
+            onEngagementChanged={(postId, patch) => {
+              onEngagementChanged(postId, patch);
+              setSelectedPost((current) => (current?.id === postId ? { ...current, ...patch } : current));
+            }}
             onNotice={onNotice}
             onError={onError}
           />
         </Modal>
+      )}
+      {confirmingUnfollow && (
+        <ConfirmDialog
+          title={`Deixar de seguir @${confirmingUnfollow.username}?`}
+          message="Este perfil é privado. Se deixar de seguir, você perde o acesso às publicações e precisará ser aceito de novo para voltar."
+          confirmLabel="Deixar de seguir"
+          busy={followBusyIds.has(confirmingUnfollow.id)}
+          onConfirm={() => void applyFollowToggle(confirmingUnfollow, true)}
+          onCancel={() => setConfirmingUnfollow(null)}
+        />
       )}
     </div>
   );
@@ -1989,8 +2309,31 @@ function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; ta
   const [reason, setReason] = useState("Conteúdo inadequado");
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [alreadyReported, setAlreadyReported] = useState<boolean | null>(null);
+
+  // Já denunciou e está em análise? Mostra esse estado ao abrir, em vez
+  // de deixar preencher tudo pra só então recusar.
+  useEffect(() => {
+    let cancelled = false;
+    void getSupabase()
+      .from("reports")
+      .select("id")
+      .eq("reporter_id", me.id)
+      .eq("target_type", target.type)
+      .eq("target_id", target.id)
+      .in("status", ["open", "reviewing"])
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) setAlreadyReported(Boolean(data));
+      });
+    return () => { cancelled = true; };
+  }, [me.id, target.id, target.type]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (busyRef.current || alreadyReported) return;
+    busyRef.current = true;
     setBusy(true);
     const { error } = await getSupabase().from("reports").insert({
       reporter_id: me.id,
@@ -1999,22 +2342,39 @@ function ReportModal({ me, target, onClose, onDone, onError }: { me: Profile; ta
       reason,
       details: details || null,
     });
+    busyRef.current = false;
     setBusy(false);
-    if (error) onError(errorMessage(error));
-    else onDone();
+    if (error) {
+      if (/duplicate|unique|reports_open_unique/i.test(error.message)) {
+        setAlreadyReported(true);
+      } else {
+        onError(errorMessage(error));
+      }
+    } else onDone();
   }
   return (
     <Modal title="Enviar denúncia" onClose={onClose}>
-      <form className="form" onSubmit={submit}>
-        <label>Motivo
-          <select value={reason} onChange={(e) => setReason(e.target.value)}>
-            <option>Conteúdo inadequado</option><option>Assédio ou bullying</option><option>Spam ou golpe</option>
-            <option>Informação de saúde perigosa</option><option>Violação de privacidade</option><option>Outro</option>
-          </select>
-        </label>
-        <label>Detalhes<textarea rows={4} value={details} onChange={(e) => setDetails(e.target.value)} maxLength={2000} /></label>
-        <button className="btn" disabled={busy}><Icon name="send" size={18} />{busy ? "Enviando..." : "Enviar para moderação"}</button>
-      </form>
+      {alreadyReported === null ? (
+        <p className="muted" role="status" aria-label="Verificando"><MovahLoader small /></p>
+      ) : alreadyReported ? (
+        <div className="report-already" role="status">
+          <Icon name="checkCircle" size={28} />
+          <p><strong>Você já denunciou este conteúdo.</strong></p>
+          <p className="muted">A denúncia está em análise pela moderação. Obrigado por avisar — não precisa enviar de novo.</p>
+          <button type="button" className="btn" onClick={onClose}>Entendi</button>
+        </div>
+      ) : (
+        <form className="form" onSubmit={submit}>
+          <label>Motivo
+            <select value={reason} onChange={(e) => setReason(e.target.value)}>
+              <option>Conteúdo inadequado</option><option>Assédio ou bullying</option><option>Spam ou golpe</option>
+              <option>Informação de saúde perigosa</option><option>Violação de privacidade</option><option>Outro</option>
+            </select>
+          </label>
+          <label>Detalhes<textarea rows={4} value={details} onChange={(e) => setDetails(e.target.value)} maxLength={2000} /></label>
+          <button className="btn" disabled={busy}><Icon name="send" size={18} />{busy ? "Enviando..." : "Enviar para moderação"}</button>
+        </form>
+      )}
     </Modal>
   );
 }
@@ -2029,10 +2389,13 @@ function CreateView({
   onDone: (message: string) => Promise<void>;
   onError: (message: string) => void;
 }) {
-  const mayPublishReel = canPublishReels(me);
-  const mayPublishPermanent = canPublishPermanent(me);
+  // Permissão fresca: busca ao abrir o Criar e ao voltar pra tela —
+  // liberação/revogação no Admin vale sem fechar e abrir o app.
+  const [freshMe, setFreshMe] = useState(me);
+  const mayPublishReel = canPublishReels(freshMe);
+  const mayPublishPermanent = canPublishPermanent(freshMe);
   const [mode, setMode] = useState<"feed" | "reel" | "story">(
-    initialMode === "reel" && !mayPublishReel ? "feed" : initialMode,
+    initialMode === "reel" && !canPublishReels(me) ? "feed" : initialMode,
   );
   // Feed: temporário (24h) é o padrão de todo mundo; fixo só com permissão.
   const [duration, setDuration] = useState<"temporary" | "permanent">("temporary");
@@ -2045,6 +2408,11 @@ function CreateView({
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
   const [cameraHidden, setCameraHidden] = useState(false);
+  const [selectedPreview, setSelectedPreview] = useState(0);
+  const [confirmingDiscard, setConfirmingDiscard] = useState<null | "close" | "back">(null);
+  const [overlayNonce, setOverlayNonce] = useState(0);
+  const submitRef = useRef(false);
+  const galleryReturnFocusRef = useRef<HTMLElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const deviceRef = useRef<HTMLInputElement | null>(null);
   const appendRef = useRef(false);
@@ -2053,6 +2421,8 @@ function CreateView({
 
   const maxFiles = mode === "feed" ? 10 : 1;
   const maxSizeMb = mode === "story" ? 100 : 200;
+  const maxVideoSeconds = mode === "reel" ? 90 : mode === "story" ? 60 : 180;
+  const captionLimit = mode === "story" ? 300 : 2200;
   const previews = useMemo(
     () => files.map((file) => ({ file, url: URL.createObjectURL(file) })),
     [files],
@@ -2061,13 +2431,60 @@ function CreateView({
   useEffect(() => {
     const unlockScroll = lockScroll();
     const inputs = [galleryRef.current, deviceRef.current].filter(Boolean) as HTMLInputElement[];
-    const onCancel = () => setCameraHidden(false);
+    const onCancel = () => {
+      setCameraHidden(false);
+      galleryReturnFocusRef.current?.focus?.();
+    };
     inputs.forEach((input) => input.addEventListener("cancel", onCancel));
+    // Nem todo aparelho avisa o cancelamento da galeria: voltar o foco
+    // pra janela também destrava a tela de "abrindo a galeria".
+    const onWindowFocus = () => {
+      window.setTimeout(() => setCameraHidden(false), 350);
+    };
+    window.addEventListener("focus", onWindowFocus);
     return () => {
       unlockScroll();
       inputs.forEach((input) => input.removeEventListener("cancel", onCancel));
+      window.removeEventListener("focus", onWindowFocus);
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshPermission = () => {
+      void getProfile(me.id).then((fresh) => {
+        if (cancelled || !fresh) return;
+        setFreshMe(fresh);
+        if (!canPublishReels(fresh)) {
+          setMode((current) => (current === "reel" ? "feed" : current));
+        }
+        if (!canPublishPermanent(fresh)) setDuration("temporary");
+      }).catch(() => undefined);
+    };
+    refreshPermission();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshPermission();
+    };
+    window.addEventListener("focus", refreshPermission);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", refreshPermission);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [me.id]);
+
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    dirtyRef.current = Boolean(caption.trim() || location.trim() || files.length);
+  }, [caption, location, files.length]);
+  const requestCloseRef = useRef<() => void>(() => undefined);
+  // Voltar do aparelho fecha o Criar (confirmando descarte se houver
+  // legenda/mídia), sem cair na tela anterior por baixo.
+  useEffect(() => {
+    const overlay = openOverlay(() => requestCloseRef.current());
+    return () => overlay.release();
+  }, [overlayNonce]);
 
   const scrollCreateFieldIntoView = useCallback((field: HTMLElement) => {
     const container = detailsScrollRef.current;
@@ -2082,8 +2499,6 @@ function CreateView({
   }, []);
 
   // No celular, o teclado nem sempre encolhe o 100dvh do overlay fixo.
-  // Acompanhar o visualViewport mantém cabeçalho, campo focado e botão
-  // Publicar dentro da área realmente visível, acima do teclado.
   useEffect(() => {
     if (step !== "details") return;
     const viewport = window.visualViewport;
@@ -2115,42 +2530,70 @@ function CreateView({
     setMode(nextMode);
   }
 
-  function acceptFiles(incoming: File[], append = false) {
-    const valid: File[] = [];
-    for (const file of incoming) {
-      const isPhoto = file.type.startsWith("image/");
-      const isVideo = file.type.startsWith("video/");
-      if (!isPhoto && !isVideo) { onError(`“${file.name}” não é foto nem vídeo.`); continue; }
-      if (mode === "reel" && !isVideo) { onError("Vídeo curto precisa ser um vídeo."); continue; }
-      if (file.size > maxSizeMb * 1024 * 1024) { onError(`“${file.name}” é grande demais. Escolha um arquivo menor.`); continue; }
-      valid.push(file);
+  function requestClose() {
+    if (busy) return;
+    if (dirtyRef.current) setConfirmingDiscard("close");
+    else onClose();
+  }
+  useEffect(() => { requestCloseRef.current = requestClose; });
+
+  function requestBackToCamera() {
+    if (busy) return;
+    if (caption.trim() || location.trim()) setConfirmingDiscard("back");
+    else {
+      setVisibleViewport(null);
+      setFiles([]);
+      setSelectedPreview(0);
+      setStep("capture");
     }
+  }
+
+  async function acceptFiles(incoming: File[], append = false) {
+    const remaining = append ? Math.max(0, maxFiles - files.length) : maxFiles;
+    const { valid, errors } = await validateMediaFiles(incoming, {
+      allowPhoto: mode !== "reel",
+      allowVideo: true,
+      maxVideoSeconds,
+      maxSizeMb,
+      remainingSlots: remaining,
+    });
+    if (errors.length) onError(errors.join(" "));
     if (!valid.length) return;
-    setFiles((current) => (append ? [...current, ...valid] : valid).slice(0, maxFiles));
+    setFiles((current) => (append ? [...current, ...valid] : valid));
+    if (!append) setSelectedPreview(0);
     setStep("details");
   }
 
   function openGallery(append = false) {
     appendRef.current = append;
-    setCameraHidden(true);
+    galleryReturnFocusRef.current = document.activeElement as HTMLElement | null;
+    if (step === "capture") setCameraHidden(true);
     window.setTimeout(() => galleryRef.current?.click(), 60);
   }
 
   function handleFallback(kind: CaptureMode | "gallery") {
     if (kind === "gallery") { openGallery(false); return; }
     appendRef.current = false;
+    galleryReturnFocusRef.current = document.activeElement as HTMLElement | null;
     setCameraHidden(true);
     window.setTimeout(() => deviceRef.current?.click(), 60);
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (submitRef.current) return;
     if (!files.length) { onError("Selecione pelo menos uma foto ou vídeo."); return; }
     if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("Vídeo curto precisa ser um vídeo."); return; }
+    if (caption.length > captionLimit) {
+      onError(mode === "story"
+        ? "O texto do story passa do limite de 300 caracteres. Encurte um pouco."
+        : "A legenda passa do limite de 2200 caracteres.");
+      return;
+    }
+    submitRef.current = true;
     setBusy(true);
     const supabase = getSupabase();
     try {
-      // Comprime no aparelho antes de subir (foto e vídeo grande da galeria).
       const controller = new AbortController();
       optimizeAbortRef.current = controller;
       const results: OptimizeResult[] = [];
@@ -2183,51 +2626,65 @@ function CreateView({
         return;
       }
 
-      const expiresAt = mode === "feed" && !(mayPublishPermanent && duration === "permanent")
-        ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-        : null;
-      const { data: post, error: postError } = await supabase.from("posts").insert({
-        author_id: me.id,
-        caption,
-        location: location || null,
-        post_type: mode,
-        expires_at: expiresAt,
-        allow_comments: allowComments,
-      }).select("*").single();
-      if (postError) throw postError;
-
+      // Mídia primeiro, publicação depois: ninguém vê post sem foto
+      // enquanto o envio acontece. Se algo falhar, limpa o que subiu.
+      const postId = crypto.randomUUID();
       const uploadedPaths: string[] = [];
       try {
         for (const [position, file] of uploadFiles.entries()) {
-          const path = `${me.id}/${post.id}/${safeFileName(file.name)}`;
+          const path = `${me.id}/${postId}/${position}-${safeFileName(file.name)}`;
           const { error: uploadError } = await supabase.storage.from("post-media").upload(path, file, { contentType: file.type });
           if (uploadError) throw uploadError;
           uploadedPaths.push(path);
-          const { error: mediaError } = await supabase.from("post_media").insert({
-            post_id: post.id,
-            storage_path: path,
+        }
+        const expiresAt = mode === "feed" && !(mayPublishPermanent && duration === "permanent")
+          ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+          : null;
+        const { error: postError } = await supabase.from("posts").insert({
+          id: postId,
+          author_id: me.id,
+          caption,
+          location: location || null,
+          post_type: mode,
+          expires_at: expiresAt,
+          allow_comments: allowComments,
+        });
+        if (postError) throw postError;
+        const { error: mediaError } = await supabase.from("post_media").insert(
+          uploadFiles.map((file, position) => ({
+            post_id: postId,
+            storage_path: uploadedPaths[position],
             media_type: file.type.startsWith("video/") ? "video" : "image",
             position,
-          });
-          if (mediaError) throw mediaError;
+          })),
+        );
+        if (mediaError) {
+          await supabase.from("posts").delete().eq("id", postId);
+          throw mediaError;
         }
+        await onDone(withOptimizationNotice(
+          mode === "reel"
+            ? "Vídeo curto publicado."
+            : expiresAt
+              ? "Publicação criada. Ela some em 24 horas."
+              : "Publicação fixa criada.",
+          results,
+        ));
       } catch (err) {
-        if (uploadedPaths.length) await supabase.storage.from("post-media").remove(uploadedPaths);
-        await supabase.from("posts").delete().eq("id", post.id);
+        if (uploadedPaths.length) {
+          const { error: cleanupError } = await supabase.storage.from("post-media").remove(uploadedPaths);
+          if (cleanupError) {
+            onError("Não foi possível publicar e a mídia enviada não pôde ser limpa agora. Tente de novo.");
+            return;
+          }
+        }
         throw err;
       }
-      await onDone(withOptimizationNotice(
-        mode === "reel"
-          ? "Vídeo curto publicado."
-          : expiresAt
-            ? "Publicação criada. Ela some em 24 horas."
-            : "Publicação fixa criada.",
-        results,
-      ));
     } catch (err) {
       onError(errorMessage(err));
     } finally {
       setOptimizing(null);
+      submitRef.current = false;
       setBusy(false);
     }
   }
@@ -2248,11 +2705,11 @@ function CreateView({
         ref={galleryRef}
         className="sr-only"
         type="file"
-        accept={mode === "reel" ? "video/mp4,video/quicktime,video/webm" : "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"}
+        accept={mode === "reel" ? "video/mp4,video/quicktime,video/webm" : "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm"}
         multiple={mode === "feed"}
         disabled={busy}
         onChange={(event) => {
-          acceptFiles([...(event.target.files ?? [])], appendRef.current);
+          void acceptFiles([...(event.target.files ?? [])], appendRef.current);
           event.target.value = "";
           setCameraHidden(false);
         }}
@@ -2265,7 +2722,7 @@ function CreateView({
         capture="environment"
         disabled={busy}
         onChange={(event) => {
-          acceptFiles([...(event.target.files ?? [])], false);
+          void acceptFiles([...(event.target.files ?? [])], false);
           event.target.value = "";
           setCameraHidden(false);
         }}
@@ -2279,18 +2736,29 @@ function CreateView({
         </div>
       ) : step === "capture" ? (
         cameraHidden ? (
-          <div className="create-suspended"><p>Abrindo a galeria…</p></div>
+          <div className="create-suspended">
+            <p>Abrindo a galeria…</p>
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => {
+                setCameraHidden(false);
+                galleryReturnFocusRef.current?.focus?.();
+              }}
+            >
+              <Icon name="back" size={18} />Voltar para a câmera
+            </button>
+          </div>
         ) : (
           <CameraCapture
-            key={mode}
             embedded
             initialMode={mode === "reel" ? "video" : "photo"}
             allowPhoto={mode !== "reel"}
             allowVideo
             hideModeTabs={mode === "reel"}
-            maxVideoSeconds={mode === "reel" ? 90 : 60}
-            onClose={onClose}
-            onPick={(file) => acceptFiles([file], false)}
+            maxVideoSeconds={maxVideoSeconds}
+            onClose={requestClose}
+            onPick={(file) => void acceptFiles([file], false)}
             onFallback={handleFallback}
             footer={lockMode ? undefined : modeTabs}
           />
@@ -2316,7 +2784,7 @@ function CreateView({
               className="camera-glass-btn"
               aria-label="Voltar para a câmera"
               disabled={busy}
-              onClick={() => { setVisibleViewport(null); setFiles([]); setStep("capture"); }}
+              onClick={requestBackToCamera}
             >
 <Icon name="back" />
             </button>
@@ -2328,33 +2796,83 @@ function CreateView({
 
           <div className="create-details-scroll" ref={detailsScrollRef}>
             <div className="create-preview-main">
-              {previews[0] && (previews[0].file.type.startsWith("video/")
-                ? <video src={previews[0].url} controls playsInline preload="metadata" />
-                // eslint-disable-next-line @next/next/no-img-element
-                : <img src={previews[0].url} alt="Prévia da publicação" />)}
-              {files.length > 1 && <span className="create-preview-count">1/{files.length}</span>}
+              {previews[Math.min(selectedPreview, Math.max(0, previews.length - 1))] && (() => {
+                const preview = previews[Math.min(selectedPreview, previews.length - 1)];
+                return preview.file.type.startsWith("video/")
+                  ? <video key={preview.url} src={preview.url} controls playsInline preload="metadata" />
+                  // eslint-disable-next-line @next/next/no-img-element
+                  : <img key={preview.url} src={preview.url} alt="Prévia da publicação" />;
+              })()}
+              {files.length > 1 && (
+                <span className="create-preview-count">
+                  {Math.min(selectedPreview, files.length - 1) + 1}/{files.length}
+                </span>
+              )}
             </div>
 
             {mode === "feed" && (
               <div className="create-thumbs" aria-label="Mídias selecionadas">
                 {previews.map(({ file, url }, index) => (
-                  <span className="create-thumb" key={`${file.name}-${file.lastModified}-${index}`}>
-                    {file.type.startsWith("video/")
-                      ? <video src={url} muted playsInline preload="metadata" />
-                      // eslint-disable-next-line @next/next/no-img-element
-                      : <img src={url} alt="" />}
+                  <span
+                    className={`create-thumb ${index === selectedPreview ? "selected" : ""}`}
+                    key={`${file.name}-${file.lastModified}-${index}`}
+                  >
                     <button
                       type="button"
+                      className="create-thumb-open"
+                      aria-label={`Ver mídia ${index + 1}`}
+                      aria-pressed={index === selectedPreview}
+                      onClick={() => setSelectedPreview(index)}
+                    >
+                      {file.type.startsWith("video/")
+                        ? <video src={url} muted playsInline preload="none" />
+                        // eslint-disable-next-line @next/next/no-img-element
+                        : <img src={url} alt="" />}
+                    </button>
+                    <button
+                      type="button"
+                      className="create-thumb-remove"
                       aria-label={`Remover mídia ${index + 1}`}
                       disabled={busy}
                       onClick={() => {
                         const next = files.filter((_, fileIndex) => fileIndex !== index);
                         setFiles(next);
+                        setSelectedPreview((current) => Math.max(0, Math.min(current, next.length - 1)));
                         if (!next.length) setStep("capture");
                       }}
                     >
                       <NavIcon target="close" />
                     </button>
+                    {files.length > 1 && (
+                      <span className="create-thumb-move">
+                        <button
+                          type="button"
+                          aria-label={`Mover mídia ${index + 1} para a esquerda`}
+                          disabled={busy || index === 0}
+                          onClick={() => {
+                            const next = [...files];
+                            [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                            setFiles(next);
+                            setSelectedPreview(index - 1);
+                          }}
+                        >
+                          <Icon name="chevronLeft" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Mover mídia ${index + 1} para a direita`}
+                          disabled={busy || index === files.length - 1}
+                          onClick={() => {
+                            const next = [...files];
+                            [next[index + 1], next[index]] = [next[index], next[index + 1]];
+                            setFiles(next);
+                            setSelectedPreview(index + 1);
+                          }}
+                        >
+                          <Icon name="chevronRight" size={14} />
+                        </button>
+                      </span>
+                    )}
                   </span>
                 ))}
                 {files.length < maxFiles && (
@@ -2371,9 +2889,10 @@ function CreateView({
                 rows={3}
                 value={caption}
                 onChange={(e) => setCaption(e.target.value)}
-                maxLength={2200}
+                maxLength={captionLimit}
                 placeholder={mode === "story" ? "Escreva algo…" : "Conte sobre seu treino… #hashtags"}
               />
+              <span className="char-counter" aria-live="polite">{caption.length}/{captionLimit}</span>
             </label>
             {mode !== "story" && (
               <>
@@ -2389,12 +2908,12 @@ function CreateView({
                   <div className="create-field">
                     <span>Duração da publicação</span>
                     <div className="create-duration-tabs" role="tablist" aria-label="Duração da publicação">
-                      <button type="button" role="tab" aria-selected={duration === "temporary"} className={duration === "temporary" ? "active" : ""} onClick={() => setDuration("temporary")}>⏳ Temporária · 24h</button>
+                      <button type="button" role="tab" aria-selected={duration === "temporary"} className={duration === "temporary" ? "active" : ""} onClick={() => setDuration("temporary")}><Icon name="timer" size={16} /> Temporária · 24h</button>
                       <button type="button" role="tab" aria-selected={duration === "permanent"} className={duration === "permanent" ? "active" : ""} onClick={() => setDuration("permanent")}>📌 Fixa no perfil</button>
                     </div>
                   </div>
                 ) : (
-                  <p className="create-duration-note">⏳ Publicação temporária: fica no feed por 24 horas e depois some.</p>
+                  <p className="create-duration-note"><Icon name="timer" size={15} /> Publicação temporária: fica no feed por 24 horas e depois some.</p>
                 ))}
               </>
             )}
@@ -2414,13 +2933,44 @@ function CreateView({
           </footer>
         </form>
       )}
+      {confirmingDiscard && (
+        <ConfirmDialog
+          title="Descartar o que você fez?"
+          message={confirmingDiscard === "close"
+            ? "Você já escreveu uma legenda ou escolheu mídia. Se sair agora, isso se perde."
+            : "Voltar para a câmera apaga a mídia escolhida e a legenda escrita."}
+          confirmLabel="Descartar"
+          cancelLabel="Continuar editando"
+          danger
+          onConfirm={() => {
+            const action = confirmingDiscard;
+            setConfirmingDiscard(null);
+            if (action === "close") {
+              onClose();
+            } else {
+              setCaption("");
+              setLocation("");
+              setVisibleViewport(null);
+              setFiles([]);
+              setSelectedPreview(0);
+              setStep("capture");
+              setOverlayNonce((value) => value + 1);
+            }
+          }}
+          onCancel={() => {
+            setConfirmingDiscard(null);
+            // A entrada do voltar já foi consumida: registra de novo.
+            setOverlayNonce((value) => value + 1);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 function ProfileView({
-  me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onNotice, onError, onMessage,
-  onCreatePost, onOpenSettings, onHashtag,
+  me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onOpenReel, onNotice, onError, onMessage,
+  onCreatePost, onOpenSettings, onHashtag, onMention, followStatusById, onFollowChanged,
 }: {
   me: Profile;
   profileId: string;
@@ -2428,12 +2978,16 @@ function ProfileView({
   onOpenProfile: (id: string) => void;
   onReport: (type: string, id: string) => void;
   onOpenCta: (post: Post) => void;
+  onOpenReel: (post: Post) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
   onMessage: (profileId: string) => Promise<void>;
   onCreatePost: () => void;
   onOpenSettings: () => void;
   onHashtag: (tag: string) => void;
+  onMention: (username: string) => void;
+  followStatusById: Record<string, "pending" | "accepted" | null>;
+  onFollowChanged: (profileId: string, status: "pending" | "accepted" | null) => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
@@ -2455,7 +3009,22 @@ function ProfileView({
   const [savedHasMore, setSavedHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [followListBusy, setFollowListBusy] = useState(false);
+  const [confirmingUnfollow, setConfirmingUnfollow] = useState<Profile | null>(null);
+  const [confirmingBlock, setConfirmingBlock] = useState(false);
+  const followBusyRef = useRef<Set<string>>(new Set());
   const isMine = profileId === me.id;
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick((value) => value + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  // Seguir/desseguir em outra tela reflete neste perfil (ajuste no render).
+  const syncedFollowStatus = followStatusById[profileId];
+  const [seenSyncedFollow, setSeenSyncedFollow] = useState(syncedFollowStatus);
+  if (syncedFollowStatus !== seenSyncedFollow) {
+    setSeenSyncedFollow(syncedFollowStatus);
+    if (syncedFollowStatus !== undefined) setFollowStatus(syncedFollowStatus ?? "none");
+  }
 
   const load = useCallback(async () => {
     const supabase = getSupabase();
@@ -2470,6 +3039,12 @@ function ProfileView({
     }
     setProfile(loadedProfile);
     if (!loadedProfile) {
+      // Mesmo sem perfil visível, se fui eu quem bloqueou, o caminho
+      // de desbloquear precisa continuar alcançável.
+      const { data: blockRow } = await supabase
+        .from("blocks").select("blocked_id")
+        .eq("blocker_id", me.id).eq("blocked_id", profileId).maybeSingle();
+      setBlocked(Boolean(blockRow));
       setLoading(false);
       return;
     }
@@ -2504,6 +3079,7 @@ function ProfileView({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
+
   async function loadMoreProfilePosts() {
     if (loadingMore) return;
     setLoadingMore(true);
@@ -2531,50 +3107,82 @@ function ProfileView({
   }
 
   async function toggleFollow() {
-    if (!profile) return;
-    setBusy(true);
+    if (!profile || busy) return;
+    if (followStatus === "accepted" && profile.is_private) {
+      setConfirmingUnfollow(profile);
+      return;
+    }
+    await applyToggleFollow(profile, followStatus !== "none");
+  }
+
+  async function applyToggleFollow(target: Profile, following: boolean) {
+    if (followBusyRef.current.has(target.id)) return;
+    followBusyRef.current.add(target.id);
+    const isProfileTarget = target.id === profileId;
+    if (isProfileTarget) setBusy(true);
     try {
       const supabase = getSupabase();
-      if (followStatus === "none") {
-        const status = profile.is_private ? "pending" : "accepted";
-        const { error } = await supabase.from("follows").insert({ follower_id: me.id, following_id: profile.id, status });
+      if (!following) {
+        const status = target.is_private ? "pending" : "accepted";
+        const { error } = await supabase.from("follows").insert({ follower_id: me.id, following_id: target.id, status });
         if (error) throw error;
-        setFollowStatus(status);
-        onNotice(status === "pending" ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
+        if (isProfileTarget) setFollowStatus(status);
+        onFollowChanged(target.id, status);
+        onNotice(status === "pending" ? "Solicitação enviada." : `Você começou a seguir @${target.username}.`);
       } else {
-        const { error } = await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profile.id);
+        const { error } = await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", target.id);
         if (error) throw error;
-        setFollowStatus("none");
-        onNotice(followStatus === "pending" ? "Solicitação cancelada." : "Você deixou de seguir este perfil.");
+        if (isProfileTarget) setFollowStatus("none");
+        onFollowChanged(target.id, null);
+        onNotice(`Você deixou de seguir @${target.username}.`);
       }
-      await load();
+      setConfirmingUnfollow(null);
+      setFollowLists((current) => Object.fromEntries(
+        Object.entries(current).map(([kind, list]) => [kind, list ? {
+          ...list,
+          rows: list.rows.map((row) => row.id === target.id
+            ? { ...row, follow_status: following ? null : target.is_private ? "pending" : "accepted" }
+            : row),
+        } : list]),
+      ) as typeof current);
+      if (isProfileTarget) await load();
     } catch (err) {
       onError(errorMessage(err));
     } finally {
-      setBusy(false);
+      followBusyRef.current.delete(target.id);
+      if (isProfileTarget) setBusy(false);
     }
   }
 
   async function toggleBlock() {
-    if (!profile) return;
-    if (!blocked && !window.confirm(`Bloquear @${profile.username}? Vocês deixarão de ver o conteúdo um do outro.`)) return;
+    if (busy) return;
+    if (!blocked) {
+      setConfirmingBlock(true);
+      return;
+    }
+    await applyToggleBlock();
+  }
+
+  async function applyToggleBlock() {
     setBusy(true);
     try {
       const supabase = getSupabase();
       if (blocked) {
-        const { error } = await supabase.from("blocks").delete().eq("blocker_id", me.id).eq("blocked_id", profile.id);
+        const { error } = await supabase.from("blocks").delete().eq("blocker_id", me.id).eq("blocked_id", profileId);
         if (error) throw error;
         setBlocked(false);
         onNotice("Perfil desbloqueado.");
       } else {
-        const { error } = await supabase.from("blocks").insert({ blocker_id: me.id, blocked_id: profile.id });
+        const { error } = await supabase.from("blocks").insert({ blocker_id: me.id, blocked_id: profileId });
         if (error) throw error;
-        await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profile.id);
-        await supabase.from("follows").delete().eq("follower_id", profile.id).eq("following_id", me.id);
+        await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profileId);
+        await supabase.from("follows").delete().eq("follower_id", profileId).eq("following_id", me.id);
         setBlocked(true);
         setFollowStatus("none");
+        onFollowChanged(profileId, null);
         onNotice("Perfil bloqueado.");
       }
+      setConfirmingBlock(false);
       await load();
     } catch (err) {
       onError(errorMessage(err));
@@ -2585,11 +3193,11 @@ function ProfileView({
 
   const canViewFollowLists = !blocked && (isMine || !profile?.is_private || followStatus === "accepted");
 
-  async function loadFollowKind(kind: "followers" | "following", offset = 0) {
+  async function loadFollowKind(kind: "followers" | "following", offset = 0, search = "") {
     if (!profile) return;
     setFollowListBusy(true);
     try {
-      const page = await loadFollowList(profile.id, kind, me.id, offset);
+      const page = await loadFollowList(profile.id, kind, me.id, offset, 100, search);
       setFollowLists((current) => ({
         ...current,
         [kind]: {
@@ -2639,39 +3247,82 @@ function ProfileView({
     return () => window.removeEventListener("popstate", onPopState);
   }, [followScreen]);
 
-  async function toggleFollowInList(target: Profile) {
-    const following = target.follow_status === "accepted" || target.follow_status === "pending";
+  // Busca de seguidores/seguindo no servidor: vale pra lista toda,
+  // não só pra página que já tinha carregado na tela.
+  const followSearchFirstRef = useRef(true);
+  useEffect(() => {
+    if (!followScreen || !canViewFollowLists) return;
+    if (followSearchFirstRef.current) { followSearchFirstRef.current = false; return; }
+    const timer = window.setTimeout(() => {
+      void loadFollowKind(followScreen, 0, followSearch);
+    }, 350);
+    return () => window.clearTimeout(timer);
+    // loadFollowKind lê o estado atual; disparar só por busca/aba.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followSearch, followScreen]);
+
+  async function removeFollower(target: Profile) {
+    if (!window.confirm(
+      `Remover @${target.username} dos seus seguidores? ` +
+      (profile?.is_private
+        ? "A pessoa perde o acesso ao seu perfil privado e precisaria ser aceita de novo."
+        : "Ela deixa de seguir você (pode seguir de novo quando quiser, já que seu perfil é público)."),
+    )) return;
     try {
-      const supabase = getSupabase();
-      const { error } = following
-        ? await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", target.id)
-        : await supabase.from("follows").insert({
-            follower_id: me.id,
-            following_id: target.id,
-            status: target.is_private ? "pending" : "accepted",
-          });
+      const { error } = await getSupabase().from("follows").delete()
+        .eq("follower_id", target.id).eq("following_id", me.id);
       if (error) throw error;
-      setFollowLists((current) => Object.fromEntries(
-        Object.entries(current).map(([kind, list]) => [kind, list ? {
-          ...list,
-          rows: list.rows.map((row) => row.id === target.id
-            ? { ...row, follow_status: following ? null : target.is_private ? "pending" : "accepted" }
-            : row),
-        } : list]),
-      ) as typeof current);
-      onNotice(following ? `Você deixou de seguir @${target.username}.` : target.is_private ? "Solicitação enviada." : `Você começou a seguir @${target.username}.`);
+      setFollowLists((current) => ({
+        ...current,
+        followers: current.followers
+          ? { ...current.followers, rows: current.followers.rows.filter((row) => row.id !== target.id) }
+          : current.followers,
+      }));
+      setCounts((current) => ({ ...current, followers: Math.max(0, current.followers - 1) }));
+      onNotice(`@${target.username} foi removido(a) dos seus seguidores.`);
     } catch (err) {
       onError(errorMessage(err));
     }
   }
 
-  if (loading) return <Loading text="Carregando perfil..." />;
+  async function toggleFollowInList(target: Profile) {
+    const status = followStatusById[target.id] !== undefined
+      ? followStatusById[target.id]
+      : target.follow_status ?? null;
+    if (status === "accepted" && target.is_private) {
+      setConfirmingUnfollow(target);
+      return;
+    }
+    await applyToggleFollow(target, Boolean(status));
+  }
+
+  if (loading) return <Loading inline text="Carregando perfil..." />;
   if (!profile) {
     return (
-      <Empty title="Perfil indisponível">
-        <p>Este perfil é privado, foi bloqueado, suspenso ou não existe.</p>
-        {blocked && <button className="btn" onClick={toggleBlock} disabled={busy}>Desbloquear</button>}
-      </Empty>
+      <>
+        <Empty title={blocked ? "Você bloqueou este perfil" : "Perfil indisponível"}>
+          <p>
+            {blocked
+              ? "Enquanto o bloqueio estiver ativo, vocês não veem o conteúdo um do outro. Você pode desbloquear quando quiser."
+              : "Este perfil pode ser privado, ter sido suspenso ou não existir mais."}
+          </p>
+          {blocked && (
+            <button className="btn" onClick={() => void toggleBlock()} disabled={busy}>
+              Desbloquear perfil
+            </button>
+          )}
+        </Empty>
+        {confirmingUnfollow && (
+          <ConfirmDialog
+            title={`Deixar de seguir @${confirmingUnfollow.username}?`}
+            message="Este perfil é privado. Se deixar de seguir, você perde o acesso às publicações e precisará ser aceito de novo para voltar."
+            confirmLabel="Deixar de seguir"
+            busy={busy}
+            onConfirm={() => void applyToggleFollow(confirmingUnfollow, true)}
+            onCancel={() => setConfirmingUnfollow(null)}
+          />
+        )}
+      </>
     );
   }
 
@@ -2728,6 +3379,25 @@ function ProfileView({
             />
           </div>
         )}
+        {!isMine && blocked && (
+          <div className="profile-state-note" role="status">
+            <strong>Você bloqueou este perfil.</strong>
+            <p>Vocês não veem as publicações um do outro enquanto o bloqueio estiver ativo.</p>
+            <button type="button" className="btn small" disabled={busy} onClick={() => void toggleBlock()}>
+              Desbloquear perfil
+            </button>
+          </div>
+        )}
+        {!isMine && !blocked && profile.is_private && followStatus !== "accepted" && (
+          <div className="profile-state-note" role="status">
+            <strong>Perfil privado.</strong>
+            <p>
+              {followStatus === "pending"
+                ? "Sua solicitação foi enviada. As publicações aparecem aqui quando ela for aceita."
+                : "As publicações e listas deste perfil só aparecem para quem foi aceito como seguidor. Solicite seguir para pedir acesso."}
+            </p>
+          </div>
+        )}
         {isMine && (!profile.avatar_url || !profile.bio || !profile.fitness_goal) && (
           <div className="profile-complete">
             <p>
@@ -2770,16 +3440,21 @@ function ProfileView({
           {visiblePosts.map((post) => {
             const media = post.media?.[0];
             return (
-              <button className="grid-item" key={post.id} onClick={() => setSelectedPost(post)}>
+              <button
+                className="grid-item"
+                key={post.id}
+                aria-label={post.post_type === "reel" ? "Abrir vídeo curto" : "Abrir publicação"}
+                onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
+              >
                 {media?.url && (media.media_type === "video"
-                  ? <video src={media.url} muted playsInline preload="metadata" />
+                  ? <video src={media.url} muted playsInline preload="none" />
                   : (
-                    <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt={post.caption || "Publicação"} transformWidth={540} width={540} height={540} />
+                    <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
                   ))}
                 {(post.post_type === "reel" || (post.media?.length ?? 0) > 1) && (
                   <span className="grid-item-badge"><Icon name={post.post_type === "reel" ? "reels" : "gallery"} /></span>
                 )}
-                {temporaryPostLabel(post) && <span className="explore-tile-temp">⏳ {temporaryPostLabel(post)}</span>}
+                {temporaryPostLabel(post) && <span className="explore-tile-temp"><Icon name="timer" size={13} /> {temporaryPostLabel(post)}</span>}
                 <span className="grid-item-meta"><Icon name="heart" filled />{post.likes_count ?? 0}</span>
               </button>
             );
@@ -2789,7 +3464,7 @@ function ProfileView({
       {tab !== "evolution" && (tab === "saved" ? savedHasMore : postsHasMore) && (
         <div className="load-more-row">
           <button type="button" className="btn secondary" disabled={loadingMore} onClick={() => void loadMoreProfilePosts()}>
-            {loadingMore ? "Carregando..." : "Carregar mais publicações"}
+            {loadingMore ? <MovahLoader small /> : "Carregar mais publicações"}
           </button>
         </div>
       )}
@@ -2840,14 +3515,17 @@ function ProfileView({
                     ? "Você bloqueou este perfil, então a lista de seguidores e de quem ele segue fica escondida."
                     : "A lista de seguidores e de quem este perfil segue só aparece para quem já foi aceito como seguidor."}
                 </p>
+                {blocked && (
+                  <button type="button" className="btn small" disabled={busy} onClick={() => void toggleBlock()}>
+                    Desbloquear perfil
+                  </button>
+                )}
               </div>
             ) : (() => {
               const list = followLists[followScreen];
               const term = followSearch.trim().toLowerCase().replace(/^@/, "");
-              const rows = (list?.rows ?? []).filter((row) => !term
-                || row.username.toLowerCase().includes(term)
-                || row.display_name.toLowerCase().includes(term));
-              if (!list && followListBusy) return <Loading text="Carregando pessoas..." />;
+              const rows = list?.rows ?? [];
+              if (followListBusy && rows.length === 0) return <Loading inline text="Carregando pessoas..." />;
               if (!rows.length) {
                 return (
                   <div className="follow-screen-note">
@@ -2871,6 +3549,15 @@ function ProfileView({
                           <span className="muted">@{row.username}{row.id === me.id ? " · você" : ""}</span>
                         </span>
                       </button>
+                      {isMine && followScreen === "followers" && row.id !== me.id && (
+                        <button
+                          type="button"
+                          className="btn danger small"
+                          onClick={() => void removeFollower(row)}
+                        >
+                          Remover
+                        </button>
+                      )}
                       {row.id !== me.id && (
                         <>
                           <IconButton
@@ -2892,9 +3579,9 @@ function ProfileView({
                   {list?.hasMore && (
                     <button
                       type="button" className="btn secondary" disabled={followListBusy}
-                      onClick={() => void loadFollowKind(followScreen, list.rows.length)}
+                      onClick={() => void loadFollowKind(followScreen, list.rows.length, followSearch)}
                     >
-                      {followListBusy ? "Carregando..." : "Carregar mais pessoas"}
+                      {followListBusy ? <MovahLoader small /> : "Carregar mais pessoas"}
                     </button>
                   )}
                 </div>
@@ -2913,11 +3600,42 @@ function ProfileView({
             onReport={onReport}
             onChanged={() => void refreshProfilePost(selectedPost.id)}
             onOpenCta={(post) => { setSelectedPost(null); onOpenCta(post); }}
+            onOpenReel={(post) => { setSelectedPost(null); onOpenReel(post); }}
             onHashtag={onHashtag}
+            onMention={onMention}
+            onEngagementChanged={(postId, patch) => {
+              const apply = (rows: Post[]) => rows.map((row) => (row.id === postId ? { ...row, ...patch } : row));
+              setPosts(apply);
+              setSaved((rows) => patch.saved_by_me === false
+                ? rows.filter((row) => row.id !== postId)
+                : apply(rows));
+              setSelectedPost((current) => (current?.id === postId ? { ...current, ...patch } : current));
+            }}
             onNotice={onNotice}
             onError={onError}
           />
         </Modal>
+      )}
+      {confirmingUnfollow && (
+        <ConfirmDialog
+          title={`Deixar de seguir @${confirmingUnfollow.username}?`}
+          message="Este perfil é privado. Se deixar de seguir, você perde o acesso às publicações e precisará ser aceito de novo para voltar."
+          confirmLabel="Deixar de seguir"
+          busy={busy}
+          onConfirm={() => void applyToggleFollow(confirmingUnfollow, true)}
+          onCancel={() => setConfirmingUnfollow(null)}
+        />
+      )}
+      {confirmingBlock && (
+        <ConfirmDialog
+          title={`Bloquear @${profile.username}?`}
+          message="Vocês deixarão de ver o conteúdo um do outro e deixarão de se seguir. Você pode desbloquear depois neste perfil."
+          confirmLabel="Bloquear"
+          danger
+          busy={busy}
+          onConfirm={() => void applyToggleBlock()}
+          onCancel={() => setConfirmingBlock(false)}
+        />
       )}
     </>
   );
@@ -3046,6 +3764,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
   useEffect(() => {
     if (!playing || photoEntries.length < 2) return;
     const timer = window.setInterval(() => setFrame((value) => (value + 1) % photoEntries.length), 1100);
@@ -3094,6 +3813,46 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
     if (!photo) {
       setAddError("Escolha ou tire uma foto primeiro — é ela que marca esse momento na linha do tempo.");
       return;
+    }
+    const today = evoIso(evoToday());
+    if (!form.recorded_on || form.recorded_on > today || form.recorded_on < "1900-01-01") {
+      setAddError("Confira o dia da foto: não pode ser no futuro.");
+      return;
+    }
+    const numberFields: Array<[string, string, number, number]> = [
+      ["Peso", form.weight_kg, 20, 500],
+      ["Gordura corporal", form.body_fat_percent, 1, 80],
+      ["Cintura", form.waist_cm, 10, 300],
+      ["Peito", form.chest_cm, 10, 300],
+      ["Braço", form.arm_cm, 10, 150],
+      ["Coxa", form.thigh_cm, 10, 200],
+    ];
+    for (const [label, raw, min, max] of numberFields) {
+      if (!raw.trim()) continue;
+      const value = Number(raw.replace(",", "."));
+      if (!Number.isFinite(value) || value < min || value > max) {
+        setAddError(`Confira ${label.toLowerCase()}: esse número não parece certo (esperado entre ${min} e ${max}).`);
+        return;
+      }
+    }
+    if (form.visibility !== "private") {
+      const extras = [
+        form.title.trim() ? "o título" : null,
+        form.notes.trim() ? "sua anotação" : null,
+        form.weight_kg.trim() ? "seu peso" : null,
+        form.body_fat_percent.trim() || form.waist_cm.trim() || form.chest_cm.trim()
+          || form.arm_cm.trim() || form.thigh_cm.trim() ? "suas medidas" : null,
+      ].filter(Boolean).join(", ");
+      const who = form.visibility === "public"
+        ? (profile.is_private
+          ? "seus seguidores aceitos (seu perfil é privado, então “todo mundo” aqui continua só para seguidores enquanto o perfil estiver privado)"
+          : "todo mundo na Movah")
+        : "seus seguidores aceitos";
+      if (!window.confirm(
+        `Compartilhar esta foto com ${who}?` +
+        (extras ? ` Junto com a foto, quem pode ver também vê ${extras}.` : "") +
+        " Você pode voltar pra privado depois, mas quem já viu pode ter guardado uma cópia.",
+      )) return;
     }
     setAddError("");
     setBusy(true);
@@ -3144,6 +3903,24 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
   }
 
   async function changeVisibility(entry: EvolutionEntry, visibility: EvolutionEntry["visibility"]) {
+    if (visibility !== "private" && entry.visibility === "private") {
+      const extras = [
+        entry.title ? "o título" : null,
+        entry.notes ? "sua anotação" : null,
+        entry.weight_kg ? "seu peso" : null,
+        entry.body_fat_percent || Object.keys(entry.measurements ?? {}).length ? "suas medidas" : null,
+      ].filter(Boolean).join(", ");
+      const who = visibility === "public"
+        ? (profile.is_private
+          ? "seus seguidores aceitos (seu perfil é privado: registro público continua só para seguidores enquanto o perfil estiver privado)"
+          : "todo mundo na Movah")
+        : "seus seguidores aceitos";
+      if (!window.confirm(
+        `Tornar este registro visível para ${who}?` +
+        (extras ? ` Junto com a foto, quem pode ver também vê ${extras}.` : "") +
+        " Você pode voltar pra privado depois, mas quem já viu pode ter guardado uma cópia.",
+      )) return;
+    }
     const { error } = await getSupabase().from("evolution_entries").update({ visibility }).eq("id", entry.id);
     if (error) { onError(errorMessage(error)); return; }
     onNotice(visibility === "private" ? "Registro voltou a ser privado — só você vê." : "Privacidade do registro atualizada.");
@@ -3153,11 +3930,30 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
   async function remove(entry: EvolutionEntry) {
     if (!window.confirm("Excluir este registro de evolução? A foto sai da linha do tempo de vez.")) return;
     const supabase = getSupabase();
-    const { error } = await supabase.from("evolution_entries").delete().eq("id", entry.id);
-    if (error) { onError(errorMessage(error)); return; }
-    if (entry.photo_path) await supabase.storage.from("evolution-media").remove([entry.photo_path]);
+    // Apaga registro e enfileira a foto na mesma operação no banco:
+    // só dizemos "excluído" depois que os dois estão garantidos.
+    const { error } = await supabase.rpc("delete_my_evolution_entry", { target_entry_id: entry.id });
+    if (error) {
+      // Banco ainda sem a função (janela de publicação): foto primeiro,
+      // e só confirma se ela sair; se falhar, nada é dado como excluído.
+      if (!/delete_my_evolution_entry|does not exist|pgrst202/i.test(`${error.code ?? ""} ${error.message}`)) {
+        onError(errorMessage(error));
+        return;
+      }
+      if (entry.photo_path) {
+        const { error: storageError } = await supabase.storage
+          .from("evolution-media").remove([entry.photo_path]);
+        if (storageError) {
+          onError("Não deu pra apagar a foto agora, então o registro continua aí. Tente de novo daqui a pouco.");
+          return;
+        }
+      }
+      const { error: deleteError } = await supabase
+        .from("evolution_entries").delete().eq("id", entry.id);
+      if (deleteError) { onError(errorMessage(deleteError)); return; }
+    }
     setSelectedId(null);
-    onNotice("Registro excluído.");
+    onNotice("Registro excluído. A foto sai de vez.");
     await load();
   }
 
@@ -3171,7 +3967,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
     setCompareOpen(true);
   }
 
-  if (loading) return <Loading text="Carregando evolução..." />;
+  if (loading) return <Loading inline text="Carregando evolução..." />;
   const scaleInfo = EVO_SCALES.find((item) => item.key === scale) ?? EVO_SCALES[1];
   const lastWeight = [...entries].reverse().find((entry) => entry.weight_kg);
   const currentFrame = photoEntries[Math.min(frame, Math.max(0, photoEntries.length - 1))];
@@ -3238,7 +4034,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
                     aria-label={`Abrir registro de ${evoPeriodTitle(period.start, scale)}${period.entries.length > 1 ? ` (${period.entries.length} registros)` : ""}`}
                   >
                     {period.rep.photo_url ? (
-                      <SignedImage bucket="evolution-media" path={period.rep.photo_path} url={period.rep.photo_url} alt={period.rep.title || "Foto de evolução"} transformWidth={240} width={240} height={240} />
+                      <SignedImage bucket="evolution-media" path={period.rep.photo_path} url={period.rep.photo_url} alt="Foto de evolução" transformWidth={240} width={240} height={240} />
                     ) : (
                       <span className="evo-thumb-placeholder"><Icon name="chart" size={26} /></span>
                     )}
@@ -3292,7 +4088,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
               </div>
             )}
             {selected.photo_url ? (
-              <SignedImage bucket="evolution-media" path={selected.photo_path} url={selected.photo_url} alt={selected.title || "Foto de evolução"} transformWidth={1080} width={1080} height={1350} eager className="evo-detail-img" />
+              <SignedImage bucket="evolution-media" path={selected.photo_path} url={selected.photo_url} alt="Foto de evolução" transformWidth={1080} width={1080} height={1350} eager className="evo-detail-img" />
             ) : (
               <div className="evo-detail-placeholder"><Icon name="chart" size={40} /><span>Registro sem foto</span></div>
             )}
@@ -3317,7 +4113,16 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
                   <Icon name="chart" size={18} /> Comparar com outra foto
                 </button>
               )}
-              {isMine && (
+              {isMine && selected.visibility !== "private" && (
+              <p className="muted small" style={{ margin: 0 }}>
+                Quem pode ver este registro também vê título, anotação, peso e
+                medidas dele.
+                {selected.visibility === "public" && profile.is_private
+                  ? " Como seu perfil é privado, ele continua só para seguidores aceitos enquanto o perfil estiver privado."
+                  : ""}
+              </p>
+            )}
+            {isMine && (
                 <ActionMenu
                   label="Opções do registro de evolução"
                   items={[
@@ -3382,7 +4187,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
               {([
                 { value: "private", icon: "lock", label: "Só eu", hint: "Privado, o padrão" },
                 { value: "followers", icon: "users", label: "Seguidores", hint: "Quem você aceitou" },
-                { value: "public", icon: "globe", label: "Todo mundo", hint: "Público na Movah" },
+                { value: "public", icon: "globe", label: "Todo mundo", hint: profile.is_private ? "Perfil privado: só seguidores" : "Público na Movah" },
               ] as Array<{ value: EvolutionEntry["visibility"]; icon: IconName; label: string; hint: string }>).map((option) => (
                 <button
                   key={option.value}
@@ -3397,6 +4202,15 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
                 </button>
               ))}
             </fieldset>
+            {form.visibility !== "private" && (
+              <p className="notice" style={{ margin: 0 }}>
+                Compartilhando, quem pode ver a foto também vê título, anotação,
+                peso e medidas deste registro.
+                {form.visibility === "public" && profile.is_private
+                  ? " Seu perfil é privado: mesmo em “Todo mundo”, só seguidores aceitos veem enquanto o perfil estiver privado."
+                  : ""}
+              </p>
+            )}
             {addError && <p className="error" role="alert">{addError}</p>}
             <button className="btn evo-save-btn" disabled={busy}>
               {busy ? "Salvando..." : "Salvar na minha linha do tempo"}
@@ -3442,7 +4256,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
       {sequenceOpen && currentFrame && (
         <Modal title="Sua evolução em sequência" onClose={() => { setPlaying(false); setSequenceOpen(false); }}>
           <div className="evo-sequence">
-            <SignedImage bucket="evolution-media" path={currentFrame.photo_path} url={currentFrame.photo_url} alt={currentFrame.title || "Foto de evolução"} transformWidth={1080} width={1080} height={1350} eager className="evo-detail-img" />
+            <SignedImage bucket="evolution-media" path={currentFrame.photo_path} url={currentFrame.photo_url} alt="Foto de evolução" transformWidth={1080} width={1080} height={1350} eager className="evo-detail-img" />
             <div className="row" style={{ flexWrap: "wrap" }}>
               <strong>{formatDate(currentFrame.recorded_on)}</strong>
               {currentFrame.weight_kg && <span className="badge">{String(currentFrame.weight_kg).replace(".", ",")} kg</span>}
@@ -3498,6 +4312,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
   const visible = programs.filter((program) =>
     `${program.title} ${program.goal ?? ""} ${program.level}`.toLowerCase().includes(search.toLowerCase()),
   );
@@ -3521,7 +4336,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
         <p className="muted">Programas oficiais publicados somente pela administração da Movah. A compra é pelo WhatsApp com Pix manual: o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar sua solicitação. O acesso confirmado é <strong>sem prazo definido (vitalício)</strong>, sem mensalidade.</p>
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar programa, objetivo ou nível" />
       </section>
-      {loading ? <Loading /> : visible.length === 0 ? (
+      {loading ? <Loading inline /> : visible.length === 0 ? (
         <Empty title="Nenhum programa publicado ainda">
           <p>{me.role === "admin" ? "Use a página /admin para criar e publicar o primeiro programa." : "Quando a Movah publicar programas oficiais, eles aparecerão aqui."}</p>
         </Empty>
@@ -3539,7 +4354,12 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
                   <span className="badge">{program.level}</span>
                   {program.duration_days && <span className="badge">{program.duration_days} dias</span>}
                   {program.enrolled && <span className="badge green">Você tem acesso</span>}
-                  {program.status !== "published" && <span className="badge">{program.status}</span>}
+                  {program.status === "archived" && program.enrolled && (
+                    <span className="badge">Arquivado — seu acesso continua</span>
+                  )}
+                  {program.status !== "published" && program.status !== "archived" && (
+                    <span className="badge">{programStatusLabel(program.status)}</span>
+                  )}
                 </div>
                 <h2 style={{ margin: 0 }}>{program.title}</h2>
                 {program.subtitle && <p className="muted" style={{ margin: 0 }}>{program.subtitle}</p>}
@@ -3599,6 +4419,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
 
   useEffect(() => {
     let cancelled = false;
@@ -3670,11 +4491,12 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
 
   async function cancelRequest() {
     if (!pendingPayment) return;
+    if (pendingPayment.buyer_paid_reported_at) {
+      onError("Você avisou que já pagou: para não perder o valor, o cancelamento agora é combinado com a Movah no WhatsApp oficial, tratando a devolução do Pix.");
+      return;
+    }
     if (!window.confirm(
       `Cancelar a solicitação ${pendingPayment.request_code}?\n\n` +
-      (pendingPayment.buyer_paid_reported_at
-        ? "Você avisou que já pagou: se o Pix caiu, não cancele — fale com a Movah no WhatsApp oficial para combinar a devolução.\n\n"
-        : "") +
       "Você pode fazer uma nova solicitação quando quiser.",
     )) return;
     setBusy(true);
@@ -3772,7 +4594,23 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
           <h1 style={{ margin: 0 }}>{program.title}</h1>
           {program.subtitle && <p className="muted">{program.subtitle}</p>}
           {program.description && <p className="caption">{program.description}</p>}
-          <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+          <div className="price">
+            {pendingPayment && isPaymentPending(pendingPayment)
+              ? <>{formatMoney(pendingPayment.amount_cents, pendingPayment.currency)} <span className="muted small">(valor congelado da sua solicitação {pendingPayment.request_code})</span></>
+              : program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}
+          </div>
+          {pendingPayment && isPaymentPending(pendingPayment)
+            && pendingPayment.amount_cents !== program.price_cents && (
+            <p className="muted small" style={{ margin: 0 }}>
+              Preço atual do programa: {formatMoney(program.price_cents, program.currency)}.
+              Vale o valor congelado da sua solicitação.
+            </p>
+          )}
+          {program.status === "archived" && hasAccess && (
+            <p className="muted small" style={{ margin: 0 }}>
+              Programa arquivado para novas vendas — <strong>seu acesso continua</strong>.
+            </p>
+          )}
           <p className="muted small" style={{ margin: 0 }}>
             {program.duration_days
               ? <>Duração do conteúdo: <strong>{program.duration_days} dias de treino</strong>. </>
@@ -3785,13 +4623,22 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             <button className="btn" onClick={enrollFree} disabled={busy}>{busy ? "Matriculando..." : "Matricular-se gratuitamente"}</button>
           )}
           {!hasAccess && program.price_cents > 0 && (
-            isWhatsappSalesActive(settings) ? (
+            isWhatsappSalesActive(settings)
+              || (pendingPayment && isPaymentPending(pendingPayment)
+                  && isValidSalesWhatsapp(pendingPayment.sales_whatsapp_number_snapshot)) ? (
               <div className="list">
                 <PixTrustBlock
                   settings={settings}
-                  amountCents={program.price_cents}
-                  currency={program.currency}
+                  amountCents={pendingPayment && isPaymentPending(pendingPayment)
+                    ? pendingPayment.amount_cents
+                    : program.price_cents}
+                  currency={pendingPayment && isPaymentPending(pendingPayment)
+                    ? pendingPayment.currency
+                    : program.currency}
                   expiresAt={pendingPayment && isPaymentPending(pendingPayment) ? pendingPayment.pix_expires_at : null}
+                  snapshotNumber={pendingPayment?.sales_whatsapp_number_snapshot}
+                  snapshotRecipient={pendingPayment?.pix_recipient_name_snapshot}
+                  awaitingReview={Boolean(pendingPayment?.buyer_paid_reported_at)}
                 />
                 <button className="btn whatsapp-btn" onClick={() => void buyByWhatsapp()} disabled={busy || me.is_suspended}>
                   {busy ? "Criando solicitação..." : pendingPayment && isPaymentPending(pendingPayment) ? "Continuar compra pelo WhatsApp" : "Comprar pelo WhatsApp"}
@@ -3811,26 +4658,28 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
                         <Icon name="checkCircle" size={18} />Já paguei
                       </button>
                     ) : (
-                      <span className="badge green">Você avisou que pagou — aguardando a Movah conferir</span>
+                      <span className="badge green">Você avisou que pagou — aguardando conferência, sem expiração</span>
                     )}
-                    <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest()}>
-                      Cancelar solicitação
-                    </button>
+                    {!pendingPayment.buyer_paid_reported_at && (
+                      <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest()}>
+                        Cancelar solicitação
+                      </button>
+                    )}
                   </div>
                 )}
                 <ConsumerRightsBlock settings={settings} />
               </div>
             ) : (
               <div className="notice">
-                As vendas pelo WhatsApp ainda não foram ativadas pela Movah.
-                Assim que o número de vendas for cadastrado no Admin, a compra por Pix manual aparece aqui.
+                {salesInactiveReason(settings)
+                  ?? "As vendas pelo WhatsApp ainda não foram ativadas pela Movah."}
               </div>
             )
           )}
         </div>
       </section>
 
-      {loading ? <Loading /> : modules.length === 0 ? (
+      {loading ? <Loading inline /> : modules.length === 0 ? (
         <Empty title="Conteúdo em preparação"><p>A administração ainda não cadastrou módulos neste programa.</p></Empty>
       ) : modules.map((module) => (
         <section className="card panel" key={module.id}>
@@ -3844,7 +4693,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
                   <div className="grow">
                     <strong>{lesson.title}</strong>
                     <div className="muted small">
-                      {lesson.lesson_type}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
+                      {lessonTypeLabel(lesson.lesson_type)}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
                       {lesson.is_preview ? " · prévia gratuita" : ""}
                     </div>
                     {lesson.description && <div className="muted small">{lesson.description}</div>}
@@ -3875,7 +4724,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
 
       {selectedLesson && (
         <Modal title={selectedLesson.title} onClose={() => { setSelectedLesson(null); setContent(null); }} wide>
-          {busy && <Loading text="Carregando aula..." />}
+          {busy && <Loading inline text="Carregando aula..." />}
           {content?.video_url && <video src={content.video_url} controls playsInline style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
           {!content?.video_url && content?.external_video_url && (
             <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer"><Icon name="play" size={18} />Abrir vídeo da aula</a></p>
@@ -4032,7 +4881,10 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
       <section className="card panel">
         <h1>Loja Movah</h1>
         <p className="muted">Suplementos, roupas de academia e acessórios vendidos somente pela Movah. Finalização pelo WhatsApp com Pix manual e confirmação pela Movah.</p>
-        <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} showPendingNotice={false} />
+        <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} />
+        {salesInactiveReason(shopSettings) && (
+          <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
+        )}
         <ShippingInfoBlock settings={shopSettings} />
         <ConsumerRightsBlock settings={shopSettings} showSeller={false} />
         <div className="form-row">
@@ -4045,7 +4897,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
           </select>
         </div>
       </section>
-      {loading ? <Loading /> : visible.length === 0 ? (
+      {loading ? <Loading inline /> : visible.length === 0 ? (
         <Empty title="Nenhum produto disponível">
           <p>{me.role === "admin" ? "Use a página /admin para cadastrar produtos da loja." : "Quando a Movah publicar produtos, eles aparecerão aqui."}</p>
         </Empty>
@@ -4087,7 +4939,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                   </div>
                   <span className="muted small">
                     {available > 0 ? `${available} disponível(is)` : "Esgotado"}
-                    {product.status !== "active" ? ` · ${product.status}` : ""}
+                    {product.status !== "active" ? ` · ${productStatusLabel(product.status)}` : ""}
                   </span>
                   <span className="muted small">{shippingRuleLabel(shopSettings)}</span>
                   <button className="btn" onClick={() => { setSelected(product); setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? ""); setQuantity(1); setImageIndex(0); }}>
@@ -4104,20 +4956,24 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
         <Modal title={selected.name} onClose={() => setSelected(null)} wide>
           <div className="list">
             <div className="cover product-cover" style={{ borderRadius: 16 }}>
-              {selectedImages.length ? selectedImages.map((image, index) => (
-                <SignedImage
-                  key={image.id}
-                  bucket="product-media"
-                  path={image.storage_path}
-                  url={image.url}
-                  alt={image.alt_text || selected.name}
-                  transformWidth={1080}
-                  width={1080}
-                  height={1080}
-                  eager
-                  style={{ display: index === imageIndex ? "block" : "none" }}
-                />
-              )) : "MOVAH"}
+              {selectedImages.length ? (() => {
+                // Só a foto selecionada carrega grande; as outras ficam
+                // nas miniaturas até serem tocadas.
+                const image = selectedImages[Math.min(imageIndex, selectedImages.length - 1)];
+                return (
+                  <SignedImage
+                    key={image.id}
+                    bucket="product-media"
+                    path={image.storage_path}
+                    url={image.url}
+                    alt={image.alt_text || selected.name}
+                    transformWidth={1080}
+                    width={1080}
+                    height={1080}
+                    eager
+                  />
+                );
+              })() : "MOVAH"}
             </div>
             {selectedImages.length > 1 && (
               <div className="product-thumbs" role="tablist" aria-label="Fotos do produto">
@@ -4137,6 +4993,15 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
               </div>
             )}
             <p className="caption">{selected.description}</p>
+            {isSupplementProduct(selected) && (
+              <p className="notice" role="note">
+                <strong>Suplemento não é medicamento</strong> e não promete
+                resultado. Leia o rótulo antes de usar, respeite a dose
+                indicada e, se você está grávida, amamentando, tem alguma
+                doença ou toma remédio, fale com um profissional de saúde
+                antes. Mantenha fora do alcance de crianças.
+              </p>
+            )}
             {selected.compare_at_price_cents !== null
               && selected.compare_at_price_cents > selectedPrice && (
               <span className="muted">
@@ -4240,6 +5105,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
+
   function itemState(item: CartItem): { unavailable: boolean; reason: string; available: number; price: number | null } {
     if (!item.product) {
       return { unavailable: true, reason: "Produto não está mais na loja.", available: 0, price: null };
@@ -4287,7 +5153,8 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
 
   async function updateQuantity(item: CartItem, quantity: number) {
     const { state } = states.find((entry) => entry.item.id === item.id) ?? { state: itemState(item) };
-    if (quantity > 0 && !state.unavailable && quantity > state.available) {
+    // Reduzir quantidade sempre pode, mesmo acima do disponível/indisponível.
+    if (quantity > item.quantity && quantity > 0 && !state.unavailable && quantity > state.available) {
       onError(
         `Quantidade maior que o estoque disponível de "${item.product?.name ?? "produto"}" (disponível: ${state.available}).`,
       );
@@ -4350,7 +5217,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
     }
   }
 
-  if (loading) return <Loading text="Carregando carrinho..." />;
+  if (loading) return <Loading inline text="Carregando carrinho..." />;
   return (
     <div className="list">
       <section className="card panel">
@@ -4401,7 +5268,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
                   <IconButton
                     icon="minus"
                     label="Diminuir quantidade"
-                    disabled={busy || state.unavailable}
+                    disabled={busy}
                     onClick={() => void updateQuantity(item, item.quantity - 1)}
                   />
                   <strong aria-label={`Quantidade: ${item.quantity}`}>{item.quantity}</strong>
@@ -4457,9 +5324,9 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
 
             {!salesActive ? (
               <div className="notice" style={{ marginTop: "1rem" }}>
-                As vendas pelo WhatsApp ainda não foram ativadas pela Movah.
-                Seu carrinho continua salvo; assim que o número de vendas for
-                cadastrado no Admin, a finalização aparece aqui.
+                {salesInactiveReason(settings)
+                  ?? "As vendas pelo WhatsApp ainda não foram ativadas pela Movah."}{" "}
+                Seu carrinho continua salvo.
               </div>
             ) : (
               <form className="form" style={{ marginTop: "1rem" }} onSubmit={checkoutByWhatsapp}>
@@ -4513,6 +5380,8 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "closed">("all");
   const [editingAddressOrderId, setEditingAddressOrderId] = useState<string | null>(null);
   const [addressDraft, setAddressDraft] = useState<ShippingAddress | null>(null);
+  const [hasMorePurchases, setHasMorePurchases] = useState(false);
+  const [loadingMorePurchases, setLoadingMorePurchases] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -4523,6 +5392,7 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
       setSettings(salesSettings);
       setPayments(purchases.payments);
       setOrders(purchases.orders);
+      setHasMorePurchases(purchases.hasMore);
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -4533,6 +5403,26 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
   // Busca de dados no Supabase ao montar; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
+  async function loadMorePurchases() {
+    setLoadingMorePurchases(true);
+    try {
+      const purchases = await loadMyPurchases(me.id, payments.length);
+      setPayments((current) => {
+        const seen = new Set(current.map((payment) => payment.id));
+        return [...current, ...purchases.payments.filter((payment) => !seen.has(payment.id))];
+      });
+      setOrders((current) => {
+        const seen = new Set(current.map((order) => order.id));
+        return [...current, ...purchases.orders.filter((order) => !seen.has(order.id))];
+      });
+      setHasMorePurchases(purchases.hasMore);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoadingMorePurchases(false);
+    }
+  }
 
   const visiblePayments = payments.filter((payment) => {
     const status = effectivePaymentStatus(payment);
@@ -4546,13 +5436,23 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
   const hasPending = payments.some((payment) => isPaymentPending(payment));
 
   function resumeWhatsapp(payment: Payment) {
-    if (!settings || !salesActive) {
-      onError("As vendas pelo WhatsApp ainda não foram ativadas pela Movah.");
+    // Snapshot da solicitação vale mesmo se as vendas desativarem depois.
+    const snapshotSettings = isValidSalesWhatsapp(payment.sales_whatsapp_number_snapshot)
+      ? {
+          ...(settings ?? ({} as PlatformSettings)),
+          sales_whatsapp_number: payment.sales_whatsapp_number_snapshot,
+          pix_recipient_name: payment.pix_recipient_name_snapshot ?? settings?.pix_recipient_name,
+        } as PlatformSettings
+      : null;
+    const effectiveSettings = snapshotSettings ?? (salesActive ? settings : null);
+    if (!effectiveSettings) {
+      onError(salesInactiveReason(settings)
+        ?? "As vendas pelo WhatsApp ainda não foram ativadas pela Movah.");
       return;
     }
     const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
     const lines = [
-      `Olá, ${settings.sales_whatsapp_display_name || "Movah"}! Quero continuar minha compra pelo Pix.`,
+      `Olá, ${effectiveSettings.sales_whatsapp_display_name || "Movah"}! Quero continuar minha compra pelo Pix.`,
       "",
       `Código: ${payment.request_code ?? payment.provider_payment_id}`,
       `Usuário: @${me.username}`,
@@ -4567,8 +5467,7 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
         ? "Já paguei e avisei na Movah. Pode conferir e confirmar?"
         : "Pode me passar a chave Pix / confirmar o andamento?",
     ];
-    if (settings.pix_instructions) lines.push("", settings.pix_instructions);
-    openWhatsapp(settings, lines.join("\n"));
+    openWhatsapp(effectiveSettings, lines.join("\n"));
     onNotice(`Conversa reaberta para a solicitação ${payment.request_code ?? ""}.`);
   }
 
@@ -4599,11 +5498,12 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
   }
 
   async function cancelRequest(payment: Payment) {
+    if (payment.buyer_paid_reported_at) {
+      onError("Você avisou que já pagou: para não perder o valor, o cancelamento agora é combinado com a Movah no WhatsApp oficial, tratando a devolução do Pix. Guarde o comprovante.");
+      return;
+    }
     if (!window.confirm(
       `Cancelar a solicitação ${payment.request_code ?? ""}?\n\n` +
-      (payment.buyer_paid_reported_at
-        ? "Você avisou que já pagou: se o Pix caiu, não cancele — fale com a Movah no WhatsApp oficial para combinar a devolução.\n\n"
-        : "") +
       (payment.order_id
         ? "A reserva de estoque do pedido é liberada. "
         : "") +
@@ -4669,7 +5569,7 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
     }
   }
 
-  if (loading) return <Loading text="Carregando suas compras..." />;
+  if (loading) return <Loading inline text="Carregando suas compras..." />;
   return (
     <div className="list">
       <section className="card panel">
@@ -4764,7 +5664,7 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
                 <div className="row muted small">
                   <span className="grow">{orderShippingLabel(order)}</span>
                   <span>
-                    {(order.shipping_mode ?? "to_arrange") === "to_arrange"
+                    {(order.shipping_mode ?? "to_arrange") === "to_arrange" && !order.shipping_agreed_at
                       ? "a combinar"
                       : formatMoney(order.shipping_cents, order.currency)}
                   </span>
@@ -4777,9 +5677,9 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
                 )}
                 <div className="row">
                   <span className="grow muted">
-                    {(order.shipping_mode ?? "to_arrange") === "to_arrange"
-                      ? "Total dos produtos (frete fechado na conversa, antes do Pix)"
-                      : "Total"}
+                    {(order.shipping_mode ?? "to_arrange") === "to_arrange" && !order.shipping_agreed_at
+                      ? "Total dos produtos, sem frete (frete fechado na conversa, antes do Pix)"
+                      : "Total final"}
                   </span>
                   <strong>{formatMoney(order.total_cents, order.currency)}</strong>
                 </div>
@@ -4819,17 +5719,19 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
             )}
 
             <p className="muted small">
-              {pending && payment.pix_expires_at
-                ? payment.buyer_paid_reported_at
-                  ? `Você avisou que pagou em ${formatDate(payment.buyer_paid_reported_at)}. A Movah confere na conta e confirma; prazo da solicitação até ${formatDate(payment.pix_expires_at)}.`
-                  : `Conclua a conversa e o Pix até ${formatDate(payment.pix_expires_at)} (prazo de 48 horas). Depois de pagar, toque em “Já paguei”.`
-                : status === "approved" && payment.confirmed_at
-                  ? `Confirmado pela Movah em ${formatDate(payment.confirmed_at)}.`
-                  : status === "expired"
-                    ? "Expirou sem confirmação do Pix. Você pode fazer uma nova solicitação quando quiser; se já tinha pago, fale com a Movah no WhatsApp oficial com o código e o comprovante."
-                    : payment.cancellation_reason
-                      ? payment.cancellation_reason
-                      : "Pix manual pelo WhatsApp."}
+              {pending && payment.buyer_paid_reported_at
+                ? `Você avisou que pagou em ${formatDate(payment.buyer_paid_reported_at)}. A solicitação não expira mais: a Movah confere o Pix na conta e confirma. Guarde o comprovante.`
+                : pending && payment.pix_expires_at
+                  ? `Conclua a conversa e o Pix até ${formatDate(payment.pix_expires_at)} (prazo de 48 horas). Depois de pagar, toque em “Já paguei” — aí a solicitação para de expirar e aguarda conferência.`
+                  : status === "approved" && payment.confirmed_at
+                    ? `Confirmado pela Movah em ${formatDate(payment.confirmed_at)}.`
+                    : status === "refunded"
+                      ? `Reembolsado pela Movah${payment.refunded_at ? ` em ${formatDate(payment.refunded_at)}` : ""}.${payment.refund_reason ? ` Motivo: ${payment.refund_reason}` : ""}`
+                      : status === "expired"
+                        ? "Expirou sem confirmação do Pix. Você pode fazer uma nova solicitação quando quiser; se já tinha pago, fale com a Movah no WhatsApp oficial com o código e o comprovante."
+                        : payment.cancellation_reason
+                          ? payment.cancellation_reason
+                          : "Pix manual pelo WhatsApp."}
             </p>
 
             {pending && (
@@ -4839,23 +5741,31 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
                   amountCents={payment.amount_cents}
                   currency={payment.currency}
                   expiresAt={payment.pix_expires_at}
+                  snapshotNumber={payment.sales_whatsapp_number_snapshot}
+                  snapshotRecipient={payment.pix_recipient_name_snapshot}
+                  awaitingReview={Boolean(payment.buyer_paid_reported_at)}
                 />
                 <div className="row" style={{ flexWrap: "wrap" }}>
-                  {salesActive ? (
+                  {salesActive || isValidSalesWhatsapp(payment.sales_whatsapp_number_snapshot) ? (
                     <button className="btn whatsapp-btn small" disabled={busy} onClick={() => resumeWhatsapp(payment)}>
                       Continuar no WhatsApp
                     </button>
                   ) : (
-                    <div className="notice">As vendas pelo WhatsApp ainda não foram ativadas pela Movah.</div>
+                    <div className="notice">
+                      {salesInactiveReason(settings)
+                        ?? "As vendas pelo WhatsApp ainda não foram ativadas pela Movah."}
+                    </div>
                   )}
                   {!payment.buyer_paid_reported_at && (
                     <button className="btn small" disabled={busy} onClick={() => void reportPaid(payment)}>
                       <Icon name="checkCircle" size={18} />{busy ? "Avisando..." : "Já paguei"}
                     </button>
                   )}
-                  <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest(payment)}>
-                    Cancelar solicitação
-                  </button>
+                  {!payment.buyer_paid_reported_at && (
+                    <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest(payment)}>
+                      Cancelar solicitação
+                    </button>
+                  )}
                   {order && editingAddressOrderId !== order.id && (
                     <button className="btn secondary small" disabled={busy} onClick={() => startAddressCorrection(order)}>
                       Corrigir endereço
@@ -4906,6 +5816,19 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onSho
           </article>
         );
       })}
+
+      {hasMorePurchases && (
+        <section className="card panel">
+          <p className="muted" style={{ marginTop: 0 }}>
+            Mostrando suas compras mais recentes. Há compras mais antigas
+            {filter !== "all" ? " — o filtro acima vale só para as que já apareceram" : ""}.
+          </p>
+          <button type="button" className="btn secondary" disabled={loadingMorePurchases}
+            onClick={() => void loadMorePurchases()}>
+            {loadingMorePurchases ? <MovahLoader small /> : "Carregar compras mais antigas"}
+          </button>
+        </section>
+      )}
 
       <section className="card panel">
         <ConsumerRightsBlock settings={settings} />
@@ -5021,11 +5944,13 @@ interface PendingSend {
 }
 
 function MessagesView({
-  me, stories, initialConversationId, onOpenProfile, onReport, onNotice, onUnreadChanged,
+  me, stories, active, initialConversationId, initialConversationNonce, onOpenProfile, onReport, onNotice, onUnreadChanged,
 }: {
   me: Profile;
   stories: Story[];
+  active: boolean;
   initialConversationId?: string | null;
+  initialConversationNonce?: number;
   onOpenProfile: (id: string) => void;
   onReport: (type: string, id: string) => void;
   onNotice: (m: string) => void;
@@ -5043,19 +5968,24 @@ function MessagesView({
       ? state.conversationId
       : null;
   })();
+  // Sem conversa guardada na sessão: conversa antiga nunca reabre
+  // sozinha. Só abre a que a notificação/perfil mandou ou a que já
+  // estava aberta nesta entrada do histórico (atualizar a página).
   const [selectedId, setSelectedId] = useState<string>(() =>
-    initialConversationId ?? restoredChatId ?? sessionStorage.getItem("movah-conversation") ?? "");
+    initialConversationId ?? restoredChatId ?? "");
   const selectedIdRef = useRef(selectedId);
   const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(() =>
     Boolean(initialConversationId || restoredChatId));
   const [messages, setMessages] = useState<MessageRow[]>([]);
+  const messagesStateRef = useRef<MessageRow[]>([]);
+  useEffect(() => { messagesStateRef.current = messages; }, [messages]);
   const [messagesCursor, setMessagesCursor] = useState<string | null>(null);
   const [messagesHasMore, setMessagesHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   // Rascunho por conversa: trocar de conversa não vaza nem perde texto/anexo.
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>(() => {
     try {
-      const saved = JSON.parse(sessionStorage.getItem("movah-drafts") ?? "{}") as Record<string, string>;
+      const saved = JSON.parse(sessionStorage.getItem(`movah-drafts:${me.id}`) ?? "{}") as Record<string, string>;
       return Object.fromEntries(Object.entries(saved).map(([id, body]) => [id, { body, file: null }]));
     } catch {
       return {};
@@ -5071,13 +6001,13 @@ function MessagesView({
       const updated = { ...current, [conversationId]: { body: next, file: current[conversationId]?.file ?? null, replyTo: current[conversationId]?.replyTo ?? null } };
       try {
         sessionStorage.setItem(
-          "movah-drafts",
+          `movah-drafts:${me.id}`,
           JSON.stringify(Object.fromEntries(Object.entries(updated).filter(([, d]) => d.body).map(([id, d]) => [id, d.body]))),
         );
       } catch { /* rascunho continua em memória */ }
       return updated;
     });
-  }, []);
+  }, [me.id]);
   const setFile = useCallback((next: File | null) => {
     const conversationId = selectedIdRef.current;
     if (!conversationId) return;
@@ -5109,6 +6039,11 @@ function MessagesView({
   const [groupSearch, setGroupSearch] = useState("");
   const [groupCandidates, setGroupCandidates] = useState<Profile[]>([]);
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
+  const [showParticipants, setShowParticipants] = useState(false);
+  const [addMemberSearch, setAddMemberSearch] = useState("");
+  const [addMemberCandidates, setAddMemberCandidates] = useState<Profile[]>([]);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const suppressListClickRef = useRef(0);
   // Procurar pessoa pra conversar: resultado da busca e sugestões
   // pra tela nunca ficar vazia sem explicação.
   const [peopleResults, setPeopleResults] = useState<Profile[]>([]);
@@ -5120,43 +6055,87 @@ function MessagesView({
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mobileChatOpenRef = useRef(mobileChatOpen);
+  const activeRef = useRef(active);
+  useEffect(() => { activeRef.current = active; }, [active]);
   const nearBottomRef = useRef(true);
+  const channelReadyRef = useRef(false);
   const forceScrollRef = useRef(true);
 
   useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   useEffect(() => { mobileChatOpenRef.current = mobileChatOpen; }, [mobileChatOpen]);
   useEffect(() => { sessionStorage.removeItem("movah-open-conversation"); }, []);
 
-  const loadConversationsList = useCallback(async () => {
-    const rows = await loadConversations(me.id, selectedIdRef.current || undefined);
-    setConversations(rows);
-    if (!selectedIdRef.current && rows[0]) {
-      selectedIdRef.current = rows[0].id;
-      setSelectedId(rows[0].id);
+  const conversationsInFlightRef = useRef<Promise<Conversation[]> | null>(null);
+  const conversationsQueuedRef = useRef(false);
+  const loadConversationsList = useCallback(async (): Promise<Conversation[]> => {
+    // Recargas simultâneas (rajada de realtime) compartilham uma só;
+    // se algo chegou no meio, roda mais uma no fim.
+    if (conversationsInFlightRef.current) {
+      conversationsQueuedRef.current = true;
+      return conversationsInFlightRef.current;
     }
-    return rows;
+    const run = (async () => {
+      const rows = await loadConversations(me.id, selectedIdRef.current || undefined);
+      setConversations(rows);
+      return rows;
+    })();
+    conversationsInFlightRef.current = run;
+    try {
+      return await run;
+    } finally {
+      conversationsInFlightRef.current = null;
+      if (conversationsQueuedRef.current) {
+        conversationsQueuedRef.current = false;
+        void loadConversationsList().catch(() => undefined);
+      }
+    }
   }, [me.id]);
 
+  const conversationsReloadTimerRef = useRef<number | null>(null);
+  const scheduleConversationsReload = useCallback(() => {
+    if (conversationsReloadTimerRef.current) window.clearTimeout(conversationsReloadTimerRef.current);
+    conversationsReloadTimerRef.current = window.setTimeout(() => {
+      conversationsReloadTimerRef.current = null;
+      void loadConversationsList().catch(() => undefined);
+    }, 300);
+  }, [loadConversationsList]);
+
   const markRead = useCallback(async (conversationId: string) => {
-    await getSupabase().rpc("mark_conversation_read", { target_conversation_id: conversationId });
-    const now = new Date().toISOString();
-    setConversations((rows) => rows.map((row) => row.id === conversationId
-      ? {
-          ...row,
-          unread_count: 0,
-          participant_reads: { ...(row.participant_reads ?? {}), [me.id]: now },
-        }
-      : row));
+    // Otimista, mas com volta: se o banco recusar, o não-lido volta
+    // como estava (check azul sem leitura gravada é mentira).
+    let previous: Conversation | undefined;
+    setConversations((rows) => rows.map((row) => {
+      if (row.id !== conversationId) return row;
+      previous = row;
+      return {
+        ...row,
+        unread_count: 0,
+        participant_reads: { ...(row.participant_reads ?? {}), [me.id]: new Date().toISOString() },
+      };
+    }));
+    const { error } = await getSupabase().rpc("mark_conversation_read", { target_conversation_id: conversationId });
+    if (error) {
+      if (previous) {
+        const snapshot = previous;
+        setConversations((rows) => rows.map((row) => (row.id === conversationId ? snapshot : row)));
+      }
+      void onUnreadChanged();
+      return;
+    }
     void onUnreadChanged();
   }, [me.id, onUnreadChanged]);
 
   // Conversa "vista" de verdade: aberta na tela E app na frente.
   // App em segundo plano/aba escondida não marca como lida.
   const isChatVisible = useCallback(() => (
-    (mobileChatOpenRef.current || window.innerWidth > 760)
+    activeRef.current
+    && (mobileChatOpenRef.current || window.innerWidth > 760)
     && document.visibilityState === "visible"
     && document.hasFocus()
   ), []);
+  // Vista de verdade pra marcar lida: na frente E no fim da conversa.
+  // Rolado pra cima lendo histórico, mensagem nova não nasce lida.
+  const isChatSeen = useCallback(() => isChatVisible() && nearBottomRef.current, [isChatVisible]);
 
   // O service worker pergunta isto antes de mostrar o aviso push: se a
   // pessoa já está com esta conversa aberta na frente, o som interno já
@@ -5176,11 +6155,11 @@ function MessagesView({
     if (markReadTimerRef.current) window.clearTimeout(markReadTimerRef.current);
     markReadTimerRef.current = window.setTimeout(() => {
       markReadTimerRef.current = null;
-      if (selectedIdRef.current === conversationId && isChatVisible()) {
+      if (selectedIdRef.current === conversationId && isChatSeen()) {
         void markRead(conversationId);
       }
     }, 400);
-  }, [isChatVisible, markRead]);
+  }, [isChatSeen, markRead]);
 
   useEffect(() => () => {
     if (markReadTimerRef.current) window.clearTimeout(markReadTimerRef.current);
@@ -5190,7 +6169,7 @@ function MessagesView({
   useEffect(() => {
     const onVisible = () => {
       const conversationId = selectedIdRef.current;
-      if (conversationId && isChatVisible()) void markRead(conversationId);
+      if (conversationId && isChatSeen()) void markRead(conversationId);
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
@@ -5198,7 +6177,7 @@ function MessagesView({
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [isChatVisible, markRead]);
+  }, [isChatSeen, markRead]);
 
   const loadSelectedMessages = useCallback(async (conversationId: string, markReadFlag = true) => {
     if (!conversationId) {
@@ -5217,14 +6196,20 @@ function MessagesView({
     const page = await loadMessagesPage(conversationId);
     if (selectedIdRef.current !== conversationId) return;
     setMessages((current) => {
-      const pending = current.filter((message) => message.pending || message.failed);
+      const pending = current.filter((message) => (message.pending || message.failed) && message.conversation_id === conversationId);
       const known = new Set(page.items.map((message) => message.id));
       const knownClient = new Set(page.items.map((message) => message.client_id).filter(Boolean));
       const older = (cached?.messages ?? []).filter(
         (message) => !known.has(message.id) && !message.pending && !message.failed
           && page.items[0] && message.created_at < page.items[0].created_at,
       );
-      const merged = [...older, ...page.items, ...pending.filter((message) => !knownClient.has(message.client_id ?? ""))];
+      const cachedPending = (cached?.messages ?? []).filter(
+        (message) => (message.pending || message.failed) && message.conversation_id === conversationId,
+      );
+      const allPending = [...cachedPending, ...pending.filter(
+        (message) => !cachedPending.some((cachedMessage) => cachedMessage.client_id === message.client_id),
+      )];
+      const merged = [...older, ...page.items, ...allPending.filter((message) => !knownClient.has(message.client_id ?? ""))];
       chatCacheRef.current.set(conversationId, {
         messages: merged,
         cursor: cached && older.length ? cached.cursor : page.nextCursor,
@@ -5274,14 +6259,31 @@ function MessagesView({
       setLoadingList(true);
       try {
         const rows = await loadConversationsList();
-        const initial = selectedIdRef.current || rows[0]?.id || "";
+        const requested = selectedIdRef.current;
+        const requestedValid = Boolean(requested && rows.some((row) => row.id === requested));
+        if (requested && !requestedValid && !cancelled) {
+          // Conversa do link/notificação não existe mais pra esta
+          // conta: avisa e cai na primeira válida, sem travar.
+          setLocalError("Essa conversa não está mais disponível para a sua conta.");
+          setMobileChatOpen(false);
+          mobileChatOpenRef.current = false;
+        }
+        // No computador a primeira conversa abre ao lado da lista,
+        // mas auto-seleção não marca como lida: só marca quando a
+        // pessoa abre de propósito (clique/notificação) ou rola até
+        // o fim vendo a conversa.
+        const initial = requestedValid ? requested : rows[0]?.id || "";
         if (initial && !cancelled) {
           selectedIdRef.current = initial;
           setSelectedId(initial);
           setLoadingChat(true);
-          const shouldMarkRead = (mobileChatOpenRef.current || window.innerWidth > 760)
+          const explicitOpen = requestedValid && mobileChatOpenRef.current;
+          const shouldMarkRead = explicitOpen
             && document.visibilityState === "visible" && document.hasFocus();
           await loadSelectedMessages(initial, shouldMarkRead);
+        } else if (!cancelled) {
+          selectedIdRef.current = "";
+          setSelectedId("");
         }
       } catch (err) {
         if (!cancelled) setLocalError(errorMessage(err));
@@ -5296,9 +6298,6 @@ function MessagesView({
     return () => { cancelled = true; };
   }, [loadConversationsList, loadSelectedMessages]);
 
-  useEffect(() => {
-    if (selectedId) sessionStorage.setItem("movah-conversation", selectedId);
-  }, [selectedId]);
 
   useEffect(() => {
     const supabase = getSupabase();
@@ -5306,12 +6305,20 @@ function MessagesView({
       .channel(`movah-messages-${me.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
         const row = (payload.new ?? payload.old) as Partial<MessageRow> & { conversation_id?: string };
-        void loadConversationsList().catch(() => undefined);
-        if (!row.conversation_id || row.conversation_id !== selectedIdRef.current) return;
+        scheduleConversationsReload();
+        // DELETE pode vir só com o id (sem conversation_id): some da
+        // tela e do cache do mesmo jeito.
         if (payload.eventType === "DELETE" && row.id) {
           setMessages((current) => current.filter((message) => message.id !== row.id));
+          for (const [conversationId, cached] of chatCacheRef.current) {
+            chatCacheRef.current.set(conversationId, {
+              ...cached,
+              messages: cached.messages.filter((message) => message.id !== row.id),
+            });
+          }
           return;
         }
+        if (!row.conversation_id || row.conversation_id !== selectedIdRef.current) return;
         if (payload.eventType === "UPDATE" && row.id) {
           // Apagada pra todos (ou outra edição): atualiza a bolha e
           // qualquer citação dela, sem recarregar a conversa.
@@ -5365,7 +6372,7 @@ function MessagesView({
             });
             // Conversa aberta e app na frente: já nasce lida pro
             // outro lado, sem precisar responder.
-            if (isChatVisible() && incoming.sender_id !== me.id) scheduleMarkRead(incoming.conversation_id);
+            if (isChatSeen() && incoming.sender_id !== me.id) scheduleMarkRead(incoming.conversation_id);
           })();
         }
       })
@@ -5375,7 +6382,7 @@ function MessagesView({
         const row = payload.new as { conversation_id?: string; user_id?: string; last_read_at?: string | null };
         const { conversation_id: conversationId, user_id: userId, last_read_at: lastReadAt } = row;
         if (!conversationId || !userId || !lastReadAt) {
-          void loadConversationsList().catch(() => undefined);
+          scheduleConversationsReload();
           return;
         }
         setConversations((rows) => rows.map((conversation) => {
@@ -5390,14 +6397,37 @@ function MessagesView({
         }));
       })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "conversation_participants" }, () => {
-        void loadConversationsList().catch(() => undefined);
+        scheduleConversationsReload();
       })
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "conversation_participants" }, () => {
-        void loadConversationsList().catch(() => undefined);
+        scheduleConversationsReload();
       })
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, [loadConversationsList, isChatVisible, scheduleMarkRead, me.id]);
+      .subscribe((status) => {
+        // Reconectou: lista e conversa aberta ressincronizam (sem
+        // marcar lida só por reconectar).
+        if (status === "SUBSCRIBED" && channelReadyRef.current) {
+          scheduleConversationsReload();
+          const conversationId = selectedIdRef.current;
+          if (conversationId) void loadSelectedMessages(conversationId, false).catch(() => undefined);
+        }
+        if (status === "SUBSCRIBED") channelReadyRef.current = true;
+      });
+    const resync = () => {
+      if (document.visibilityState !== "visible") return;
+      scheduleConversationsReload();
+      const conversationId = selectedIdRef.current;
+      if (conversationId && activeRef.current) {
+        void loadSelectedMessages(conversationId, false).catch(() => undefined);
+      }
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("online", resync);
+    return () => {
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("online", resync);
+      void supabase.removeChannel(channel);
+    };
+  }, [loadConversationsList, scheduleConversationsReload, loadSelectedMessages, isChatSeen, scheduleMarkRead, me.id]);
 
   useEffect(() => {
     const container = messagesRef.current;
@@ -5419,10 +6449,16 @@ function MessagesView({
   const selected = conversations.find((conversation) => conversation.id === selectedId);
   const otherParticipants = selected?.participants?.filter((profile) => profile.id !== me.id) ?? [];
   const title = selected ? conversationTitle(selected, me.id) : "Selecione uma conversa";
+  const directOther = selected?.type === "direct" ? otherParticipants[0] : undefined;
+  const directBlocked = Boolean(directOther?.blocked_between);
   const subtitle = selected?.type === "group"
     ? `${selected.participants?.length ?? 0} participantes`
-    : otherParticipants[0]
-      ? `@${otherParticipants[0].username}`
+    : directOther
+      ? directBlocked
+        ? "Bloqueio entre vocês"
+        : directOther.is_suspended
+          ? "Conta suspensa"
+          : `@${directOther.username}`
       : "";
   const filteredConversations = conversations.filter((conversation) => {
     const term = search.trim().toLowerCase();
@@ -5433,6 +6469,17 @@ function MessagesView({
   });
 
   async function selectConversation(id: string) {
+    // Guarda a conversa atual (inclusive pendente/falha) no cache
+    // antes de trocar: voltar pra ela não perde nada.
+    const previousId = selectedIdRef.current;
+    if (previousId && previousId !== id && messagesStateRef.current.length) {
+      const cached = chatCacheRef.current.get(previousId);
+      chatCacheRef.current.set(previousId, {
+        messages: messagesStateRef.current,
+        cursor: cached?.cursor ?? messagesCursor,
+        hasMore: cached?.hasMore ?? messagesHasMore,
+      });
+    }
     selectedIdRef.current = id;
     setSelectedId(id);
     setMobileChatOpen(true);
@@ -5447,10 +6494,13 @@ function MessagesView({
       );
     }
     forceScrollRef.current = true;
+    nearBottomRef.current = true;
     setLoadingChat(true);
     setLocalError("");
     try {
-      await loadSelectedMessages(id, true);
+      // Abrir de propósito, com o app na frente: marca lida. Em
+      // segundo plano, não.
+      await loadSelectedMessages(id, document.visibilityState === "visible" && document.hasFocus());
       await loadConversationsList();
     } catch (err) {
       setLocalError(errorMessage(err));
@@ -5458,6 +6508,27 @@ function MessagesView({
       setLoadingChat(false);
     }
   }
+
+  // Notificação/perfil mandou abrir uma conversa com a tela já
+  // montada: abre sem remontar (pendente de outra conversa não some).
+  const handledInitialNonceRef = useRef(0);
+  useEffect(() => {
+    if (!initialConversationId || !initialConversationNonce) return;
+    if (handledInitialNonceRef.current === initialConversationNonce) return;
+    handledInitialNonceRef.current = initialConversationNonce;
+    if (selectedIdRef.current === initialConversationId && mobileChatOpenRef.current) return;
+    void (async () => {
+      const rows = await loadConversationsList().catch(() => [] as Conversation[]);
+      if (rows.length && !rows.some((row) => row.id === initialConversationId)) {
+        setLocalError("Essa conversa não está mais disponível para a sua conta.");
+        const first = rows[0];
+        if (first) await selectConversation(first.id);
+        return;
+      }
+      await selectConversation(initialConversationId);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialConversationId, initialConversationNonce]);
 
   // Digitar na busca procura pessoa de verdade (nome ou @usuário),
   // não só conversa que já existe. Sem digitar, mostra sugestões.
@@ -5527,7 +6598,7 @@ function MessagesView({
         setSelectedId(state.conversationId);
         setMobileChatOpen(true);
         mobileChatOpenRef.current = true;
-        if (document.visibilityState === "visible" && document.hasFocus()) void markRead(state.conversationId);
+        if (isChatSeen()) void markRead(state.conversationId);
       } else if (mobileChatOpenRef.current) {
         setMobileChatOpen(false);
         mobileChatOpenRef.current = false;
@@ -5536,7 +6607,7 @@ function MessagesView({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [loadConversationsList, markRead]);
+  }, [loadConversationsList, markRead, isChatSeen]);
 
   async function deliverMessage(clientId: string, payload: PendingSend): Promise<void> {
     const supabase = getSupabase();
@@ -5601,11 +6672,21 @@ function MessagesView({
     if (!row) throw new Error("Não foi possível enviar agora. Tente de novo.");
     const mediaUrl = row.media_path ? await signedUrl("message-media", row.media_path) : null;
     pendingSendsRef.current.delete(clientId);
+    const delivered = { ...row, sender: me, media_url: mediaUrl };
     if (selectedIdRef.current === payload.conversationId) {
       setMessages((current) => {
         const withoutPending = current.filter((message) => message.client_id !== clientId && message.id !== row!.id);
-        return [...withoutPending, { ...row!, sender: me, media_url: mediaUrl }]
+        return [...withoutPending, delivered]
           .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      });
+    }
+    const cached = chatCacheRef.current.get(payload.conversationId);
+    if (cached) {
+      chatCacheRef.current.set(payload.conversationId, {
+        ...cached,
+        messages: [...cached.messages.filter(
+          (message) => message.client_id !== clientId && message.id !== row!.id,
+        ), delivered].sort((a, b) => a.created_at.localeCompare(b.created_at)),
       });
     }
     const optimizationNotice = withOptimizationNotice("", results).trim();
@@ -5613,23 +6694,37 @@ function MessagesView({
     void loadConversationsList().catch(() => undefined);
   }
 
+  const sendingRef = useRef(new Set<string>());
   async function attemptSend(clientId: string) {
     const payload = pendingSendsRef.current.get(clientId);
-    if (!payload) return;
-    setMessages((current) => current.map((message) =>
-      message.client_id === clientId ? { ...message, pending: true, failed: false } : message));
+    if (!payload || sendingRef.current.has(clientId)) return;
+    sendingRef.current.add(clientId);
+    const markPending = (pending: boolean, failed: boolean) => {
+      setMessages((current) => current.map((message) =>
+        message.client_id === clientId ? { ...message, pending, failed } : message));
+      const cached = chatCacheRef.current.get(payload.conversationId);
+      if (cached) {
+        chatCacheRef.current.set(payload.conversationId, {
+          ...cached,
+          messages: cached.messages.map((message) =>
+            message.client_id === clientId ? { ...message, pending, failed } : message),
+        });
+      }
+    };
+    markPending(true, false);
     try {
       await deliverMessage(clientId, payload);
     } catch (err) {
-      // Não perde a mensagem: fica na conversa marcada para reenviar.
-      setMessages((current) => current.map((message) =>
-        message.client_id === clientId ? { ...message, pending: false, failed: true } : message));
+      // Não perde a mensagem: fica na conversa marcada para reenviar,
+      // mesmo se a pessoa trocou de conversa/tela no meio.
+      markPending(false, true);
       setLocalError(
         typeof navigator !== "undefined" && !navigator.onLine
           ? "Sem internet: sua mensagem ficou guardada aqui e será enviada quando a conexão voltar."
           : errorMessage(err),
       );
     } finally {
+      sendingRef.current.delete(clientId);
       setOptimizing(null);
     }
   }
@@ -5646,12 +6741,18 @@ function MessagesView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const lastSubmitRef = useRef<{ signature: string; at: number }>({ signature: "", at: 0 });
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     if (!selectedId || (!body.trim() && !file) || busy) return;
     const conversationId = selectedId;
     const text = body.trim();
     const selectedFile = file;
+    // Toque duplo/Enter repetido não manda duas vezes a mesma coisa.
+    const signature = `${conversationId}|${text}|${selectedFile ? `${selectedFile.name}:${selectedFile.size}:${selectedFile.lastModified}` : ""}`;
+    const now = Date.now();
+    if (lastSubmitRef.current.signature === signature && now - lastSubmitRef.current.at < 900) return;
+    lastSubmitRef.current = { signature, at: now };
     const clientId = crypto.randomUUID();
     const replyTo = draft.replyTo ?? null;
     pendingSendsRef.current.set(clientId, {
@@ -5806,7 +6907,6 @@ function MessagesView({
       setMessages([]);
       setMobileChatOpen(false);
       mobileChatOpenRef.current = false;
-      sessionStorage.removeItem("movah-conversation");
     }
     void onUnreadChanged();
     await loadConversationsList().catch(() => undefined);
@@ -5984,20 +7084,76 @@ function MessagesView({
   }
 
   async function leaveConversation() {
-    if (!selected || !window.confirm("Sair desta conversa?")) return;
-    const { error } = await getSupabase().from("conversation_participants")
-      .delete().eq("conversation_id", selected.id).eq("user_id", me.id);
+    if (!selected || !window.confirm(selected.type === "group" ? "Sair deste grupo?" : "Sair desta conversa?")) return;
+    // Grupo sai pela função do banco: se quem sai é o dono, a posse
+    // passa pra pessoa mais antiga que ficou (grupo não fica órfão).
+    const { error } = selected.type === "group"
+      ? await getSupabase().rpc("leave_group_conversation", { p_conversation_id: selected.id })
+      : await getSupabase().from("conversation_participants")
+          .delete().eq("conversation_id", selected.id).eq("user_id", me.id);
     if (error) {
       setLocalError(errorMessage(error));
       return;
     }
+    setShowParticipants(false);
     selectedIdRef.current = "";
     setSelectedId("");
     setMessages([]);
     setMobileChatOpen(false);
-    sessionStorage.removeItem("movah-conversation");
     await loadConversationsList();
-    onNotice("Você saiu da conversa.");
+    onNotice(selected.type === "group" ? "Você saiu do grupo." : "Você saiu da conversa.");
+  }
+
+  const myGroupRole = selected?.participant_roles?.[me.id] ?? "member";
+  const canManageGroup = selected?.type === "group" && (myGroupRole === "owner" || myGroupRole === "admin");
+
+  async function searchAddMemberCandidates(term: string) {
+    if (!selected) return;
+    try {
+      const rows = await searchProfiles(term, me.id);
+      const memberIds = new Set((selected.participants ?? []).map((profile) => profile.id));
+      setAddMemberCandidates(rows.filter((profile) => !memberIds.has(profile.id)));
+    } catch (err) {
+      setLocalError(errorMessage(err));
+    }
+  }
+
+  async function addGroupMember(profile: Profile) {
+    if (!selected || groupBusy) return;
+    setGroupBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("add_group_members", {
+        p_conversation_id: selected.id,
+        p_member_ids: [profile.id],
+      });
+      if (error) throw error;
+      setAddMemberCandidates((rows) => rows.filter((row) => row.id !== profile.id));
+      await loadConversationsList();
+      onNotice(`@${profile.username} entrou no grupo.`);
+    } catch (err) {
+      setLocalError(errorMessage(err));
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  async function removeGroupMember(profile: Profile) {
+    if (!selected || groupBusy) return;
+    if (!window.confirm(`Remover @${profile.username} do grupo?`)) return;
+    setGroupBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("remove_group_member", {
+        p_conversation_id: selected.id,
+        p_user_id: profile.id,
+      });
+      if (error) throw error;
+      await loadConversationsList();
+      onNotice(`@${profile.username} saiu do grupo.`);
+    } catch (err) {
+      setLocalError(errorMessage(err));
+    } finally {
+      setGroupBusy(false);
+    }
   }
 
   return (
@@ -6048,11 +7204,17 @@ function MessagesView({
               <button
                 type="button"
                 className={`conversation-item ${conversation.id === selectedId ? "active" : ""} ${unread > 0 ? "unread" : ""}`}
-                onClick={() => void selectConversation(conversation.id)}
+                onClick={() => {
+                  // Segurar abriu o apagar: o clique que vem ao soltar
+                  // não abre a conversa por cima.
+                  if (Date.now() - suppressListClickRef.current < 700) return;
+                  void selectConversation(conversation.id);
+                }}
                 onPointerDown={() => {
                   if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
                   longPressTimerRef.current = window.setTimeout(() => {
                     longPressTimerRef.current = null;
+                    suppressListClickRef.current = Date.now();
                     void clearConversation(conversation);
                   }, 560);
                 }}
@@ -6066,6 +7228,7 @@ function MessagesView({
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault();
+                  suppressListClickRef.current = Date.now();
                   void clearConversation(conversation);
                 }}
                 aria-current={conversation.id === selectedId ? "true" : undefined}
@@ -6178,23 +7341,39 @@ function MessagesView({
               <button
                 type="button"
                 className="chat-avatar-button"
-                disabled={!otherParticipants[0]}
-                onClick={() => otherParticipants[0] && onOpenProfile(otherParticipants[0].id)}
+                disabled={!otherParticipants[0] || otherParticipants[0].co_participant_only}
+                onClick={() => otherParticipants[0] && !otherParticipants[0].co_participant_only && onOpenProfile(otherParticipants[0].id)}
                 aria-label="Abrir perfil"
               >
                 <Avatar profile={otherParticipants[0]} size={44} />
               </button>
             ))}
-          <div className="grow chat-title">
-            <strong>{title}</strong>
-            {selected && <span>{subtitle}</span>}
-          </div>
+          {selected?.type === "group" ? (
+            <button
+              type="button"
+              className="grow chat-title"
+              style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }}
+              onClick={() => setShowParticipants(true)}
+              aria-label="Ver participantes do grupo"
+            >
+              <strong>{title}</strong>
+              <span>{subtitle} · toque para ver</span>
+            </button>
+          ) : (
+            <div className="grow chat-title">
+              <strong>{title}</strong>
+              {selected && <span>{subtitle}</span>}
+            </div>
+          )}
           {selected && (
             <ActionMenu
               label="Opções da conversa"
               items={[
-                ...(otherParticipants[0] && selected.type === "direct"
+                ...(otherParticipants[0] && selected.type === "direct" && !otherParticipants[0].co_participant_only
                   ? [{ icon: "profile" as const, label: "Ver perfil", onClick: () => onOpenProfile(otherParticipants[0].id) }]
+                  : []),
+                ...(selected.type === "group"
+                  ? [{ icon: "profile" as const, label: "Ver participantes", onClick: () => setShowParticipants(true) }]
                   : []),
                 { icon: "trash", label: "Apagar conversa pra mim", danger: true, onClick: () => void clearConversation(selected) },
                 { icon: "logout", label: selected.type === "group" ? "Sair do grupo" : "Sair da conversa", onClick: () => void leaveConversation() },
@@ -6208,7 +7387,11 @@ function MessagesView({
           ref={messagesRef}
           onScroll={(event) => {
             const element = event.currentTarget;
+            const wasNearBottom = nearBottomRef.current;
             nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 140;
+            if (!wasNearBottom && nearBottomRef.current && selectedIdRef.current && isChatVisible()) {
+              void markRead(selectedIdRef.current);
+            }
             if (element.scrollTop < 90) void loadOlderMessages();
           }}
         >
@@ -6222,7 +7405,7 @@ function MessagesView({
           {selected && messagesHasMore && (
             <div className="load-older-row">
               <button type="button" className="btn secondary small" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
-                {loadingOlder ? "Carregando..." : "Carregar mensagens anteriores"}
+                {loadingOlder ? <MovahLoader small /> : "Carregar mensagens anteriores"}
               </button>
             </div>
           )}
@@ -6250,7 +7433,8 @@ function MessagesView({
                     <button
                       type="button"
                       className="bubble-sender"
-                      onClick={() => message.sender && onOpenProfile(message.sender.id)}
+                      disabled={!message.sender || message.sender.co_participant_only}
+                      onClick={() => message.sender && !message.sender.co_participant_only && onOpenProfile(message.sender.id)}
                     >
                       {message.sender?.display_name || `@${message.sender?.username ?? "usuario"}`}
                     </button>
@@ -6339,6 +7523,16 @@ function MessagesView({
               <span>A outra pessoa não está mais nesta conversa, então a mensagem não chegaria a ninguém. Procure a pessoa na busca pra reabrir a conversa.</span>
             </div>
           )}
+          {directBlocked && (
+            <div className="error messages-error" role="alert">
+              <span>Há um bloqueio entre vocês, então não dá para enviar mensagem nesta conversa. O histórico continua aqui pra você consultar.</span>
+            </div>
+          )}
+          {!directBlocked && directOther?.is_suspended && (
+            <div className="error messages-error" role="alert">
+              <span>Esta conta está suspensa pela moderação. O histórico continua aqui pra você consultar.</span>
+            </div>
+          )}
           {optimizing && (
             <MediaOptimizeProgress
               percent={optimizing.percent}
@@ -6391,7 +7585,7 @@ function MessagesView({
             <button
               type="submit"
               className="chat-send"
-              disabled={busy || !selected || (selected.type === "direct" && otherParticipants.length === 0) || (!body.trim() && !file)}
+              disabled={busy || !selected || directBlocked || (selected.type === "direct" && otherParticipants.length === 0) || (!body.trim() && !file)}
               aria-label={busy ? "Enviando mensagem" : "Enviar mensagem"}
             >
               {busy ? <Icon name="refresh" size={20} /> : <Icon name="send" size={21} />}
@@ -6517,6 +7711,92 @@ function MessagesView({
         </Modal>
       )}
 
+      {showParticipants && selected?.type === "group" && (
+        <Modal title={selected.title || "Grupo"} onClose={() => setShowParticipants(false)} wide>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            {(selected.participants?.length ?? 0)} participantes
+            {canManageGroup ? " · você pode adicionar e remover pessoas" : ""}
+          </p>
+          <div className="list">
+            {(selected.participants ?? []).map((profile) => {
+              const role = selected.participant_roles?.[profile.id] ?? "member";
+              return (
+                <div className="list-item" key={profile.id}>
+                  <Avatar profile={profile} />
+                  <span className="grow">
+                    <strong>{profile.display_name}{profile.id === me.id ? " (você)" : ""}</strong>
+                    <span className="muted small" style={{ display: "block" }}>
+                      @{profile.username}
+                      {role === "owner" ? " · dono do grupo" : role === "admin" ? " · admin do grupo" : ""}
+                      {profile.blocked_between ? " · bloqueio entre vocês" : ""}
+                      {profile.is_suspended ? " · conta suspensa" : ""}
+                    </span>
+                  </span>
+                  {profile.id !== me.id && !profile.co_participant_only && (
+                    <button type="button" className="btn secondary small" onClick={() => { setShowParticipants(false); onOpenProfile(profile.id); }}>
+                      Ver perfil
+                    </button>
+                  )}
+                  {canManageGroup && profile.id !== me.id && role !== "owner" && (
+                    <button
+                      type="button"
+                      className="btn secondary small"
+                      disabled={groupBusy}
+                      onClick={() => void removeGroupMember(profile)}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {canManageGroup && (
+            <>
+              <h3>Adicionar pessoa</h3>
+              <div className="inline-form">
+                <input
+                  value={addMemberSearch}
+                  onChange={(event) => {
+                    setAddMemberSearch(event.target.value);
+                    void searchAddMemberCandidates(event.target.value);
+                  }}
+                  placeholder="Buscar pelo nome ou @usuário"
+                  aria-label="Buscar pessoa para adicionar ao grupo"
+                />
+              </div>
+              <div className="list">
+                {addMemberCandidates.map((profile) => (
+                  <div className="list-item" key={profile.id}>
+                    <Avatar profile={profile} />
+                    <span className="grow">
+                      <strong>@{profile.username}</strong>
+                      <span className="muted small" style={{ display: "block" }}>{profile.display_name}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-action"
+                      disabled={groupBusy}
+                      onClick={() => void addGroupMember(profile)}
+                      aria-label={`Adicionar @${profile.username} ao grupo`}
+                      title="Adicionar ao grupo"
+                    >
+                      <Icon name="userPlus" size={19} />
+                    </button>
+                  </div>
+                ))}
+                {addMemberSearch.trim() && addMemberCandidates.length === 0 && (
+                  <p className="muted small">Nenhuma pessoa encontrada fora do grupo para essa busca.</p>
+                )}
+              </div>
+            </>
+          )}
+          <button type="button" className="btn secondary" onClick={() => void leaveConversation()}>
+            Sair do grupo
+          </button>
+        </Modal>
+      )}
+
       {showGroup && (
         <Modal title="Criar grupo" onClose={() => setShowGroup(false)} wide>
           <form className="form" onSubmit={createGroup}>
@@ -6604,6 +7884,61 @@ function NotificationsView({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
+
+
+  // Lista viva: notificação nova/editada/apagada atualiza a tela sem
+  // sair e voltar; reconectar ou voltar pra frente ressincroniza.
+  // Recargas em rajada são coalescidas numa só.
+  useEffect(() => {
+    const supabase = getSupabase();
+    let timer: number | null = null;
+    let channelReady = false;
+    const scheduleReload = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void (async () => {
+          try {
+            const page = await loadNotifications(me.id);
+            setNotifications((rows) => {
+              const fresh = new Map(page.items.map((row) => [row.id, row]));
+              return [
+                ...page.items,
+                ...rows.filter((row) => !fresh.has(row.id)),
+              ].sort((a, b) => b.created_at.localeCompare(a.created_at));
+            });
+          } catch {
+            // Mantém a lista atual; próxima volta pra tela tenta de novo.
+          }
+        })();
+      }, 350);
+    };
+    const channel = supabase
+      .channel(`movah-notifications-list-${me.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, (payload) => {
+        if (payload.eventType === "DELETE") {
+          const old = payload.old as { id?: string };
+          if (old.id) setNotifications((rows) => rows.filter((row) => row.id !== old.id));
+        }
+        scheduleReload();
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED" && channelReady) scheduleReload();
+        if (status === "SUBSCRIBED") channelReady = true;
+      });
+    const resync = () => {
+      if (document.visibilityState === "visible") scheduleReload();
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("online", resync);
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("online", resync);
+      void supabase.removeChannel(channel);
+    };
+  }, [me.id]);
+
   async function loadMore() {
     if (loadingMore || !hasMore) return;
     setLoadingMore(true);
@@ -6623,17 +7958,29 @@ function NotificationsView({
     if (notification.read_at) return;
     const readAt = new Date().toISOString();
     setNotifications((rows) => rows.map((row) => row.id === notification.id ? { ...row, read_at: readAt } : row));
-    await getSupabase().from("notifications").update({ read_at: readAt }).eq("id", notification.id);
+    const { error } = await getSupabase().from("notifications").update({ read_at: readAt }).eq("id", notification.id);
+    if (error) {
+      setNotifications((rows) => rows.map((row) => row.id === notification.id ? { ...row, read_at: null } : row));
+    }
     await onRead();
   }
 
   async function markAllRead() {
+    // Só o que esta lista mostra: notificação de mensagem (escondida
+    // da aba, veículo do push) não é marcada como lida aqui.
+    const readAt = new Date().toISOString();
+    const previous = notifications;
+    setNotifications((rows) => rows.map((row) => row.read_at ? row : { ...row, read_at: readAt }));
     const { error } = await getSupabase().from("notifications")
-      .update({ read_at: new Date().toISOString() })
+      .update({ read_at: readAt })
       .eq("recipient_id", me.id)
+      .neq("type", "message")
       .is("read_at", null);
-    if (error) { onError(errorMessage(error)); return; }
-    await load();
+    if (error) {
+      setNotifications(previous);
+      onError(errorMessage(error));
+      return;
+    }
     await onRead();
   }
 
@@ -6727,7 +8074,7 @@ function NotificationsView({
     }
   }
 
-  if (loading) return <Loading text="Carregando notificações..." />;
+  if (loading) return <Loading inline text="Carregando notificações..." />;
   return (
     <div className="list">
       <section className="card panel">
@@ -6774,43 +8121,40 @@ function NotificationsView({
                 className={`card list-item notification-item${adminSection ? " admin-notification" : ""}`}
                 key={notification.id}
                 style={{ opacity: notification.read_at ? 0.72 : 1 }}
-                role="button"
-                tabIndex={0}
-                aria-label={`${notification.message} ${destinationLabel(notification)}.`}
-                onClick={() => void openNotification(notification)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    void openNotification(notification);
-                  }
-                }}
               >
-                {adminSection ? (
-                  <span className="admin-notification-icon" aria-hidden="true">
-                    <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : "cart"} />
-                  </span>
-                ) : (
-                  <Avatar profile={notification.actor} />
-                )}
-                <div className="grow">
+                <button
+                  type="button"
+                  className="notification-main"
+                  aria-label={`${notification.message} ${destinationLabel(notification)}.`}
+                  onClick={() => void openNotification(notification)}
+                >
                   {adminSection ? (
-                    <>
-                      <span className="badge official-badge">Admin</span>{" "}
-                      <strong>{notification.message}</strong>
-                    </>
+                    <span className="admin-notification-icon" aria-hidden="true">
+                      <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : "cart"} />
+                    </span>
                   ) : (
-                    <>
-                      {notification.actor ? <strong>@{notification.actor.username}</strong> : <strong>Movah</strong>}{" "}
-                      {notification.message}
-                    </>
+                    <Avatar profile={notification.actor} />
                   )}
-                  <div className="muted small">
-                    {adminSection && notification.actor ? `@${notification.actor.username} · ` : ""}
-                    {timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"} · {destinationLabel(notification)}
-                  </div>
-                </div>
+                  <span className="grow">
+                    {adminSection ? (
+                      <>
+                        <span className="badge official-badge">Admin</span>{" "}
+                        <strong>{notification.message}</strong>
+                      </>
+                    ) : (
+                      <>
+                        {notification.actor ? <strong>@{notification.actor.username}</strong> : <strong>Movah</strong>}{" "}
+                        {notification.message}
+                      </>
+                    )}
+                    <span className="muted small" style={{ display: "block" }}>
+                      {adminSection && notification.actor ? `@${notification.actor.username} · ` : ""}
+                      {timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"} · {destinationLabel(notification)}
+                    </span>
+                  </span>
+                </button>
                 {!notification.read_at && (
-                  <span className="notification-actions" onClick={(event) => event.stopPropagation()}>
+                  <span className="notification-actions">
                     <IconButton
                       icon="check"
                       label="Marcar notificação como lida"
@@ -6824,7 +8168,7 @@ function NotificationsView({
           {hasMore && (
             <div className="load-more-row">
               <button type="button" className="btn secondary" disabled={loadingMore} onClick={() => void loadMore()}>
-                {loadingMore ? "Carregando..." : "Carregar mais notificações"}
+                {loadingMore ? <MovahLoader small /> : "Carregar mais notificações"}
               </button>
             </div>
           )}
@@ -6857,9 +8201,10 @@ function SettingsView({
     notify_comments: true,
     notify_follows: true,
     notify_messages: true,
-    show_evolution_to_followers: false,
   });
   const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
   const [avatar, setAvatar] = useState<File | null>(null);
   const avatarFiles = useMemo(() => avatar ? [avatar] : [], [avatar]);
   const [password, setPassword] = useState("");
@@ -6879,15 +8224,23 @@ function SettingsView({
   }, []);
 
   useEffect(() => {
-    getSupabase().from("user_settings").select("*").eq("user_id", me.id).maybeSingle().then(({ data }) => {
-      if (data) setSettings({
-        notify_likes: data.notify_likes,
-        notify_comments: data.notify_comments,
-        notify_follows: data.notify_follows,
-        notify_messages: data.notify_messages,
-        show_evolution_to_followers: data.show_evolution_to_followers,
-      });
-    });
+    let cancelled = false;
+    getSupabase().from("user_settings").select("*").eq("user_id", me.id).maybeSingle()
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) {
+          setSettingsLoadFailed(true);
+          return;
+        }
+        if (data) setSettings({
+          notify_likes: data.notify_likes,
+          notify_comments: data.notify_comments,
+          notify_follows: data.notify_follows,
+          notify_messages: data.notify_messages,
+        });
+        setSettingsLoaded(true);
+      }, () => { if (!cancelled) setSettingsLoadFailed(true); });
+    return () => { cancelled = true; };
   }, [me.id]);
 
   async function saveProfile(event: FormEvent) {
@@ -6900,6 +8253,7 @@ function SettingsView({
     setBusy(true);
     const supabase = getSupabase();
     let avatarPath = me.avatar_path;
+    let profileSaved = false;
     const results: OptimizeResult[] = [];
     try {
       if (avatar) {
@@ -6920,17 +8274,29 @@ function SettingsView({
         ...(avatar ? { avatar_external_url: null } : {}),
       }).eq("id", me.id).select("*").single();
       if (error) throw error;
-      const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: me.id, ...settings });
-      if (settingsError) throw settingsError;
+      profileSaved = true;
+      // Configurações só gravam depois de carregar de verdade:
+      // salvar antes disso sobrescreveria as escolhas da pessoa
+      // com os valores padrão da tela.
+      let settingsSaved = true;
+      if (settingsLoaded) {
+        const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: me.id, ...settings });
+        if (settingsError) settingsSaved = false;
+      }
       if (avatar && me.avatar_path && me.avatar_path !== avatarPath) {
         await supabase.storage.from("avatars").remove([me.avatar_path]);
       }
       const updated = (await hydrateProfiles([data as Profile]))[0];
       onProfileUpdated(updated);
       setAvatar(null);
-      onNotice(withOptimizationNotice("Perfil e configurações atualizados.", results));
+      onNotice(withOptimizationNotice(
+        settingsSaved
+          ? "Perfil e configurações atualizados."
+          : "Perfil atualizado, mas as configurações de notificação não salvaram agora. Tente salvar de novo daqui a pouco.",
+        results,
+      ));
     } catch (err) {
-      if (avatar && avatarPath && avatarPath !== me.avatar_path) {
+      if (!profileSaved && avatar && avatarPath && avatarPath !== me.avatar_path) {
         await supabase.storage.from("avatars").remove([avatarPath]);
       }
       onError(errorMessage(err));
@@ -6995,9 +8361,35 @@ function SettingsView({
     }
   }
 
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportUnderstood, setExportUnderstood] = useState(false);
+
   async function exportData() {
+    if (!exportUnderstood) {
+      onError("Confirme que entendeu: o arquivo leva seus dados sensíveis (saúde, evolução e mensagens). Guarde em lugar seguro.");
+      return;
+    }
     setBusy(true);
     try {
+      const supabase = getSupabase();
+      const { data: userData } = await supabase.auth.getUser();
+      const email = userData.user?.email;
+      if (hasPassword) {
+        if (!exportPassword) {
+          onError("Digite sua senha atual para confirmar a exportação.");
+          return;
+        }
+        if (!email) throw new Error("Sessão expirada. Entre de novo para exportar.");
+        const { error: reauthError } = await supabase.auth.signInWithPassword({
+          email,
+          password: exportPassword,
+        });
+        if (reauthError) {
+          onError("Senha incorreta. A exportação não foi feita.");
+          return;
+        }
+      }
+      setExportPassword("");
       const { payload, errorCount } = await buildMyDataExport(me);
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -7018,8 +8410,40 @@ function SettingsView({
     }
   }
 
-  const settingsRouter = useRouter();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteWarnings, setDeleteWarnings] = useState<string[]>([]);
+  useEffect(() => {
+    if (!deleteOpen) return;
+    let cancelled = false;
+    void (async () => {
+      const supabase = getSupabase();
+      const [pending, groups] = await Promise.all([
+        supabase.from("payments").select("id", { count: "exact", head: true })
+          .eq("user_id", me.id).eq("status", "pending"),
+        supabase.from("conversation_participants")
+          .select("conversation_id, conversations!inner(type)")
+          .eq("user_id", me.id).eq("conversations.type", "group"),
+      ]);
+      if (cancelled) return;
+      const warnings: string[] = [];
+      if ((pending.count ?? 0) > 0) {
+        warnings.push(
+          `Você tem ${pending.count} compra(s) aguardando Pix. Excluindo a conta, ` +
+          "a solicitação não pode ser confirmada nem o acesso liberado — se já pagou, " +
+          "fale com a Movah no WhatsApp oficial antes de excluir.",
+        );
+      }
+      const groupCount = (groups.data ?? []).length;
+      if (groupCount > 0) {
+        warnings.push(
+          `Você participa de ${groupCount} grupo(s). Excluindo a conta, você sai ` +
+          "deles e suas mensagens somem para todo mundo.",
+        );
+      }
+      setDeleteWarnings(warnings);
+    })();
+    return () => { cancelled = true; };
+  }, [deleteOpen, me.id]);
   const [deleteUsername, setDeleteUsername] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteUnderstood, setDeleteUnderstood] = useState(false);
@@ -7055,8 +8479,9 @@ function SettingsView({
       if (!response.ok) {
         throw new Error(result.error || "Não foi possível excluir sua conta. Nada foi excluído.");
       }
+      clearMovahSessionState();
       await supabase.auth.signOut().catch(() => undefined);
-      settingsRouter.replace("/login?conta-excluida=1");
+      window.location.replace("/login?conta-excluida=1");
     } catch (err) {
       onError(errorMessage(err));
       setBusy(false);
@@ -7092,7 +8517,18 @@ function SettingsView({
             <input type="checkbox" checked={form.is_private} onChange={(e) => setForm({ ...form, is_private: e.target.checked })} />
             Perfil privado (novos seguidores precisam da sua aprovação)
           </label>
+          <p className="muted small" style={{ margin: 0 }}>
+            Com perfil privado, suas publicações e até registros de evolução
+            marcados como “todo mundo” ficam só para seguidores aceitos.
+            Evolução privada continua só sua, sempre.
+          </p>
           <h2>Notificações</h2>
+          {!settingsLoaded && !settingsLoadFailed && <p className="muted small">Carregando suas configurações...</p>}
+          {settingsLoadFailed && (
+            <p className="muted small" role="alert">
+              Não foi possível carregar suas configurações de notificação agora. Elas não serão alteradas ao salvar o perfil.
+            </p>
+          )}
           {([
             ["notify_likes", "Curtidas"],
             ["notify_comments", "Comentários"],
@@ -7100,13 +8536,13 @@ function SettingsView({
             ["notify_messages", "Mensagens"],
           ] as const).map(([key, label]) => (
             <label className="checkbox" key={key}>
-              <input type="checkbox" checked={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })} />
+              <input type="checkbox" checked={settings[key]} disabled={!settingsLoaded} onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })} />
               {label}
             </label>
           ))}
           <label className="checkbox">
             <input type="checkbox" checked={soundsOn} onChange={(e) => { setSoundsOn(e.target.checked); setNotificationSoundsEnabled(e.target.checked); }} />
-            Sons de notificação (um som para cada tipo: mensagem, curtida, comentário, seguidor)
+            Sons do aplicativo (abrir e fechar a Movah e notificações: mensagem, curtida, comentário, seguidor)
           </label>
           <div className="row">
             <button
@@ -7166,13 +8602,34 @@ function SettingsView({
       <section className="card panel">
         <h2>Seus dados e documentos</h2>
         <p className="muted">
-          Baixe um arquivo JSON com perfil, publicações, comentários, curtidas,
+          Baixe um arquivo com perfil, publicações, comentários, curtidas,
           salvos, seguidores, bloqueios, evolução, dados de saúde (se você usa a área Saúde), matrículas, pedidos,
           pagamentos, notificações e mensagens das suas conversas. O arquivo
-          declara o que ficou de fora e por quê.
+          declara o que ficou de fora e por quê. As fotos e vídeos em si não
+          vão no arquivo.
         </p>
+        <p className="notice">
+          <strong>Arquivo sensível:</strong> ele junta sua saúde, evolução e
+          mensagens num lugar só. Quem tiver o arquivo lê tudo isso — guarde
+          em lugar seguro e não compartilhe.
+        </p>
+        {hasPassword && (
+          <PasswordField
+            label="Sua senha atual (para confirmar a exportação)"
+            value={exportPassword}
+            onChange={(e) => setExportPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+        )}
+        {hasPassword === false && (
+          <p className="muted small">Você entra com Google: a confirmação é a caixinha abaixo, na sua sessão ativa.</p>
+        )}
+        <label className="checkbox">
+          <input type="checkbox" checked={exportUnderstood} onChange={(e) => setExportUnderstood(e.target.checked)} />
+          <span>Entendo que o arquivo leva dados sensíveis meus e vou guardar em lugar seguro.</span>
+        </label>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <button className="btn secondary" onClick={exportData} disabled={busy}><Icon name="download" size={18} />Exportar meus dados</button>
+          <button className="btn secondary" onClick={exportData} disabled={busy || !exportUnderstood}><Icon name="download" size={18} />Exportar meus dados</button>
           <button className="btn danger" onClick={() => void onSignOut()}><Icon name="logout" size={18} />Sair da conta</button>
         </div>
         <p className="muted small legal-links" style={{ marginTop: "1rem" }}>
@@ -7198,6 +8655,9 @@ function SettingsView({
           </button>
         ) : (
           <form className="form" onSubmit={deleteAccount}>
+            {deleteWarnings.map((warning) => (
+              <p className="notice" role="alert" key={warning}>{warning}</p>
+            ))}
             <label>
               Digite seu nome de usuário para confirmar (@{me.username})
               <input

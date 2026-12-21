@@ -119,6 +119,7 @@ export function AdminSalesKanban({
   busy,
   onConfirm,
   onCancel,
+  onRefund,
   onOpenOrder,
   onMoveFulfillment,
   onError,
@@ -130,6 +131,7 @@ export function AdminSalesKanban({
   busy: boolean;
   onConfirm: (payment: Payment) => Promise<void>;
   onCancel: (payment: Payment) => Promise<void>;
+  onRefund: (payment: Payment) => Promise<void>;
   onOpenOrder: (order: Order) => void;
   onMoveFulfillment: (order: Order, status: FulfillmentStatus) => Promise<void>;
   onError: (message: string) => void;
@@ -168,7 +170,7 @@ export function AdminSalesKanban({
           code: payment.request_code ?? order?.request_code ?? payment.id.slice(0, 8),
           buyerLabel: payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)",
           expiresAt,
-          overdue: column === "waiting" && Boolean(expiresAt) && new Date(expiresAt!).getTime() <= now,
+          overdue: column === "waiting" && !payment.buyer_paid_reported_at && Boolean(expiresAt) && new Date(expiresAt!).getTime() <= now,
           waitingLong: column === "waiting" && now - new Date(payment.created_at).getTime() > 24 * 3_600_000,
         };
       })
@@ -422,8 +424,16 @@ export function AdminSalesKanban({
                       </div>
                       {card.column === "waiting" && (
                         <div className={card.overdue ? "admin-kanban-alert danger" : card.waitingLong ? "admin-kanban-alert" : "muted small"}>
-                          {card.overdue ? "⚠ " : card.waitingLong ? "⏳ Aguardando há mais de 24h · " : ""}
-                          {deadlineLabel(card.expiresAt)}
+                          {card.payment.buyer_paid_reported_at
+                            ? "Aguardando conferência do Pix — não expira."
+                            : <>{card.overdue ? "⚠ " : card.waitingLong ? "Aguardando há mais de 24h · " : ""}{deadlineLabel(card.expiresAt)}</>}
+                        </div>
+                      )}
+                      {card.order && (card.order.shipping_mode ?? "to_arrange") === "to_arrange" && card.column === "waiting" && (
+                        <div className="muted small">
+                          {card.order.shipping_agreed_at
+                            ? `Frete combinado ${formatMoney(card.order.shipping_cents, card.order.currency)} · total final`
+                            : "Valor sem frete — registrar o frete combinado antes de confirmar"}
                         </div>
                       )}
                       {card.payment.confirmed_at && (
@@ -449,6 +459,17 @@ export function AdminSalesKanban({
                               Cancelar
                             </button>
                           </>
+                        )}
+                        {card.payment.status === "approved" && (
+                          <button
+                            type="button"
+                            className="btn danger small"
+                            disabled={busy || Boolean(movingId)}
+                            draggable={false}
+                            onClick={() => void onRefund(card.payment)}
+                          >
+                            Reembolsar / revogar
+                          </button>
                         )}
                         <label className="admin-kanban-move">
                           <span>Mover para</span>

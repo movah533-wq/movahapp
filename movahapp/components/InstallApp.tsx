@@ -5,6 +5,16 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import { Icon } from "@/components/icons";
+import { Loading } from "@/components/ui";
+import {
+  cadastroUrlWithNext,
+  hardNavigate,
+  currentSharedNext,
+  isInstalledApp,
+  loginUrlWithNext,
+  safeNextPath,
+} from "@/lib/auth";
+import { markExternalUiOpening } from "@/lib/notificationSounds";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -15,14 +25,14 @@ type Platform = "unknown" | "ios" | "android" | "desktop" | "other";
 type InstallOutcome = "accepted" | "dismissed" | "unavailable";
 
 function isStandaloneDisplay(): boolean {
-  // Só standalone/fullscreen contam como app instalado. "minimal-ui" NÃO
-  // entra: é um modo que o próprio navegador pode usar sem nada instalado,
-  // e fazia a página achar que a pessoa já tinha o app.
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    window.matchMedia("(display-mode: fullscreen)").matches ||
-    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
-  );
+  // Detecção única compartilhada (lib/auth), incluindo minimal-ui.
+  return isInstalledApp();
+}
+
+/** Abrir a Movah com remontagem: na raiz, só trocar o hash não sai
+ * da página de baixar (o app já montou como landing). */
+function openMovahApp() {
+  hardNavigate("/#/inicio");
 }
 
 type WindowWithInstallPrompt = Window & {
@@ -96,9 +106,25 @@ function useInstallState() {
     };
   }, []);
 
-  async function install(): Promise<InstallOutcome> {
-    if (!installEvent) return "unavailable";
-    const event = installEvent;
+  // Toque rápido demais: o convite do navegador pode chegar um
+  // instante depois da página abrir. Espera breve antes de desistir
+  // e cair no passo a passo.
+  async function waitForPrompt(timeoutMs = 900): Promise<BeforeInstallPromptEvent | null> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const stashed = (window as WindowWithInstallPrompt).__movahInstallPrompt;
+      if (stashed) {
+        setInstallEvent(stashed);
+        return stashed;
+      }
+      if (Date.now() >= deadline) return null;
+      await new Promise((resolve) => window.setTimeout(resolve, 90));
+    }
+  }
+
+  async function install(provided?: BeforeInstallPromptEvent | null): Promise<InstallOutcome> {
+    const event = provided ?? installEvent;
+    if (!event) return "unavailable";
     (window as WindowWithInstallPrompt).__movahInstallPrompt = null;
     setInstallEvent(null);
     try {
@@ -122,6 +148,7 @@ function useInstallState() {
     installed,
     promptWaited,
     install,
+    waitForPrompt,
   };
 }
 
@@ -296,7 +323,7 @@ function StepVisual({ kind }: { kind: string }) {
  */
 export function DownloadAppButton() {
   const router = useRouter();
-  const { standalone, canInstall, installed, install } = useInstallState();
+  const { standalone, canInstall, installed, install, waitForPrompt, platform } = useInstallState();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const alreadyApp = standalone || installed;
@@ -306,21 +333,23 @@ export function DownloadAppButton() {
   // passo do aparelho na tela.
   async function onClick() {
     if (alreadyApp) {
-      router.push("/#/inicio");
-      return;
-    }
-    if (!canInstall) {
-      router.push("/instalar?baixar=1");
+      // Já instalou: o botão principal abre a Movah, não baixa de novo.
+      openMovahApp();
       return;
     }
     setBusy(true);
     setMessage("");
-    const outcome = await install();
+    // Toque rápido: espera breve pelo convite do navegador antes de
+    // mandar pro passo a passo.
+    const promptEvent = canInstall ? null : platform === "ios" ? null : await waitForPrompt();
+    const outcome = canInstall || promptEvent ? await install(promptEvent) : "unavailable";
     setBusy(false);
     if (outcome === "accepted") {
       setMessage("Pronto! Abra a Movah pelo ícone na tela inicial.");
-    } else {
-      router.push("/instalar?baixar=1");
+    } else if (outcome === "unavailable" || outcome === "dismissed") {
+      // Preserva o destino compartilhado (?next=) através do baixar.
+      const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
+      router.push(next === "/" ? "/instalar?baixar=1" : `/instalar?baixar=1&next=${encodeURIComponent(next)}`);
     }
   }
 
@@ -343,11 +372,14 @@ export function DownloadAppButton() {
         onClick={() => void onClick()}
       >
         <Icon name="download" size={21} />
-        {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+        {busy ? "Abrindo a instalação..." : alreadyApp ? "Abrir a Movah" : "Baixar o aplicativo"}
       </button>
       {alreadyApp && (
         <p className="auth-download-message">
-          Você já está com o app. <Link href="/#/inicio">Abrir a Movah</Link>
+          Você já está com o app.{" "}
+          <button type="button" className="install-online-link" style={{ background: "none", border: 0, padding: 0, cursor: "pointer" }} onClick={openMovahApp}>
+            Abrir a Movah
+          </button>
         </p>
       )}
       {message && <p className="auth-download-message" role="status">{message}</p>}
@@ -512,15 +544,22 @@ export default function InstallApp() {
   // aplicativo instalado ela não aparece: se o ícone cair aqui
   // (atalho criado a partir desta página), vai pra entrada do app,
   // que decide feed (logado) ou login (sem sessão).
+  // Dentro do app instalado, a página de baixar nunca aparece: nem
+  // um flash dela enquanto redireciona — fica o carregamento do M.
+  const [redirectingToApp] = useState(() =>
+    typeof window !== "undefined" &&
+    window.location.pathname === "/instalar" &&
+    isInstalledApp());
   useEffect(() => {
-    if (window.location.pathname !== "/instalar") return;
-    if (
-      isStandaloneDisplay() ||
-      new URLSearchParams(window.location.search).get("origem") === "app"
-    ) {
-      router.replace("/?origem=app");
-    }
-  }, [router]);
+    if (redirectingToApp) router.replace("/");
+  }, [redirectingToApp, router]);
+  // Destino compartilhado preservado: Entrar/Cadastrar levam junto.
+  const [next] = useState(() =>
+    typeof window === "undefined"
+      ? "/"
+      : safeNextPath(new URLSearchParams(window.location.search).get("next")) !== "/"
+        ? safeNextPath(new URLSearchParams(window.location.search).get("next"))
+        : currentSharedNext());
   const {
     platform,
     standalone,
@@ -528,14 +567,15 @@ export default function InstallApp() {
     canInstall,
     installed,
     install,
+    waitForPrompt,
   } = useInstallState();
-  const [guide, setGuide] = useState<"android" | "ios" | null>(null);
+  const [guide, setGuide] = useState<"android" | "ios" | "desktop" | null>(null);
   const [showSteps, setShowSteps] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const stepsRef = useRef<HTMLElement | null>(null);
 
-  const activeGuide = guide ?? (platform === "ios" ? "ios" : "android");
+  const activeGuide = guide ?? (platform === "ios" ? "ios" : platform === "desktop" ? "desktop" : "android");
   const alreadyApp = standalone || installed;
 
   function revealSteps() {
@@ -543,7 +583,7 @@ export default function InstallApp() {
     // detectado na hora do toque (sem depender de estado que pode ainda
     // não ter montado): Android vê Android, iPhone vê iPhone. A aba do
     // outro aparelho continua disponível pra trocar.
-    setGuide((current) => current ?? (detectPlatform() === "ios" ? "ios" : "android"));
+    setGuide((current) => current ?? (detectPlatform() === "ios" ? "ios" : detectPlatform() === "desktop" ? "desktop" : "android"));
     setShowSteps(true);
     window.setTimeout(() => {
       stepsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -560,9 +600,15 @@ export default function InstallApp() {
 
   async function onInstallClick() {
     setMessage("");
-    if (canInstall && activeGuide !== "ios") {
+    if (alreadyApp) {
+      // Já instalou neste aparelho: botão principal abre a Movah.
+      openMovahApp();
+      return;
+    }
+    if (activeGuide !== "ios") {
       setBusy(true);
-      const outcome = await install();
+      const promptEvent = canInstall ? null : await waitForPrompt();
+      const outcome = canInstall || promptEvent ? await install(promptEvent) : "unavailable";
       setBusy(false);
       if (outcome === "accepted") {
         setMessage("Pronto! Agora abra a Movah pelo ícone na tela inicial.");
@@ -584,6 +630,7 @@ export default function InstallApp() {
     };
     try {
       if (navigator.share) {
+        markExternalUiOpening();
         await navigator.share(shareData);
         return;
       }
@@ -594,6 +641,9 @@ export default function InstallApp() {
     }
   }
 
+  if (redirectingToApp) {
+    return <main className="auth-wrap"><Loading text="Abrindo a Movah..." /></main>;
+  }
   return (
     <main className="install-wrap landing">
       <div className="install-glow install-glow-one" aria-hidden="true" />
@@ -602,8 +652,8 @@ export default function InstallApp() {
       <header className="landing-topbar">
         <MovahLogo className="landing-topbar-logo" />
         <nav className="landing-topbar-actions" aria-label="Entrar na Movah">
-          <Link className="landing-login-link" href="/login">Entrar</Link>
-          <Link className="landing-signup-btn" href="/cadastro">Cadastrar</Link>
+          <Link className="landing-login-link" href={loginUrlWithNext(next)}>Entrar</Link>
+          <Link className="landing-signup-btn" href={cadastroUrlWithNext(next)}>Cadastrar</Link>
         </nav>
       </header>
 
@@ -617,6 +667,9 @@ export default function InstallApp() {
             A rede social fitness pra acompanhar sua evolução e treinar junto
             de quem também está em movimento.
           </p>
+          <p className="age-seal" aria-label="Somente para maiores de 18 anos">
+            <strong>18+</strong> Somente para maiores de 18 anos
+          </p>
 
           <div className="install-actions">
             <button
@@ -626,15 +679,15 @@ export default function InstallApp() {
               onClick={() => void onInstallClick()}
             >
               <Icon name="download" size={23} />
-              {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+              {busy ? "Abrindo a instalação..." : alreadyApp ? "Abrir a Movah" : "Baixar o aplicativo"}
             </button>
             {alreadyApp ? (
               <p className="install-ready" role="status">
                 <Icon name="checkCircle" size={20} /> Você já está com o app.{" "}
-                <Link className="install-online-link" href="/#/inicio">Abrir a Movah</Link>
+                <button type="button" className="install-online-link" style={{ background: "none", border: 0, padding: 0, cursor: "pointer" }} onClick={openMovahApp}>Abrir a Movah</button>
               </p>
             ) : (
-              <Link className="install-online-link" href="/login">
+              <Link className="install-online-link" href={loginUrlWithNext(next)}>
                 Prefere não baixar? Use online agora
               </Link>
             )}
@@ -674,7 +727,7 @@ export default function InstallApp() {
               onClick={() => void onInstallClick()}
             >
               <Icon name="download" size={23} />
-              {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
+              {busy ? "Abrindo a instalação..." : alreadyApp ? "Abrir a Movah" : "Baixar o aplicativo"}
             </button>
             <button type="button" className="install-share-link" onClick={() => void sharePage()}>
               <Icon name="share" size={16} /> Compartilhar com alguém
@@ -688,7 +741,7 @@ export default function InstallApp() {
             <div>
               <p className="install-eyebrow">Passo a passo</p>
               <h2 id="install-guide-title">
-                {activeGuide === "ios" ? "Instalar no iPhone ou iPad" : "Instalar no Android"}
+                {activeGuide === "ios" ? "Instalar no iPhone ou iPad" : activeGuide === "desktop" ? "Instalar no computador" : "Instalar no Android"}
               </h2>
             </div>
             <div className="install-guide-tabs" role="tablist" aria-label="Escolher aparelho">
@@ -710,6 +763,15 @@ export default function InstallApp() {
               >
                 iPhone
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeGuide === "desktop"}
+                className={activeGuide === "desktop" ? "active" : ""}
+                onClick={() => { setGuide("desktop"); setShowSteps(true); }}
+              >
+                Computador
+              </button>
             </div>
           </div>
 
@@ -719,7 +781,21 @@ export default function InstallApp() {
               em outro celular, é só seguir o passo a passo abaixo.
             </p>
           )}
-          {activeGuide === "ios" ? (
+          {activeGuide === "desktop" ? (
+              <ol className="install-steps">
+                <Step number={1} icon={<Icon name="download" size={25} />} title="Use o Chrome ou o Edge">
+                  No computador, a Movah instala pelo Chrome ou pelo Edge atualizado.
+                </Step>
+                <Step number={2} icon={<DotsIcon />} title="Menu do navegador">
+                  Clique nos três pontinhos no canto de cima e procure “Instalar a Movah”
+                  ou “Aplicativos” → “Instalar este site como aplicativo”. Se aparecer um
+                  ícone de instalar na barra de endereço, pode clicar nele.
+                </Step>
+                <Step number={3} icon={<Icon name="home" size={25} />} title="Confirme a instalação">
+                  Depois é só abrir a Movah pelo ícone na área de trabalho ou no menu de aplicativos.
+                </Step>
+              </ol>
+            ) : activeGuide === "ios" ? (
               <>
                 {platform === "ios" && !iosSafari && (
                   <p className="notice install-browser-note">

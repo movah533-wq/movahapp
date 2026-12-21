@@ -36,7 +36,7 @@ const CRITICAL_CSS = `
 @keyframes movah-splash-mark{0%{transform:translateY(46px) scale(1.55);opacity:0}10%{transform:translateY(46px) scale(1.62);opacity:1}38%{transform:translateY(46px) scale(1.55);opacity:1}62%{transform:translateY(0) scale(.97);opacity:1}70%{transform:translateY(0) scale(1.03);opacity:1}78%,100%{transform:translateY(0) scale(1);opacity:1}}
 #movah-splash .splash-word{animation:movah-splash-word 2.9s cubic-bezier(.22,1,.36,1) both}
 @keyframes movah-splash-word{0%,40%{transform:translateY(30px);opacity:0}64%{transform:translateY(-4px);opacity:1}72%{transform:translateY(2px);opacity:1}80%,100%{transform:translateY(0);opacity:1}}
-#movah-refresh-loading{position:fixed;inset:0;z-index:9999;display:none;place-items:center;background:radial-gradient(circle at 50% 42%,rgba(124,0,255,.30),transparent 55%),radial-gradient(circle at 78% 78%,rgba(255,106,0,.12),transparent 45%),#050308;pointer-events:none}
+#movah-refresh-loading{position:fixed;inset:0;z-index:9999;display:none;place-items:center;background:radial-gradient(circle at 50% 42%,rgba(124,0,255,.30),transparent 55%),radial-gradient(circle at 78% 78%,rgba(255,106,0,.12),transparent 45%),#050308;pointer-events:auto}
 #movah-refresh-loading.movah-show{display:grid}
 #movah-refresh-loading.movah-done{animation:movah-splash-out .3s ease forwards}
 #movah-refresh-loading .movah-refresh-inner{display:flex;flex-direction:column;align-items:center;gap:.9rem}
@@ -145,8 +145,11 @@ export default function SplashIntro() {
   function show(el) { el.style.display = "grid"; el.classList.add("movah-show"); }
   function hide(el) { el.style.display = "none"; el.classList.remove("movah-show"); }
 
-  var soundsOff = false;
-  try { soundsOff = window.localStorage.getItem("movah-notification-sounds") === "off"; } catch (e) {}
+  // Preferência relida a cada som: desligar nas configurações vale
+  // na hora, sem precisar fechar e abrir o app.
+  function soundsOff() {
+    try { return window.localStorage.getItem("movah-notification-sounds") === "off"; } catch (e) { return false; }
+  }
 
   // Um único contexto de áudio, compartilhado e vivo: é ele que toca
   // a abertura e, depois, a descida ao fechar. Criar contexto novo a
@@ -187,7 +190,7 @@ export default function SplashIntro() {
   var openingPendingAt = 0;
   var openingPlayed = false;
   function playOpening() {
-    if (openingPlayed || soundsOff) return;
+    if (openingPlayed || soundsOff()) return;
     var ctx = getCtx();
     if (!ctx) return;
     if (ctx.state !== "running") { openingPendingAt = Date.now(); return; }
@@ -214,7 +217,7 @@ export default function SplashIntro() {
   }
   var closePlayed = false;
   function playClosing() {
-    if (closePlayed || soundsOff) return;
+    if (closePlayed || soundsOff()) return;
     var ctx = getCtx();
     if (!ctx) return;
     closePlayed = true;
@@ -234,7 +237,11 @@ export default function SplashIntro() {
     var ctx = getCtx();
     if (!ctx) return;
     var done = function () {
-      if (openingPendingAt && Date.now() - openingPendingAt < 60000) playOpening();
+      // Som pendente só vale durante a própria abertura: toque muito
+      // depois não dispara a revelação fora de hora.
+      if (openingPendingAt && Date.now() - openingPendingAt < 3400 &&
+          splash.classList.contains("movah-show")) playOpening();
+      else openingPendingAt = 0;
     };
     if (ctx.state === "running") { done(); return; }
     ctx.resume().then(done).catch(function () {});
@@ -253,66 +260,78 @@ export default function SplashIntro() {
     navType = window.performance.navigation.type === 1 ? "reload"
       : window.performance.navigation.type === 2 ? "back_forward" : "navigate";
   }
-  // Marca persistente de "o app estava vivo" + horário em que saiu de
-  // cena. Atualizar não passa por "saiu de cena"; fechar, sim.
-  var aliveAt = 0, hiddenAt = 0;
-  try {
-    aliveAt = Number(window.localStorage.getItem("movah-alive-at")) || 0;
-    hiddenAt = Number(window.localStorage.getItem("movah-hidden-at")) || 0;
-  } catch (e) {}
-  void aliveAt; void hiddenAt;
   var sessionSeen = false;
   try { sessionSeen = window.sessionStorage.getItem("movah-splash-seen") === "1"; } catch (e) {}
 
-  function beat() {
-    if (document.visibilityState === "hidden") return;
-    try { window.localStorage.setItem("movah-alive-at", String(Date.now())); } catch (e) {}
-  }
-  beat();
-  window.setInterval(beat, 4000);
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") {
       closePlayed = false;
-      try { window.localStorage.removeItem("movah-hidden-at"); } catch (e) {}
-      beat();
       unlockAudio();
       return;
     }
-    // Saiu de cena (fechou, trocou de app, bloqueou): anota, libera a
-    // próxima abertura e toca a descida curta. Limite honesto: matar
-    // o app arrastando dos recentes pode cortar o som no aparelho.
-    try {
-      window.localStorage.setItem("movah-hidden-at", String(Date.now()));
-      window.sessionStorage.removeItem("movah-splash-seen");
-    } catch (e) {}
+    // Saiu de cena (fechou, trocou de app, bloqueou): libera a próxima
+    // abertura e toca a descida curta. Exceção: galeria/câmera do
+    // aparelho/compartilhar/Google abrem tela de fora e escondem a
+    // página sem a pessoa fechar a Movah — aí não toca. Limite
+    // honesto: matar o app arrastando dos recentes pode cortar o som.
+    try { window.sessionStorage.removeItem("movah-splash-seen"); } catch (e) {}
+    var externalAt = window.__movahExternalUiAt || 0;
+    if (Date.now() - externalAt < 15000) return;
     playClosing();
   });
-  window.addEventListener("pagehide", function () {
-    try { window.localStorage.setItem("movah-hidden-at", String(Date.now())); } catch (e) {}
-  });
+  // Escolher arquivo (galeria/câmera do aparelho) esconde a página:
+  // marca pra descida não tocar, em qualquer tela do app.
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (target && target.closest && target.closest('input[type="file"]')) {
+      window.__movahExternalUiAt = Date.now();
+    }
+  }, true);
 
   // Abertura animada é só do aplicativo instalado: tocando no ícone,
   // ela entra logo depois da telinha estática do aparelho — logado
   // (cai no feed) ou deslogado (cai no login), inclusive se o ícone
   // passar por /instalar ou /login antes de redirecionar. No
   // navegador, a página de baixar abre direto, sem abertura prendendo.
+  // Captura o "?origem=app" do ícone pra sessão e tira da URL já na
+  // largada, antes de qualquer tela montar.
+  var fromIcon = false;
+  try {
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("origem") === "app") {
+      window.sessionStorage.setItem("movah-from-app", "1");
+      params.delete("origem");
+      var query = params.toString();
+      window.history.replaceState(window.history.state, "",
+        window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+      fromIcon = true;
+    } else {
+      fromIcon = window.sessionStorage.getItem("movah-from-app") === "1";
+    }
+  } catch (e) {}
   var fromInstalledApp = false;
   try {
     fromInstalledApp =
-      window.matchMedia("(display-mode: standalone)").matches ||
       window.matchMedia("(display-mode: fullscreen)").matches ||
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: minimal-ui)").matches ||
       window.navigator.standalone === true ||
-      new URLSearchParams(window.location.search).get("origem") === "app";
+      fromIcon;
   } catch (e) {}
   var openingPath = window.location.pathname === "/" ||
     window.location.pathname === "/instalar" ||
     window.location.pathname === "/login";
   var isOpening = fromInstalledApp && openingPath &&
     navType !== "reload" && navType !== "back_forward" && !sessionSeen;
-  // Atualizar/recarregar nunca é abertura: só o carregamento do M.
-  var isRefresh = !isOpening && navType === "reload";
+  // Atualizar/recarregar nunca é abertura: só o carregamento do M —
+  // e só dentro do aplicativo (instalado, tela do app no hash ou
+  // destino compartilhado). Recarregar a página de baixar/login no
+  // navegador abre direto, sem prender 2s no carregamento.
+  var inAppSurface = fromInstalledApp ||
+    window.location.hash.indexOf("#/") === 0 ||
+    /[?&](conversa|post|profile|programa|produto|story)=/.test(window.location.search);
+  var isRefresh = !isOpening && navType === "reload" && inAppSurface;
 
-  try { window.localStorage.removeItem("movah-hidden-at"); } catch (e) {}
   if (isRefresh) {
     hide(splash);
     try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
@@ -326,9 +345,14 @@ export default function SplashIntro() {
     // do app já aberto esperando imagem/recurso lento da página.
     var appReady = document.documentElement.getAttribute("data-movah-ready") === "1";
     window.addEventListener("movah:app-ready", function () { appReady = true; });
+    // Na raiz quem manda é o sinal de pronto do aplicativo (conteúdo
+    // de verdade na tela); nas outras telas do app, o fim do
+    // carregamento da página. Mínimo de ~2s, teto de 6s.
+    var readySignalRequired = window.location.pathname === "/";
     var check = window.setInterval(function () {
       var elapsed = Date.now() - startedAt;
-      if ((elapsed >= 2000 && (appReady || pageLoaded)) || elapsed >= 6000) {
+      var ready = readySignalRequired ? appReady : (appReady || pageLoaded);
+      if ((elapsed >= 2000 && ready) || elapsed >= 6000) {
         window.clearInterval(check);
         refresh.classList.add("movah-done");
         window.setTimeout(function () {
@@ -359,6 +383,7 @@ export default function SplashIntro() {
   function dismiss() {
     if (gone) return;
     gone = true;
+    openingPendingAt = 0;
     splash.classList.add("movah-done");
     window.setTimeout(function () {
       splash.remove();

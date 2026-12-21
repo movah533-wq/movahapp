@@ -1,11 +1,13 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { getProfiles } from "@/lib/data";
+import { useEffect, useRef, useState } from "react";
 import { friendlyErrorMessage } from "@/lib/auth";
+import { countShareOnce } from "@/lib/sharePost";
+import Comments, { RichText } from "@/components/Comments";
+import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
-import { isOfficialPostActive, temporaryPostLabel, type CommentRow, type Post, type PostMedia, type Profile } from "@/lib/types";
-import { Avatar, SignedImage } from "@/components/ui";
+import { isOfficialPostActive, temporaryPostLabel, type Post, type PostMedia, type Profile } from "@/lib/types";
+import { Avatar, ConfirmDialog, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
 interface Props {
@@ -17,23 +19,36 @@ interface Props {
   onOpenCta?: (post: Post) => void;
   onOpenReel?: (post: Post) => void;
   onHashtag?: (tag: string) => void;
+  onMention?: (username: string) => void;
+  /** Contadores mudaram aqui: grade/feed acompanham sem recarregar. */
+  onEngagementChanged?: (postId: string, patch: Partial<Post>) => void;
+  /** Só a primeira mídia da primeira dobra carrega ansiosa; resto preguiçoso. */
+  eagerMedia?: boolean;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
   initialShowComments?: boolean;
 }
 
-export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onHashtag, onNotice, onError, initialShowComments = false }: Props) {
+export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onHashtag, onMention, onEngagementChanged, eagerMedia = false, onNotice, onError, initialShowComments = false }: Props) {
   const [index, setIndex] = useState(0);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
   const [likes, setLikes] = useState(post.likes_count ?? 0);
   const [saved, setSaved] = useState(Boolean(post.saved_by_me));
   const [shares, setShares] = useState(post.shares_count ?? 0);
   const [showComments, setShowComments] = useState(initialShowComments);
-  const [comments, setComments] = useState<CommentRow[]>([]);
-  const [commentBody, setCommentBody] = useState("");
   const [editing, setEditing] = useState(false);
   const [caption, setCaption] = useState(post.caption);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const shareBusyRef = useRef(false);
+  // Selo do temporário acompanha o relógio; ao vencer, o post sai da tela.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!post.expires_at) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [post.expires_at]);
   const [commentsCount, setCommentsCount] = useState(post.comments_count ?? 0);
   const touchStartX = useRef<number | null>(null);
   const mediaList = post.media ?? [];
@@ -60,6 +75,8 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
   const hasCta = officialActive && Boolean(post.cta_program || post.cta_product);
 
   async function run(action: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await action();
@@ -67,6 +84,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       if (err instanceof Error && err.name === "AbortError") return;
       onError(friendlyErrorMessage(err, "Não foi possível concluir a ação. Tente de novo."));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -78,10 +96,12 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         const { error } = await supabase.from("likes").delete().eq("post_id", post.id).eq("user_id", me.id);
         if (error) throw error;
         setLiked(false); setLikes((v) => Math.max(0, v - 1));
+        onEngagementChanged?.(post.id, { liked_by_me: false, likes_count: Math.max(0, likes - 1) });
       } else {
         const { error } = await supabase.from("likes").insert({ post_id: post.id, user_id: me.id });
         if (error) throw error;
         setLiked(true); setLikes((v) => v + 1);
+        onEngagementChanged?.(post.id, { liked_by_me: true, likes_count: likes + 1 });
       }
     });
   }
@@ -92,20 +112,26 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       if (saved) {
         const { error } = await supabase.from("saved_posts").delete().eq("post_id", post.id).eq("user_id", me.id);
         if (error) throw error;
-        setSaved(false); onNotice("Publicação removida dos salvos.");
+        setSaved(false); onEngagementChanged?.(post.id, { saved_by_me: false });
+        onNotice("Publicação removida dos salvos.");
       } else {
         const { error } = await supabase.from("saved_posts").insert({ post_id: post.id, user_id: me.id });
         if (error) throw error;
-        setSaved(true); onNotice("Publicação salva.");
+        setSaved(true); onEngagementChanged?.(post.id, { saved_by_me: true });
+        onNotice("Publicação salva.");
       }
     });
   }
 
   async function sharePost() {
+    if (shareBusyRef.current) return;
+    shareBusyRef.current = true;
+    try {
     const url = `${window.location.origin}/?post=${post.id}`;
     let channel: "link" | "external" | null = null;
     if (navigator.share) {
       try {
+        markExternalUiOpening();
         await navigator.share({ title: "Movah", text: post.caption || "Veja esta publicação na Movah", url });
         channel = "external";
       } catch (err) {
@@ -124,67 +150,31 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         return;
       }
     }
-    // Só conta depois que compartilhou/copiou de verdade.
-    const { error } = await getSupabase()
-      .from("post_shares")
-      .insert({ post_id: post.id, user_id: me.id, channel });
-    if (error) {
+    // Só conta depois que compartilhou/copiou de verdade, e uma vez
+    // por sessão: copiar de novo não infla o contador.
+    try {
+      const counted = await countShareOnce(post.id, me.id, channel);
+      if (counted) {
+        setShares((v) => v + 1);
+        onEngagementChanged?.(post.id, { shares_count: shares + 1 });
+      }
+    } catch {
       onError("Você compartilhou, mas o contador não atualizou agora.");
-      return;
     }
-    setShares((v) => v + 1);
+    } finally {
+      shareBusyRef.current = false;
+    }
   }
 
-  async function loadComments() {
-    const { data, error } = await getSupabase()
-      .from("comments")
-      .select("*")
-      .eq("post_id", post.id)
-      .order("created_at", { ascending: true });
-    if (error) throw error;
-    const rows = (data ?? []) as CommentRow[];
-    const authors = await getProfiles(rows.map((r) => r.author_id));
-    setComments(rows.map((row) => ({ ...row, author: authors.get(row.author_id) })));
-    setCommentsCount(rows.length);
-  }
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (initialShowComments) void run(loadComments);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialShowComments, post.id]);
-
-  async function toggleComments() {
-    const next = !showComments;
-    setShowComments(next);
-    if (next) await run(loadComments);
-  }
-
-  async function submitComment(event: FormEvent) {
-    event.preventDefault();
-    if (!commentBody.trim()) return;
-    await run(async () => {
-      const { error } = await getSupabase().from("comments").insert({
-        post_id: post.id,
-        author_id: me.id,
-        body: commentBody.trim(),
-      });
-      if (error) throw error;
-      setCommentBody("");
-      await loadComments();
-    });
-  }
-
-  async function deleteComment(comment: CommentRow) {
-    if (!window.confirm("Excluir este comentário?")) return;
-    await run(async () => {
-      const { error } = await getSupabase().from("comments").delete().eq("id", comment.id);
-      if (error) throw error;
-      await loadComments();
-    });
+  function toggleComments() {
+    setShowComments((value) => !value);
   }
 
   async function saveCaption() {
+    if (caption.length > 2200) {
+      onError("A legenda passa do limite de 2200 caracteres.");
+      return;
+    }
     await run(async () => {
       const { error } = await getSupabase().from("posts").update({ caption }).eq("id", post.id);
       if (error) throw error;
@@ -195,17 +185,28 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
   }
 
   async function deletePost() {
-    if (!window.confirm("Excluir esta publicação definitivamente?")) return;
     await run(async () => {
       const supabase = getSupabase();
       const paths = post.media?.map((m) => m.storage_path) ?? [];
       const { error } = await supabase.from("posts").delete().eq("id", post.id);
       if (error) throw error;
-      if (paths.length) await supabase.storage.from("post-media").remove(paths);
+      setConfirmingDelete(false);
+      if (paths.length) {
+        const { error: mediaError } = await supabase.storage.from("post-media").remove(paths);
+        if (mediaError) {
+          // A publicação saiu, mas a mídia ficou: avisa em vez de ignorar.
+          onError("A publicação foi excluída, mas a mídia dela não pôde ser apagada agora.");
+          onChanged();
+          return;
+        }
+      }
       onNotice("Publicação excluída.");
       onChanged();
     });
   }
+
+  // Temporário vencido some da tela na hora (o banco limpa depois).
+  if (post.expires_at && new Date(post.expires_at).getTime() <= nowMs) return null;
 
   return (
     <article className="card post">
@@ -220,7 +221,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           <div className="muted small">
             {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             {post.post_type === "reel" ? " · Vídeo curto" : ""}
-            {temporaryPostLabel(post) ? ` · ⏳ ${temporaryPostLabel(post)}` : ""}
+            {temporaryPostLabel(post) ? <> · <Icon name="timer" size={13} /> {temporaryPostLabel(post)}</> : ""}
           </div>
           {post.is_official && (
             <div className="official-badges">
@@ -237,10 +238,13 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           items={isMine
             ? [
                 { icon: "edit", label: editing ? "Fechar edição" : "Editar legenda", onClick: () => setEditing((v) => !v), disabled: busy },
-                { icon: "trash", label: "Excluir publicação", onClick: () => void deletePost(), danger: true, disabled: busy },
+                { icon: "trash", label: "Excluir publicação", onClick: () => setConfirmingDelete(true), danger: true, disabled: busy },
               ]
             : [
                 { icon: "flag", label: "Denunciar publicação", onClick: () => onReport("post", post.id) },
+                ...(me.role !== "user"
+                  ? [{ icon: "trash" as const, label: "Excluir publicação (moderação)", danger: true, disabled: busy, onClick: () => setConfirmingDelete(true) }]
+                  : []),
               ]}
         />
       </header>
@@ -295,7 +299,8 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
                       media={item}
                       controls={itemIndex === safeIndex}
                       muted={itemIndex !== safeIndex}
-                      preload={itemIndex === safeIndex ? "metadata" : "auto"}
+                      active={itemIndex === safeIndex}
+                      preload={itemIndex === safeIndex ? "metadata" : "none"}
                     />
                   ) : (
                     <p className="muted carousel-unavailable">Vídeo indisponível.</p>
@@ -305,11 +310,11 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
                     bucket="post-media"
                     path={item.storage_path}
                     url={item.url}
-                    alt={caption || "Foto publicada na Movah"}
+                    alt="Foto da publicação"
                     transformWidth={1080}
                     width={1080}
                     height={1350}
-                    eager
+                    eager={eagerMedia && itemIndex === 0}
                   />
                 ) : (
                   <p className="muted carousel-unavailable">Foto indisponível.</p>
@@ -339,6 +344,19 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
               </div>
             </>
           )}
+          <button
+            type="button"
+            className="media-fullscreen-btn"
+            aria-label="Ampliar mídia em tela cheia"
+            title="Tela cheia"
+            onClick={(event) => {
+              const box = event.currentTarget.closest(".media-box");
+              const target = box?.querySelector(".carousel-slide.active img, .carousel-slide.active video") as HTMLElement | null;
+              void (target ?? box)?.requestFullscreen?.().catch(() => undefined);
+            }}
+          >
+            <Icon name="external" size={20} />
+          </button>
         </div>
       ) : (
         <div className="media-box"><p className="muted">Publicação sem mídia.</p></div>
@@ -393,7 +411,8 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
 
         {editing ? (
           <div className="form">
-            <label>Legenda<textarea rows={4} value={caption} onChange={(e) => setCaption(e.target.value)} /></label>
+            <label>Legenda<textarea rows={4} value={caption} maxLength={2200} onChange={(e) => setCaption(e.target.value)} /></label>
+            <span className="char-counter" aria-live="polite">{caption.length}/2200</span>
             <div className="row">
               <button className="btn small" onClick={saveCaption} disabled={busy}>Salvar legenda</button>
               <button className="btn secondary small" onClick={() => { setCaption(post.caption); setEditing(false); }}>Cancelar</button>
@@ -402,58 +421,38 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         ) : caption ? (
           <p className="caption">
             <strong>@{post.author?.username}</strong>{" "}
-            {caption.split(/(#[\p{L}\p{N}_]+)/gu).map((part, partIndex) =>
-              part.startsWith("#") && onHashtag ? (
-                <button
-                  key={partIndex}
-                  type="button"
-                  className="hashtag-link"
-                  onClick={() => onHashtag(part.slice(1).toLowerCase())}
-                >
-                  {part}
-                </button>
-              ) : (
-                <span key={partIndex}>{part}</span>
-              ),
-            )}
+            <RichText text={caption} onHashtag={onHashtag} onMention={onMention} />
           </p>
         ) : null}
 
         {showComments && (
-          <section className="comments" aria-label="Comentários">
-            {comments.length === 0 && <p className="muted">Ainda não há comentários.</p>}
-            {comments.map((comment) => (
-              <div className="comment" key={comment.id}>
-                <Avatar profile={comment.author} size={34} />
-                <div className="grow">
-                  <strong>@{comment.author?.username ?? "usuario"}</strong>{" "}
-                  <span className="muted small">{timeAgo(comment.created_at)}</span>
-                  <div>{comment.body}</div>
-                </div>
-                <ActionMenu
-                  label="Opções do comentário"
-                  items={[
-                    ...((comment.author_id === me.id || isMine || me.role !== "user")
-                      ? [{ icon: "trash" as const, label: "Excluir comentário", danger: true, onClick: () => void deleteComment(comment) }]
-                      : []),
-                    ...(comment.author_id !== me.id
-                      ? [{ icon: "flag" as const, label: "Denunciar comentário", onClick: () => onReport("comment", comment.id) }]
-                      : []),
-                  ]}
-                />
-              </div>
-            ))}
-            {post.allow_comments || isMine ? (
-              <form className="inline-form" onSubmit={submitComment}>
-                <input value={commentBody} onChange={(e) => setCommentBody(e.target.value)} placeholder="Adicione um comentário..." maxLength={1000} />
-                <IconButton icon="send" label="Enviar comentário" className="comment-send" type="submit" disabled={busy || !commentBody.trim()} />
-              </form>
-            ) : (
-              <p className="muted">Os comentários estão desativados nesta publicação.</p>
-            )}
-          </section>
+          <Comments
+            post={post}
+            me={me}
+            onOpenProfile={onOpenProfile}
+            onReport={onReport}
+            onHashtag={onHashtag}
+            onMention={onMention}
+            onNotice={onNotice}
+            onError={onError}
+            onCountChange={(next) => {
+              setCommentsCount(next);
+              onEngagementChanged?.(post.id, { comments_count: next });
+            }}
+          />
         )}
       </div>
+      {confirmingDelete && (
+        <ConfirmDialog
+          title="Excluir publicação"
+          message="Excluir esta publicação definitivamente? Isso não tem volta."
+          confirmLabel="Excluir"
+          danger
+          busy={busy}
+          onConfirm={() => void deletePost()}
+          onCancel={() => setConfirmingDelete(false)}
+        />
+      )}
     </article>
   );
 }
@@ -464,14 +463,21 @@ function RenewVideo({
   controls = false,
   muted = false,
   preload = "metadata",
+  active = true,
 }: {
   media: PostMedia;
   controls?: boolean;
   muted?: boolean;
   preload?: "none" | "metadata" | "auto";
+  active?: boolean;
 }) {
   const [src, setSrc] = useState<string | null>(media.url ?? null);
   const renewedRef = useRef(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // Fora do slide atual o vídeo pausa de verdade (não fica tocando escondido).
+  useEffect(() => {
+    if (!active) videoRef.current?.pause();
+  }, [active]);
   useEffect(() => {
     renewedRef.current = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -480,6 +486,7 @@ function RenewVideo({
   if (!src) return null;
   return (
     <video
+      ref={videoRef}
       src={src}
       controls={controls}
       muted={muted}

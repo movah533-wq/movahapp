@@ -4,7 +4,7 @@ Rede social de **fitness, saúde e bem-estar** construída com Next.js, TypeScri
 
 O app real da Movah não usa dados simulados: as telas leem e gravam dados reais no Supabase Auth, Postgres, Storage e Realtime. A única exceção é a rota opcional `/local` (modo local de teste, claramente rotulada), feita só para o dono ver as telas no próprio computador antes de conectar o Supabase — ver seção própria abaixo. As vendas começam com **Pix manual por WhatsApp**: a Movah cria a solicitação/pedido pendente com código, abre a conversa e só libera acesso/confirma pedido depois que o admin conferir o Pix na conta e confirmar no painel. Provedor automático/webhook fica para depois.
 
-Identidade visual oficial: base preta com degradê roxo → magenta → laranja. A logo aprovada está em `public/movah-logo.webp`; o ícone derivado do símbolo está em `public/movah-icon.png` e `app/icon.png`.
+Identidade visual oficial: base preta com degradê roxo → magenta → laranja. A logo oficial é o M geométrico em degradê (componente `MovahLogo`); o ícone do app é servido pelas rotas `movah-icon-v2.png`/`movah-icon-192-v2.png`.
 
 ## O que já está implementado
 
@@ -174,8 +174,6 @@ lib/data.ts                  Consultas reais ao Supabase
 lib/commerce.ts              Pix manual por WhatsApp e Minhas compras
 lib/types.ts                 Tipos da aplicação
 supabase/migrations/         Schema SQL completo, triggers, RLS, buckets e Realtime
-public/movah-logo.webp       Logo oficial aprovada
-public/movah-icon.png        Ícone derivado do símbolo da logo
 ```
 
 ## Modo local de teste (sem Supabase)

@@ -27,6 +27,9 @@ interface NotificationPayload {
   type?: string;
   entity_type?: string | null;
   entity_id?: string | null;
+  // Mensagem exata que gerou o aviso (corpo certo, sem pegar a
+  // última da conversa se outra chegou no meio).
+  message_id?: string | null;
   message?: string;
   // Só no aviso de teste: assinatura exata deste navegador/aparelho.
   endpoint?: string;
@@ -234,7 +237,7 @@ function destinationUrl(notification: NotificationPayload): string {
     case "payment":
       return "/#/compras";
     case "story":
-      return "/";
+      return entityId ? `/?story=${entityId}` : "/#/inicio";
     default:
       if (type === "message" && entityId) return `/?conversa=${entityId}`;
       if (notification.actor_id) return `/?profile=${notification.actor_id}`;
@@ -343,11 +346,22 @@ Deno.serve(async (request: Request) => {
   let body = isTest
     ? "Funcionou: os avisos da Movah estão ativos neste aparelho."
     : (notification.message ?? "Você tem uma novidade na Movah.").trim();
+  let groupTitle = "";
   if (!isTest && notification.type === "message" && notification.entity_id) {
-    const messageResponse = await rest(
-      `messages?conversation_id=eq.${encodeURIComponent(notification.entity_id)}` +
+    const conversationResponse = await rest(
+      `conversations?id=eq.${encodeURIComponent(notification.entity_id)}&select=type,title`,
+    );
+    if (conversationResponse.ok) {
+      const rows = (await conversationResponse.json()) as Array<{ type?: string; title?: string | null }>;
+      if (rows[0]?.type === "group" && rows[0].title) groupTitle = rows[0].title;
+    }
+    const messageFilter = notification.message_id
+      ? `id=eq.${encodeURIComponent(notification.message_id)}`
+      : `conversation_id=eq.${encodeURIComponent(notification.entity_id)}` +
         `&sender_id=eq.${encodeURIComponent(notification.actor_id ?? "")}` +
-        `&select=body,media_type,deleted_at&order=created_at.desc&limit=1`,
+        `&order=created_at.desc&limit=1`;
+    const messageResponse = await rest(
+      `messages?${messageFilter}&select=body,media_type,deleted_at`,
     );
     if (messageResponse.ok) {
       const rows = (await messageResponse.json()) as Array<{ body?: string | null; media_type?: string | null; deleted_at?: string | null }>;
@@ -364,7 +378,9 @@ Deno.serve(async (request: Request) => {
     ? "Movah — aviso de teste"
     : notification.type?.startsWith("admin_")
       ? "Movah Admin"
-      : actorName;
+      : groupTitle
+        ? `${groupTitle} · ${actorName}`
+        : actorName;
   const payload = JSON.stringify({
     title,
     body,

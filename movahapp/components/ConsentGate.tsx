@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import { Loading } from "@/components/ui";
@@ -11,8 +10,7 @@ import {
   recordLegalConsent,
   type ConsentStatus,
 } from "@/lib/legal";
-import { signOutDestination } from "@/lib/auth";
-import { getSupabase } from "@/lib/supabase";
+import { friendlyErrorMessage, signOutMovah } from "@/lib/auth";
 import type { Profile } from "@/lib/types";
 
 /**
@@ -22,6 +20,17 @@ import type { Profile } from "@/lib/types";
  * Termos/Privacidade — antes de usar o app. O registro fica no banco
  * com versão e data/hora (user_legal_consents).
  */
+// Aceite conferido em paralelo com a abertura: a tela inicial já
+// dispara a leitura enquanto o feed carrega, e o portão reaproveita
+// a mesma promessa em vez de esperar uma segunda ida ao banco.
+const consentPreload = new Map<string, Promise<ConsentStatus>>();
+
+export function preloadConsent(userId: string): void {
+  if (!consentPreload.has(userId)) {
+    consentPreload.set(userId, loadMyConsent(userId).catch(() => ({ state: "error" as const })));
+  }
+}
+
 export default function ConsentGate({
   me,
   children,
@@ -29,20 +38,25 @@ export default function ConsentGate({
   me: Profile;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const [status, setStatus] = useState<ConsentStatus | null>(null);
   const [birthDate, setBirthDate] = useState("");
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    void loadMyConsent(me.id).then((result) => {
+    const pending = loadAttempt === 0
+      ? consentPreload.get(me.id) ?? loadMyConsent(me.id)
+      : loadMyConsent(me.id);
+    void pending.then((result) => {
       if (!cancelled) setStatus(result);
+    }).catch(() => {
+      if (!cancelled) setStatus({ state: "error" });
     });
     return () => { cancelled = true; };
-  }, [me.id]);
+  }, [me.id, loadAttempt]);
 
   if (status === null) {
     return (
@@ -53,7 +67,31 @@ export default function ConsentGate({
   }
   // "unavailable": banco ainda sem a migration do aceite (janela de
   // publicação). Não trava quem já usa; o portão aparece com o SQL.
-  if (status.state !== "missing") return <>{children}</>;
+  if (status.state === "accepted" || status.state === "unavailable") return <>{children}</>;
+  if (status.state === "error") {
+    // Erro ao conferir o aceite: não libera sem conferir, mas também
+    // não trava — tentar de novo ou sair.
+    return (
+      <main className="auth-wrap">
+        <section className="card auth-card consent-card">
+          <MovahLogo className="brand-logo" />
+          <h1>Não deu para conferir sua conta</h1>
+          <p className="muted">
+            A conexão falhou no meio do caminho. Confira sua internet e tente de novo —
+            nada do que você já fez foi perdido.
+          </p>
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="btn" onClick={() => { setStatus(null); setLoadAttempt((n) => n + 1); }}>
+              Tentar de novo
+            </button>
+            <button type="button" className="btn secondary" onClick={() => void signOutMovah()}>
+              Sair da conta
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -75,15 +113,14 @@ export default function ConsentGate({
       await recordLegalConsent(birthDate);
       setStatus({ state: "accepted" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível registrar o aceite. Tente de novo.");
+      setError(friendlyErrorMessage(err, "Não foi possível registrar o aceite. Tente de novo."));
     } finally {
       setBusy(false);
     }
   }
 
   async function signOut() {
-    await getSupabase().auth.signOut();
-    router.replace(signOutDestination());
+    await signOutMovah();
   }
 
   return (

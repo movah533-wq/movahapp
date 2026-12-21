@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import type { Profile } from "@/lib/types";
-import { IconButton } from "@/components/icons";
+import { Icon, IconButton } from "@/components/icons";
+import { isTopOverlay, openOverlay } from "@/lib/overlay";
+import { lockScroll } from "@/lib/scrollLock";
 import {
   displayImageUrl,
   markImageTransformUnavailable,
@@ -40,6 +42,30 @@ export function SignedImage({
   height?: number;
 }) {
   const [src, setSrc] = useState<string | null>(() => displayImageUrl(url, transformWidth));
+  // Só carrega quando está perto da tela (economia de dados de
+  // verdade, não só lazy do navegador): fora da vista, nem a URL
+  // assinada é usada. Quem é eager (topo da tela) carrega já.
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [nearViewport, setNearViewport] = useState(eager);
+  useEffect(() => {
+    if (nearViewport) return;
+    const element = imgRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "400px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [nearViewport]);
   const stageRef = useRef(0); // 0 transformada, 1 original, 2 renovada, 3 desistiu
   const issuedAtRef = useRef(0);
 
@@ -72,7 +98,8 @@ export function SignedImage({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={src}
+      ref={imgRef}
+      src={nearViewport ? src : undefined}
       alt={alt}
       className={className}
       style={style}
@@ -153,9 +180,69 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
 }) {
+  const panelRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const unlockScroll = lockScroll();
+    const overlay = openOverlay(() => onCloseRef.current());
+    // Foco entra no modal (primeiro campo/botão útil) e volta pra quem
+    // abriu ao fechar; Esc e voltar do aparelho fecham só esta camada.
+    const focusTimer = window.setTimeout(() => {
+      const panel = panelRef.current;
+      if (!panel || panel.contains(document.activeElement)) return;
+      const target = panel.querySelector<HTMLElement>(
+        "input, textarea, select, [data-autofocus]",
+      ) ?? panel.querySelector<HTMLElement>("button:not([disabled])");
+      target?.focus();
+    }, 30);
+    function onKeyDown(event: KeyboardEvent) {
+      if (!isTopOverlay(overlay.id)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const focusable = [...panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      )].filter((element) => element.offsetParent !== null || element === document.activeElement);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("keydown", onKeyDown);
+      overlay.release();
+      unlockScroll();
+      previouslyFocused?.focus?.();
+    };
+  }, []);
+
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={title}>
-      <section className={`card modal ${wide ? "" : "story-viewer"}`}>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section ref={panelRef} className={`card modal ${wide ? "" : "story-viewer"}`}>
         <div className="row">
           <h2 className="grow">{title}</h2>
           <IconButton icon="close" label="Fechar" onClick={onClose} />
@@ -163,6 +250,52 @@ export function Modal({
         {children}
       </section>
     </div>
+  );
+}
+
+/**
+ * Confirmação visual da Movah (fundo sólido, acima de qualquer tela):
+ * substitui o confirm() do navegador nas exclusões e ações sem volta.
+ */
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel = "Confirmar",
+  cancelLabel = "Cancelar",
+  danger = false,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Modal title={title} onClose={onCancel}>
+      <div className="confirm-dialog">
+        <p>{message}</p>
+        <div className="confirm-dialog-actions">
+          <button type="button" className="btn secondary" data-autofocus onClick={onCancel} disabled={busy}>
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            className={`btn ${danger ? "btn-danger" : ""}`}
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {danger && <Icon name="trash" size={18} />}
+            {busy ? "Aguarde…" : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -181,7 +314,7 @@ export function MediaOptimizeProgress({
       <div className="media-optimize-row">
         <span>{label}</span>
         <button type="button" className="btn secondary small" onClick={onCancel}>
-          Pular e enviar
+          Enviar agora
         </button>
       </div>
       <div
@@ -245,10 +378,19 @@ export function MovahLoader({ small = false }: { small?: boolean }) {
   );
 }
 
-export function Loading({ text = "Carregando" }: { text?: string }) {
-  // M com o brilho na moldura e "movah" embaixo, bem no meio da
-  // tela. Nada de texto "carregando": ele fica só no aria-label,
-  // pra leitor de tela.
+export function Loading({ text = "Carregando", inline = false }: { text?: string; inline?: boolean }) {
+  // M com o brilho na moldura e "movah" embaixo, bem no meio.
+  // Nada de texto "carregando": ele fica só no aria-label, pra
+  // leitor de tela. `inline` é o carregamento de uma parte da tela
+  // (aula, lista, seção do Admin): fica na área dele, sem cobrir o
+  // aplicativo todo. Sem `inline` é a tela de entrada/atualização.
+  if (inline) {
+    return (
+      <section className="movah-loading-area" role="status" aria-label={text}>
+        <MovahLoader />
+      </section>
+    );
+  }
   return (
     <section className="movah-loading" role="status" aria-label={text}>
       <MovahLoader />

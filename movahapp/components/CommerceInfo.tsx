@@ -18,6 +18,7 @@ import {
   formatCep,
   formatPhone,
   formatWhatsappNumber,
+  isValidSalesWhatsapp,
   isWhatsappSalesActive,
   shippingRuleLabel,
 } from "@/lib/commerce";
@@ -30,14 +31,29 @@ export function PixTrustBlock({
   amountCents,
   currency = "BRL",
   expiresAt,
+  snapshotNumber,
+  snapshotRecipient,
+  awaitingReview = false,
 }: {
   settings: PlatformSettings | null;
   amountCents?: number;
   currency?: string;
   expiresAt?: string | null;
+  /** Snapshot congelado da solicitação: vale mesmo com vendas desativadas. */
+  snapshotNumber?: string | null;
+  snapshotRecipient?: string | null;
+  /** Comprador já avisou que pagou: sem prazo de expiração. */
+  awaitingReview?: boolean;
 }) {
-  if (!isWhatsappSalesActive(settings) || !settings) return null;
-  const recipient = settings.pix_recipient_name?.trim();
+  const number = isValidSalesWhatsapp(snapshotNumber)
+    ? snapshotNumber
+    : isWhatsappSalesActive(settings)
+      ? settings?.sales_whatsapp_number
+      : null;
+  if (!number) return null;
+  const recipient = snapshotRecipient?.trim()
+    || (isWhatsappSalesActive(settings) ? settings?.pix_recipient_name?.trim() : undefined);
+  const displayName = settings?.sales_whatsapp_display_name;
   return (
     <div className="notice pix-trust" role="note" aria-label="Compra segura pelo Pix">
       <p style={{ marginTop: 0 }}>
@@ -46,11 +62,9 @@ export function PixTrustBlock({
       <ul className="pix-trust-list">
         <li>
           WhatsApp oficial de vendas da Movah:{" "}
-          <strong>{formatWhatsappNumber(settings.sales_whatsapp_number)}</strong>
-          {settings.sales_whatsapp_display_name
-            ? <> ({settings.sales_whatsapp_display_name})</>
-            : null}
-          .
+          <strong>{formatWhatsappNumber(number)}</strong>
+          {displayName ? <> ({displayName})</> : null}
+          {snapshotNumber ? " (número registrado na sua solicitação)" : ""}.
         </li>
         {recipient ? (
           <li>
@@ -78,9 +92,11 @@ export function PixTrustBlock({
           </li>
         )}
         <li>
-          {expiresAt
-            ? <>Prazo desta solicitação: pague e avise até <strong>{formatDate(expiresAt)}</strong> (48 horas). Depois disso ela expira e você pode fazer outra.</>
-            : "Você tem 48 horas para concluir a conversa e o Pix; depois disso a solicitação expira e você pode fazer outra."}
+          {awaitingReview
+            ? <>Você já avisou que pagou: esta solicitação <strong>não expira</strong> enquanto aguarda a Movah conferir o Pix na conta.</>
+            : expiresAt
+              ? <>Prazo desta solicitação: pague e avise até <strong>{formatDate(expiresAt)}</strong> (48 horas). Depois disso ela expira e você pode fazer outra.</>
+              : "Você tem 48 horas para concluir a conversa e o Pix; depois disso a solicitação expira e você pode fazer outra."}
         </li>
         <li>
           Depois de pagar, toque em <strong>“Já paguei”</strong> em Minhas
@@ -89,7 +105,7 @@ export function PixTrustBlock({
           Nada é liberado só pelo comprovante.
         </li>
       </ul>
-      {settings.pix_instructions && <p>{settings.pix_instructions}</p>}
+      {settings?.pix_instructions && <p>{settings.pix_instructions}</p>}
     </div>
   );
 }
@@ -160,7 +176,7 @@ export function ConsumerRightsBlock({
       {showSeller && (
         <SellerIdentityBlock
           identity={legalIdentityFromSettings(settings)}
-          showPendingNotice={false}
+          showPendingNotice
         />
       )}
       <p className="muted small legal-links" style={{ margin: 0 }}>

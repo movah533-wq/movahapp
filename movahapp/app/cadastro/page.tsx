@@ -6,7 +6,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import { DownloadAppButton } from "@/components/InstallApp";
-import { PasswordField } from "@/components/ui";
+import { Loading, PasswordField } from "@/components/ui";
 import { PASSWORD_RULE, authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { PRIVACY_VERSION, TERMS_VERSION, isAdultBirthDate } from "@/lib/legal";
@@ -31,6 +31,22 @@ export default function CadastroPage() {
   const [next] = useState(() =>
     typeof window === "undefined" ? "/" : safeNextPath(new URLSearchParams(window.location.search).get("next")));
   const checkSeq = useRef(0);
+  const [checkingSession, setCheckingSession] = useState(isSupabaseConfigured);
+  const [emailAlreadyRegistered, setEmailAlreadyRegistered] = useState(false);
+
+  // Já logado não fica no cadastro: vai direto pro aplicativo.
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let cancelled = false;
+    getSupabase().auth.getSession()
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data.session?.user) router.replace(destinationAfterAuth(next));
+        else setCheckingSession(false);
+      })
+      .catch(() => { if (!cancelled) setCheckingSession(false); });
+    return () => { cancelled = true; };
+  }, [next, router]);
 
   const cleanUsernameInput = username.trim().toLowerCase();
   const usernameState: UsernameState = !cleanUsernameInput
@@ -56,6 +72,7 @@ export default function CadastroPage() {
   }, [username]);
 
   if (!isSupabaseConfigured) return <SetupNotice />;
+  if (checkingSession) return <main className="auth-wrap"><Loading text="Abrindo a Movah..." /></main>;
 
   function callbackUrl() {
     const callback = new URL("/auth/callback", window.location.origin);
@@ -102,7 +119,21 @@ export default function CadastroPage() {
       },
     });
     setLoading(false);
-    if (authError) { setError(authErrorMessage(authError)); return; }
+    if (authError) {
+      if (/already registered|already been registered|user_already_exists|email_exists/i.test(`${authError.code ?? ""} ${authError.message}`)) {
+        setEmailAlreadyRegistered(true);
+      }
+      setError(authErrorMessage(authError));
+      return;
+    }
+    // E-mail já cadastrado: por segurança o Supabase responde como se
+    // tivesse criado, mas sem identidade nova. Mensagem clara em vez
+    // de "confira seu e-mail" pra uma conta que já existe.
+    if (!data.session && data.user && (data.user.identities?.length ?? 0) === 0) {
+      setEmailAlreadyRegistered(true);
+      setError("Este e-mail já tem conta na Movah. Toque em “Entrar” — se esqueceu a senha, use “Esqueci minha senha” na tela de entrar.");
+      return;
+    }
     if (data.session) { router.push(destinationAfterAuth(next)); router.refresh(); }
     else {
       setAwaitingConfirmation(true);
@@ -140,6 +171,9 @@ export default function CadastroPage() {
     <p className="muted small">A Movah é somente para maiores de 18 anos. Quem entra com Google confirma a maioridade e aceita os documentos na tela seguinte.</p>
     <form className="form" onSubmit={submit}>
       {error && <div className="error" role="alert">{error}</div>}
+      {emailAlreadyRegistered && (
+        <p className="muted"><Link href={loginUrlWithNext(next)}><strong>Entrar com este e-mail</strong></Link></p>
+      )}
       {message && <div className="success" role="status">{message}</div>}
       <label>Nome<input required value={displayName} onChange={(e) => setDisplayName(e.target.value)} autoComplete="name" /></label>
       <label>Nome de usuário

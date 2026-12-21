@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isInstalledApp } from "@/lib/auth";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -18,12 +19,7 @@ type InstallPromptEvent = Event & {
 export default function FullscreenButton({ className = "btn secondary small" }: { className?: string }) {
   const [fullscreen, setFullscreen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
-  const [standalone] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      (window.matchMedia("(display-mode: fullscreen)").matches ||
-        window.matchMedia("(display-mode: standalone)").matches),
-  );
+  const [standalone] = useState(() => isInstalledApp());
 
   useEffect(() => {
     const onChange = () => setFullscreen(Boolean(document.fullscreenElement));

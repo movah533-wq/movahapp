@@ -10,7 +10,7 @@ import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
 import { getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
-import { friendlyErrorMessage, signOutDestination } from "@/lib/auth";
+import { friendlyErrorMessage, hardNavigate, signOutDestination, signOutMovah } from "@/lib/auth";
 import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
@@ -25,7 +25,7 @@ const SECTIONS: Array<{
     id: "dashboard",
     group: "Visão do negócio",
     label: "Dashboard",
-    description: "Dashboard desktop da plataforma: crescimento, funil Pix, receita, ticket médio, rankings e alertas.",
+    description: "Crescimento, vendas Pix, receita, ticket médio, rankings e alertas.",
     adminOnly: true,
     icon: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
   },
@@ -33,7 +33,7 @@ const SECTIONS: Array<{
     id: "users",
     group: "Visão do negócio",
     label: "Usuários",
-    description: "CRM de clientes em tabela desktop: segmentos, compras, matrículas, detalhe lateral e ações protegidas.",
+    description: "Clientes, compras, matrículas e ações de cada conta.",
     adminOnly: true,
     icon: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.2-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 15.4c1.7.7 2.7 2.2 3 4.6" /></>,
   },
@@ -49,7 +49,7 @@ const SECTIONS: Array<{
     id: "crm",
     group: "Comercial",
     label: "CRM / Funil",
-    description: "Kanban desktop de vendas do WhatsApp Business: aguardando Pix, confirmado, operação, acesso liberado e encerrados.",
+    description: "Funil de vendas do WhatsApp: aguardando Pix, confirmado, operação e encerrados.",
     adminOnly: true,
     icon: <><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="11" rx="1.5" /><rect x="17" y="4" width="4" height="14" rx="1.5" /></>,
   },
@@ -81,7 +81,7 @@ const SECTIONS: Array<{
     id: "orders",
     group: "Comercial",
     label: "Pedidos e Pix",
-    description: "Lista e configuração do WhatsApp Business, solicitações Pix manual, confirmação na conta, pedidos e operação.",
+    description: "WhatsApp de vendas, solicitações Pix, confirmação na conta, pedidos e operação.",
     adminOnly: true,
     icon: <><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10h18M7 15h4" /></>,
   },
@@ -97,7 +97,7 @@ const SECTIONS: Array<{
     id: "reports",
     group: "Comunidade",
     label: "Denúncias",
-    description: "Kanban de moderação: aberta, em análise, resolvida e descartada, com exclusão auditada.",
+    description: "Denúncias abertas, em análise, resolvidas e descartadas.",
     adminOnly: false,
     icon: <><path d="M5 21V4" /><path d="M5 5h11l-2.5 4L16 13H5" /></>,
   },
@@ -144,7 +144,11 @@ export default function AdminPage() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isAdmin = me?.role === "admin";
-  const [isMobile, setIsMobile] = useState(false);
+  // Já nasce sabendo o aparelho: primeiro render no celular já é o
+  // focado, sem piscar o Admin de computador antes.
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 900px)").matches,
+  );
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
     const update = () => setIsMobile(media.matches);
@@ -157,7 +161,6 @@ export default function AdminPage() {
     () => SECTIONS.filter((item) => (isAdmin || !item.adminOnly) && !(isMobile && item.id === "crm")),
     [isAdmin, isMobile],
   );
-  const currentSection = visibleSections.find((item) => item.id === section) ?? visibleSections[0];
 
   const changeSection = useCallback((next: AdminSection) => {
     setSection(next);
@@ -172,6 +175,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     let cancelled = false;
+    let redirecting = false;
     async function init() {
       try {
         const supabase = getSupabase();
@@ -179,6 +183,9 @@ export default function AdminPage() {
         if (sessionError) throw sessionError;
         const user = sessionData.session?.user;
         if (!user) {
+          // Mantém o carregamento do M até o login montar: nada de
+          // piscar "acesso negado" pra quem só está deslogado.
+          redirecting = true;
           router.replace("/login?next=/admin");
           return;
         }
@@ -200,8 +207,9 @@ export default function AdminPage() {
         setMe(profile);
         const requested = new URLSearchParams(window.location.search).get("section") as AdminSection | null;
         const allowed = SECTIONS.filter((item) => profile.role === "admin" || !item.adminOnly);
+        const mobileNow = window.matchMedia("(max-width: 900px)").matches;
         const initial = requested && SECTION_IDS.has(requested) && allowed.some((item) => item.id === requested)
-          ? requested
+          ? (mobileNow && requested === "crm" ? "orders" : requested)
           : profile.role === "admin"
             ? "dashboard"
             : "content";
@@ -209,12 +217,23 @@ export default function AdminPage() {
       } catch (err) {
         if (!cancelled) setDenied(errorMessage(err));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !redirecting) setLoading(false);
       }
     }
     void init();
     return () => { cancelled = true; };
   }, [router]);
+
+  // Celular nunca fica preso no CRM/Kanban (nem pela URL): a seção
+  // efetiva cai na lista de Pedidos e Pix e a URL acompanha.
+  const effectiveSection: AdminSection = isMobile && section === "crm" ? "orders" : section;
+  const currentSection = visibleSections.find((item) => item.id === effectiveSection) ?? visibleSections[0];
+  useEffect(() => {
+    if (effectiveSection === section) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", effectiveSection);
+    window.history.replaceState(null, "", url);
+  }, [effectiveSection, section]);
 
   useEffect(() => {
     if (!me || denied) return;
@@ -292,9 +311,20 @@ export default function AdminPage() {
   }, [router]);
 
   async function signOut() {
-    await getSupabase().auth.signOut();
-    router.replace(signOutDestination());
+    await signOutMovah();
   }
+
+  // Sessão encerrada/revogada em outra aba: sai do Admin conforme a
+  // regra de entrada (navegador → página de baixar; app → login).
+  useEffect(() => {
+    if (!me) return;
+    const { data: subscription } = getSupabase().auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || (event === "TOKEN_REFRESHED" && !session)) {
+        hardNavigate(signOutDestination());
+      }
+    });
+    return () => subscription.subscription.unsubscribe();
+  }, [me]);
 
   if (!isSupabaseConfigured) return <SetupNotice />;
   if (loading) {
@@ -341,8 +371,8 @@ export default function AdminPage() {
               )}
               <button
                 type="button"
-                className={section === item.id ? "active" : ""}
-                aria-current={section === item.id ? "page" : undefined}
+                className={effectiveSection === item.id ? "active" : ""}
+                aria-current={effectiveSection === item.id ? "page" : undefined}
                 onClick={() => changeSection(item.id)}
               >
                 <SectionIcon>{item.icon}</SectionIcon>
@@ -388,16 +418,16 @@ export default function AdminPage() {
               {isAdmin && (
                 <>
                   {!isMobile && (
-                  <button type="button" className={section === "crm" ? "btn small" : "btn secondary small"} onClick={() => changeSection("crm")}>
+                  <button type="button" className={effectiveSection === "crm" ? "btn small" : "btn secondary small"} onClick={() => changeSection("crm")}>
                     CRM
                   </button>
                   )}
-                  <button type="button" className={section === "orders" ? "btn small" : "btn secondary small"} onClick={() => changeSection("orders")}>
+                  <button type="button" className={effectiveSection === "orders" ? "btn small" : "btn secondary small"} onClick={() => changeSection("orders")}>
                     Pedidos/Pix{pendingCounts.pix > 0 ? ` (${pendingCounts.pix})` : ""}
                   </button>
                 </>
               )}
-              <button type="button" className={section === "reports" ? "btn small" : "btn secondary small"} onClick={() => changeSection("reports")}>
+              <button type="button" className={effectiveSection === "reports" ? "btn small" : "btn secondary small"} onClick={() => changeSection("reports")}>
                 Denúncias{pendingCounts.reports > 0 ? ` (${pendingCounts.reports})` : ""}
               </button>
             </div>
@@ -490,7 +520,7 @@ export default function AdminPage() {
 
         <AdminPanel
           me={me}
-          section={section}
+          section={effectiveSection}
           onSectionChange={changeSection}
           globalQuery={globalQuery}
           onNotice={handleNotice}

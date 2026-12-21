@@ -6,6 +6,7 @@ import { loadEvolution } from "@/lib/data";
 import { friendlyErrorMessage } from "@/lib/auth";
 import {
   acceptHealthConsent,
+  ageFromBirthYear,
   addVacuumSession,
   addWaterLog,
   calculateBmi,
@@ -15,6 +16,7 @@ import {
   estimateCalories,
   formatDuration,
   formatMl,
+  implausibleBodyMessage,
   loadHealthConsent,
   loadHealthProfile,
   loadVacuumSessions,
@@ -32,7 +34,7 @@ import {
   type VacuumSession,
   type WaterLog,
 } from "@/lib/health";
-import { formatDate } from "@/lib/supabase";
+import { formatDate, getSupabase } from "@/lib/supabase";
 import type { EvolutionEntry, Profile } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -79,6 +81,7 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
   const [evolution, setEvolution] = useState<EvolutionEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [tool, setTool] = useState<Tool>("home");
+  const [vacuumActive, setVacuumActive] = useState(false);
 
   const loadAll = useCallback(async () => {
     const status = await loadHealthConsent(me.id);
@@ -111,7 +114,7 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
     return withWeight.length ? withWeight[withWeight.length - 1] : null;
   }, [evolution]);
 
-  if (loading || consent === null) return <Loading text="Carregando sua área Saúde..." />;
+  if (loading || consent === null) return <Loading inline text="Carregando sua área Saúde..." />;
 
   if (consent.state === "unavailable") {
     return (
@@ -141,7 +144,14 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
     ? calculateBmi(latestWeight.weight_kg, profile.height_cm)
     : null;
 
-  const back = () => setTool("home");
+  const back = () => {
+    if (tool === "vacuum" && vacuumActive
+      && !window.confirm("Você está no meio do vácuo. Sair agora descarta essa sessão, sem guardar. Sair mesmo assim?")) {
+      return;
+    }
+    setVacuumActive(false);
+    setTool("home");
+  };
 
   if (tool === "water") {
     return (
@@ -173,6 +183,7 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
       <ToolShell title="Vácuo abdominal" phrase="Exercício pra fortalecer a barriga, com cronômetro." onBack={back}>
         <VacuumTool
           me={me} sessions={vacuumSessions} onSessionsChanged={setVacuumSessions}
+          onActiveChange={setVacuumActive}
           onNotice={onNotice} onError={onError}
         />
       </ToolShell>
@@ -201,6 +212,9 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
             Ao exportar seus dados em Configurações, a Saúde vai junto.
           </p>
           <HealthPrivacyControls
+            meId={me.id}
+            evolutionCount={evolution.length}
+            onOpenEvolution={onOpenEvolution}
             onNotice={onNotice}
             onError={onError}
             onChanged={() => { setTool("home"); setLoading(true); void loadAll(); }}
@@ -331,7 +345,7 @@ function ConsentScreen({
   const points: Array<{ icon: IconName; title: string; text: string }> = [
     {
       icon: "droplet", title: "O que fica guardado",
-      text: "Só o que você usar nas ferramentas: os copos de água, sua altura e idade, as sessões de vácuo e seu objetivo. Seu peso vem da sua evolução, que você já registra.",
+      text: "Só o que você usar nas ferramentas: os copos de água, sua altura, seu ano de nascimento, as sessões de vácuo e seu objetivo. O peso que você digita nas contas de IMC e calorias não fica guardado aqui — peso guardado é só o que você registra na sua evolução.",
     },
     {
       icon: "eyeOff", title: "Quem vê: só você",
@@ -579,6 +593,14 @@ function WaterTool({
       </section>
 
       <section className="card panel">
+        <p className="notice" style={{ margin: 0 }}>
+          <strong>Um cuidado:</strong> se um médico já te pediu pra controlar a
+          quantidade de líquido (problema no rim, no coração ou outro), vale o
+          que ele orientou — não a meta daqui. Beber água demais também faz mal.
+        </p>
+      </section>
+
+      <section className="card panel">
         <h2>Sua semana</h2>
         <div className="health-week">
           {last7.map((day) => (
@@ -642,8 +664,9 @@ function BmiTool({
   const weightHistory = evolution.filter((entry) => entry.weight_kg).slice(-6).reverse();
 
   async function calculate() {
-    if (!valid) {
-      onError("Confira seu peso e sua altura: peso em quilos (ex.: 72) e altura em centímetros (ex.: 172).");
+    const implausible = implausibleBodyMessage({ weightKg, heightCm });
+    if (!valid || implausible) {
+      onError(implausible ?? "Confira seu peso e sua altura: peso em quilos (ex.: 72) e altura em centímetros (ex.: 172).");
       return;
     }
     setBusy(true);
@@ -680,7 +703,7 @@ function BmiTool({
               onChange={(e) => { setWeight(e.target.value); setShowResult(false); }} placeholder="Ex.: 72" />
             {latestWeight?.weight_kg && (
               <span className="muted small">
-                Veio da sua evolução, de {formatDate(latestWeight.recorded_on)}. Pode mudar aqui só pra testar a conta.
+                Veio da sua evolução, de {formatDate(latestWeight.recorded_on)}. Mudar aqui é só pra testar a conta: o peso digitado não fica guardado na Saúde.
               </span>
             )}
           </label>
@@ -720,7 +743,9 @@ function BmiTool({
           <p className="notice">
             <strong>Um cuidado:</strong> essa conta não sabe diferenciar músculo de gordura.
             Quem treina e tem bastante músculo pode dar um IMC alto sem estar acima do peso.
-            Pra saber como você está de verdade, só um profissional de saúde.
+            Ela também <strong>não vale na gravidez</strong> e pode enganar em
+            pessoas mais velhas (o corpo muda com a idade). Nesses casos, e pra
+            saber como você está de verdade, só um profissional de saúde.
           </p>
         </section>
       )}
@@ -765,11 +790,12 @@ const VACUUM_LEVELS = [
 ] as const;
 
 function VacuumTool({
-  me, sessions, onSessionsChanged, onNotice, onError,
+  me, sessions, onSessionsChanged, onActiveChange, onNotice, onError,
 }: {
   me: Profile;
   sessions: VacuumSession[];
   onSessionsChanged: (sessions: VacuumSession[]) => void;
+  onActiveChange?: (active: boolean) => void;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
 }) {
@@ -781,6 +807,13 @@ function VacuumTool({
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const savedRef = useRef(false);
+  // Cronômetro pelo relógio de parede: guardamos a hora em que a
+  // fase termina, não contamos "ticks". Se o aparelho travar a tela
+  // ou o navegador atrasar o timer, o tempo continua certo.
+  const phaseEndsAtRef = useRef(0);
+  const pausedRemainingMsRef = useRef(0);
+  const holdAccumulatedMsRef = useRef(0);
+  const holdStartedAtRef = useRef(0);
 
   const saveSession = useCallback(async (total: number, sets: number) => {
     if (total <= 0 || savedRef.current) return;
@@ -798,15 +831,24 @@ function VacuumTool({
     }
   }, [me.id, level.hold, sessions, onSessionsChanged, onNotice, onError]);
 
+  const inSession = phase === "hold" || phase === "rest";
+  useEffect(() => { onActiveChange?.(inSession); }, [inSession, onActiveChange]);
+
   useEffect(() => {
-    if (!running || phase === "idle" || phase === "done") return;
-    const timer = window.setInterval(() => {
-      if (phase === "hold") setTotalHold((value) => value + 1);
-      if (secondsLeft > 1) {
-        setSecondsLeft(secondsLeft - 1);
+    if (!running || !inSession) return;
+    const tick = () => {
+      const now = Date.now();
+      if (phase === "hold") {
+        setTotalHold(Math.floor((holdAccumulatedMsRef.current + now - holdStartedAtRef.current) / 1000));
+      }
+      const remainingMs = phaseEndsAtRef.current - now;
+      if (remainingMs > 0) {
+        setSecondsLeft(Math.ceil(remainingMs / 1000));
         return;
       }
       if (phase === "hold") {
+        holdAccumulatedMsRef.current += level.hold * 1000;
+        setTotalHold(Math.floor(holdAccumulatedMsRef.current / 1000));
         const nextSets = setsDone + 1;
         setSetsDone(nextSets);
         if (nextSets >= level.sets) {
@@ -815,15 +857,20 @@ function VacuumTool({
           setSecondsLeft(0);
         } else {
           setPhase("rest");
+          phaseEndsAtRef.current = now + level.rest * 1000;
           setSecondsLeft(level.rest);
         }
       } else {
         setPhase("hold");
+        holdStartedAtRef.current = now;
+        phaseEndsAtRef.current = now + level.hold * 1000;
         setSecondsLeft(level.hold);
       }
-    }, 1000);
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
-  }, [running, phase, secondsLeft, setsDone, level]);
+  }, [running, inSession, phase, setsDone, level]);
 
   useEffect(() => {
     if (phase === "done") void saveSession(totalHold, setsDone);
@@ -831,11 +878,29 @@ function VacuumTool({
 
   function start() {
     savedRef.current = false;
+    holdAccumulatedMsRef.current = 0;
+    holdStartedAtRef.current = Date.now();
+    phaseEndsAtRef.current = Date.now() + level.hold * 1000;
     setSetsDone(0);
     setTotalHold(0);
     setPhase("hold");
     setSecondsLeft(level.hold);
     setRunning(true);
+  }
+
+  function togglePause() {
+    if (running) {
+      pausedRemainingMsRef.current = Math.max(0, phaseEndsAtRef.current - Date.now());
+      if (phase === "hold") {
+        holdAccumulatedMsRef.current += Date.now() - holdStartedAtRef.current;
+        setTotalHold(Math.floor(holdAccumulatedMsRef.current / 1000));
+      }
+      setRunning(false);
+    } else {
+      phaseEndsAtRef.current = Date.now() + pausedRemainingMsRef.current;
+      if (phase === "hold") holdStartedAtRef.current = Date.now();
+      setRunning(true);
+    }
   }
 
   function reset() {
@@ -844,12 +909,21 @@ function VacuumTool({
     setSecondsLeft(0);
     setSetsDone(0);
     setTotalHold(0);
+    holdAccumulatedMsRef.current = 0;
     savedRef.current = false;
   }
 
+  function discard() {
+    if (!window.confirm("Descartar essa sessão de vácuo? Nada fica guardado.")) return;
+    reset();
+  }
+
   async function finishEarly() {
+    const heldMs = holdAccumulatedMsRef.current
+      + (phase === "hold" && running ? Date.now() - holdStartedAtRef.current : 0);
+    const total = Math.floor(heldMs / 1000);
     setRunning(false);
-    await saveSession(totalHold, setsDone);
+    await saveSession(total, setsDone);
     reset();
   }
 
@@ -864,7 +938,6 @@ function VacuumTool({
     }
   }
 
-  const inSession = phase === "hold" || phase === "rest";
   const steps = [
     "Fique em pé ou deitado, com a barriga relaxada.",
     "Solte todo o ar pela boca, devagar.",
@@ -932,13 +1005,13 @@ function VacuumTool({
             já segurou {formatDuration(totalHold)} no total
           </p>
           <div className="row" style={{ flexWrap: "wrap", justifyContent: "center" }}>
-            <button type="button" className="btn secondary health-touch-btn" onClick={() => setRunning((value) => !value)}>
+            <button type="button" className="btn secondary health-touch-btn" onClick={togglePause}>
               <Icon name={running ? "pause" : "play"} size={19} />{running ? "Pausar" : "Continuar"}
             </button>
             <button type="button" className="btn health-touch-btn" disabled={busy || totalHold === 0} onClick={() => void finishEarly()}>
               <Icon name="check" size={19} />Terminar e guardar
             </button>
-            <button type="button" className="btn danger health-touch-btn" disabled={busy} onClick={reset}>
+            <button type="button" className="btn danger health-touch-btn" disabled={busy} onClick={discard}>
               Descartar
             </button>
           </div>
@@ -1013,13 +1086,20 @@ function CaloriesTool({
   const [routine, setRoutine] = useState<ActivityLevel>(profile?.activity_level ?? "light");
   const [weight, setWeight] = useState(latestWeightKg ? String(latestWeightKg) : "");
   const [height, setHeight] = useState(profile?.height_cm ? String(profile.height_cm) : "");
-  const [age, setAge] = useState(profile?.age_years ? String(profile.age_years) : "");
+  // Ano de nascimento (não envelhece errado): quem só tem a idade
+  // antiga guardada começa com o ano aproximado e confirma ao salvar.
+  const [birthYear, setBirthYear] = useState(
+    profile?.birth_year ? String(profile.birth_year)
+    : profile?.age_years ? String(new Date().getFullYear() - profile.age_years)
+    : "",
+  );
   const [sex, setSex] = useState<SexForFormula | "">(profile?.sex_for_formula ?? "");
   const [busy, setBusy] = useState(false);
 
   const weightKg = Number(String(weight).replace(",", "."));
   const heightCm = Number(String(height).replace(",", "."));
-  const ageYears = Number(age);
+  const birthYearNumber = Number(birthYear);
+  const ageYears = birthYearNumber ? ageFromBirthYear(birthYearNumber) : 0;
   const dataValid =
     weightKg >= 20 && weightKg <= 500 &&
     heightCm >= 100 && heightCm <= 250 &&
@@ -1031,15 +1111,17 @@ function CaloriesTool({
     : null;
 
   async function showResult() {
-    if (!dataValid) {
-      onError("Confira os números: peso em quilos, altura em centímetros (ex.: 172) e sua idade.");
+    const implausible = implausibleBodyMessage({ weightKg, heightCm, ageYears });
+    if (!dataValid || implausible) {
+      onError(implausible ?? "Confira os números: peso em quilos, altura em centímetros (ex.: 172) e seu ano de nascimento.");
       return;
     }
     setBusy(true);
     try {
       const saved = await saveHealthProfile(me.id, {
         height_cm: heightCm,
-        age_years: ageYears,
+        birth_year: birthYearNumber,
+        age_years: null,
         sex_for_formula: sex as SexForFormula,
         activity_level: routine,
         calorie_goal: goal,
@@ -1107,7 +1189,7 @@ function CaloriesTool({
       {step === 2 && (
         <section className="card panel">
           <h2>3. Só mais alguns números</h2>
-          <p className="muted">Eles ficam guardados só aqui na Saúde, pra você não precisar digitar de novo.</p>
+          <p className="muted">Altura e ano de nascimento ficam guardados só aqui na Saúde, pra você não digitar de novo. O peso digitado aqui é só pra conta e não fica guardado — peso guardado é o da sua evolução.</p>
           <div className="health-big-fields">
             <label>Seu peso (quilos)
               <input type="number" inputMode="decimal" step="0.1" min="20" max="500" value={weight}
@@ -1117,9 +1199,10 @@ function CaloriesTool({
               <input type="number" inputMode="decimal" step="0.1" min="100" max="250" value={height}
                 onChange={(e) => setHeight(e.target.value)} placeholder="Ex.: 172 quer dizer 1,72 m" />
             </label>
-            <label>Sua idade (anos)
-              <input type="number" inputMode="numeric" min="18" max="120" value={age}
-                onChange={(e) => setAge(e.target.value)} placeholder="Ex.: 30" />
+            <label>Seu ano de nascimento
+              <input type="number" inputMode="numeric" min="1900" max={new Date().getFullYear() - 18} value={birthYear}
+                onChange={(e) => setBirthYear(e.target.value)} placeholder="Ex.: 1995" />
+              <span className="muted small">Assim a conta acerta sua idade sozinha, ano após ano.</span>
             </label>
           </div>
           <p className="muted">
@@ -1135,7 +1218,7 @@ function CaloriesTool({
               <strong>Masculino</strong>
             </button>
           </div>
-          <button type="button" className="btn health-big-btn" disabled={busy || !weight || !height || !age || !sex}
+          <button type="button" className="btn health-big-btn" disabled={busy || !weight || !height || !birthYear || !sex}
             onClick={() => void showResult()}>
             {busy ? "Calculando..." : "Ver quanto comer por dia"}
           </button>
@@ -1159,10 +1242,13 @@ function CaloriesTool({
               acima é o ajuste pro seu objetivo. Não precisa acertar o número exato todo dia;
               ficar perto da faixa já ajuda.
             </p>
-            {goal === "lose" && estimate.targetMin < estimate.bmr && (
+            {estimate.floored && (
               <p className="notice">
-                Cuidado: o começo dessa faixa é bem pouco. Comer muito abaixo do que o corpo
-                gasta pode fazer mal — não aperte tanto sem um profissional acompanhando.
+                <strong>Seguramos a faixa num piso seguro:</strong> comer abaixo de{" "}
+                {estimate.floor.toLocaleString("pt-BR")} calorias por dia seria menos
+                do que seu corpo gasta só pra existir. A Movah não recomenda
+                apertar abaixo disso — se quiser ir além, só com um profissional
+                de saúde acompanhando de perto.
               </p>
             )}
           </section>
@@ -1216,9 +1302,21 @@ function CaloriesTool({
               conhece seus exames nem sua história, e <strong>não substitui nutricionista ou
               médico</strong>. Nenhum número aqui promete resultado.
             </p>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <button type="button" className="btn secondary health-touch-btn" onClick={() => setStep(0)}>
+                <Icon name="refresh" size={18} />Refazer a conta
+              </button>
+            </div>
+          </section>
+
+          {/* Venda separada do resultado: opcional, sem relação com a
+              conta acima e sem promessa de resultado. */}
+          <section className="card panel">
+            <h2>Se quiser, conheça a Movah</h2>
             <p className="muted">
-              Quer um empurrão com acompanhamento? Veja os programas e produtos oficiais
-              da Movah, vendidos só pelo dono da plataforma.
+              Programas e produtos oficiais, vendidos só pelo dono da plataforma.
+              Isso é opcional e não muda nada do resultado acima — nenhum
+              programa ou produto promete resultado.
             </p>
             <div className="row" style={{ flexWrap: "wrap" }}>
               <button type="button" className="btn secondary health-touch-btn" onClick={onOpenPrograms}>
@@ -1226,9 +1324,6 @@ function CaloriesTool({
               </button>
               <button type="button" className="btn secondary health-touch-btn" onClick={onOpenShop}>
                 <Icon name="shop" size={18} />Ver loja
-              </button>
-              <button type="button" className="btn secondary health-touch-btn" onClick={() => setStep(0)}>
-                <Icon name="refresh" size={18} />Refazer a conta
               </button>
             </div>
           </section>
@@ -1243,13 +1338,30 @@ function CaloriesTool({
 /* ------------------------------------------------------------------ */
 
 export function HealthPrivacyControls({
-  onNotice, onError, onChanged,
+  meId, evolutionCount, onOpenEvolution, onNotice, onError, onChanged,
 }: {
+  meId: string;
+  /** Quantos registros de evolução existem (undefined = conferir aqui). */
+  evolutionCount?: number;
+  onOpenEvolution?: () => void;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onChanged?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [loadedCount, setLoadedCount] = useState<number | null>(null);
+  const count = evolutionCount ?? loadedCount;
+
+  useEffect(() => {
+    if (evolutionCount !== undefined) return;
+    let cancelled = false;
+    void getSupabase()
+      .from("evolution_entries")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", meId)
+      .then(({ count: total }) => { if (!cancelled) setLoadedCount(total ?? 0); });
+    return () => { cancelled = true; };
+  }, [evolutionCount, meId]);
 
   async function run(action: () => Promise<void>, confirmText: string, doneText: string) {
     if (!window.confirm(confirmText)) return;
@@ -1264,6 +1376,31 @@ export function HealthPrivacyControls({
       setBusy(false);
     }
   }
+
+  async function deleteEvolution() {
+    if (!window.confirm(
+      "Apagar TODA a sua evolução (fotos, pesos, medidas e anotações)? " +
+      "Isso é separado da Saúde e não dá pra recuperar.",
+    )) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("delete_my_evolution_entries");
+      if (error) throw error;
+      setLoadedCount(0);
+      onNotice(`Evolução apagada (${Number(data ?? 0)} registro(s)). As fotos saem de vez.`);
+      onChanged?.();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Honestidade: apagar a Saúde NÃO apaga a evolução (peso/foto de lá
+  // continuam). Quem quer apagar os dois tem o botão separado abaixo.
+  const evolutionWarning = count
+    ? ` Atenção: sua evolução (${count} registro(s), com fotos e pesos) NÃO é apagada junto — ela continua no seu perfil. Se quiser, apague a evolução separadamente no botão abaixo.`
+    : " Sua evolução (fotos e pesos do perfil) é separada e não é apagada junto.";
 
   return (
     <div className="health-choice-list">
@@ -1282,24 +1419,39 @@ export function HealthPrivacyControls({
         type="button" className="health-choice wide" disabled={busy}
         onClick={() => void run(
           () => deleteMyHealthData(),
-          "Apagar tudo da Saúde (água, vácuo e seus números), sem excluir sua conta? Não dá pra recuperar.",
-          "Apaguei tudo da Saúde. Sua conta continua normal.",
+          `Apagar tudo da Saúde (água, vácuo e seus números), sem excluir sua conta? Não dá pra recuperar.${evolutionWarning}`,
+          "Apaguei tudo da Saúde. Sua conta e sua evolução continuam como estavam.",
         )}
       >
         <strong>Apagar tudo da Saúde</strong>
-        <span>Sem excluir sua conta — dá pra recomeçar do zero depois</span>
+        <span>Sem excluir sua conta — e sem apagar sua evolução, que é separada</span>
       </button>
       <button
         type="button" className="health-choice wide danger" disabled={busy}
         onClick={() => void run(
           () => revokeHealthConsent(true),
-          "Parar de guardar E apagar tudo da Saúde? Não dá pra recuperar.",
-          "Pronto: parei de guardar e apaguei seus dados de saúde.",
+          `Parar de guardar E apagar tudo da Saúde? Não dá pra recuperar.${evolutionWarning}`,
+          "Pronto: parei de guardar e apaguei seus dados de saúde. Sua evolução continua como estava.",
         )}
       >
         <strong>Parar de guardar e apagar tudo</strong>
-        <span>Fecha as ferramentas e apaga o histórico de uma vez</span>
+        <span>Fecha as ferramentas e apaga o histórico de uma vez (evolução não entra)</span>
       </button>
+      {count !== null && count > 0 && (
+        <button
+          type="button" className="health-choice wide danger" disabled={busy}
+          onClick={() => void deleteEvolution()}
+        >
+          <strong>Apagar minha evolução também ({count} registro{count === 1 ? "" : "s"})</strong>
+          <span>Fotos, pesos, medidas e anotações da linha do tempo — separado da Saúde</span>
+        </button>
+      )}
+      {count !== null && count > 0 && onOpenEvolution && (
+        <button type="button" className="health-choice wide" disabled={busy} onClick={onOpenEvolution}>
+          <strong>Ver minha evolução antes de decidir</strong>
+          <span>Abre sua linha do tempo no perfil</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -1337,7 +1489,7 @@ export function HealthSettingsSection({
               <Icon name="activity" size={18} />Abrir a Saúde
             </button>
           </div>
-          <HealthPrivacyControls onNotice={onNotice} onError={onError} onChanged={() => void load()} />
+          <HealthPrivacyControls meId={me.id} onNotice={onNotice} onError={onError} onChanged={() => void load()} />
         </>
       ) : status.state === "revoked" ? (
         <>
@@ -1350,7 +1502,7 @@ export function HealthSettingsSection({
               <Icon name="activity" size={18} />Abrir a Saúde
             </button>
           </div>
-          <HealthPrivacyControls onNotice={onNotice} onError={onError} onChanged={() => void load()} />
+          <HealthPrivacyControls meId={me.id} onNotice={onNotice} onError={onError} onChanged={() => void load()} />
         </>
       ) : (
         <>

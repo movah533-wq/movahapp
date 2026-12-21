@@ -122,28 +122,89 @@ async function decodeImage(file: File): Promise<{ source: CanvasImageSource; wid
   }
 }
 
-async function optimizePhoto(file: File, options: OptimizeOptions): Promise<OptimizeResult> {
+/**
+ * GIF animado não pode ser re-codificado (perderia a animação), mas os
+ * blocos de comentário/aplicativo — onde mora metadado — saem fora,
+ * mantendo quadros e o loop (NETSCAPE2.0). Se a leitura falhar, o
+ * arquivo original segue (GIF não carrega GPS como foto de câmera).
+ */
+async function stripGifMetadata(file: File): Promise<OptimizeResult> {
   const base: OptimizeResult = {
     file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "image",
   };
-  // GIF pode ser animado: re-codificar mataria a animação.
-  if (file.type === "image/gif") return base;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length < 14 || String.fromCharCode(...bytes.slice(0, 3)) !== "GIF") return base;
+    const packed = bytes[10];
+    let offset = 13 + (packed & 0x80 ? 3 * 2 ** ((packed & 0x07) + 1) : 0);
+    const chunks: Uint8Array[] = [bytes.slice(0, offset)];
+    const skipSubBlocks = (start: number): number => {
+      let cursor = start;
+      while (cursor < bytes.length && bytes[cursor] !== 0) cursor += bytes[cursor] + 1;
+      return cursor + 1;
+    };
+    let changed = false;
+    while (offset < bytes.length) {
+      const marker = bytes[offset];
+      if (marker === 0x3b) { // fim
+        chunks.push(bytes.slice(offset, offset + 1));
+        offset += 1;
+        break;
+      }
+      if (marker === 0x21) { // extensão
+        const label = bytes[offset + 1];
+        const end = skipSubBlocks(offset + 2);
+        const appName = label === 0xff
+          ? String.fromCharCode(...bytes.slice(offset + 3, offset + 3 + (bytes[offset + 2] ?? 0)))
+          : "";
+        // Mantém controle gráfico/texto simples e o loop; fora o resto.
+        if (label === 0xf9 || label === 0x01 || appName.startsWith("NETSCAPE")) {
+          chunks.push(bytes.slice(offset, end));
+        } else {
+          changed = true;
+        }
+        offset = end;
+        continue;
+      }
+      if (marker === 0x2c) { // quadro
+        const imagePacked = bytes[offset + 9];
+        let cursor = offset + 10
+          + (imagePacked & 0x80 ? 3 * 2 ** ((imagePacked & 0x07) + 1) : 0);
+        cursor += 1; // tamanho mínimo do código LZW
+        cursor = skipSubBlocks(cursor);
+        chunks.push(bytes.slice(offset, cursor));
+        offset = cursor;
+        continue;
+      }
+      return base; // estrutura inesperada: não arrisca corromper
+    }
+    if (!changed) return base;
+    const blob = new Blob(chunks as BlobPart[], { type: "image/gif" });
+    const cleaned = renamedFile(file, blob, "gif", "image/gif");
+    return { file: cleaned, originalSize: file.size, finalSize: cleaned.size, optimized: true, kind: "image" };
+  } catch {
+    return base;
+  }
+}
+
+async function optimizePhoto(file: File, options: OptimizeOptions): Promise<OptimizeResult> {
+  if (file.type === "image/gif") return stripGifMetadata(file);
 
   const maxDimension = options.maxDimension ?? 1600;
   const quality = options.quality ?? 0.82;
   const decoded = await decodeImage(file);
   try {
     const { width, height } = decoded;
-    if (!width || !height) return base;
-    // Já está no tamanho certo e leve: não mexe (evita perder qualidade à toa).
-    if (Math.max(width, height) <= maxDimension && file.size <= 750 * 1024) return base;
+    if (!width || !height) throw new Error("foto-invalida");
+    // Foto SEMPRE re-codifica, mesmo leve/pequena: é isso que remove
+    // EXIF/GPS e qualquer metadado da câmera antes de subir.
 
     const scale = Math.min(1, maxDimension / Math.max(width, height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     const context = canvas.getContext("2d");
-    if (!context) return base;
+    if (!context) throw new Error("foto-invalida");
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = "high";
     context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
@@ -177,7 +238,9 @@ async function optimizePhoto(file: File, options: OptimizeOptions): Promise<Opti
     }
 
     const best = candidates.sort((a, b) => a.blob.size - b.blob.size)[0];
-    if (!best || best.blob.size >= file.size) return base;
+    if (!best) throw new Error("foto-invalida");
+    // Mesmo se o re-codificado ficar um pouco maior, ele é o que sobe:
+    // privacidade (sem EXIF/GPS) vale mais que alguns KB.
     const optimizedFile = renamedFile(file, best.blob, best.extension, best.type);
     return {
       file: optimizedFile,
@@ -399,7 +462,10 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
   const base: OptimizeResult = {
     file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video",
   };
-  if (file.size < VIDEO_MIN_BYTES_TO_OPTIMIZE) return base;
+  // MOV (iPhone) sempre re-codifica pra MP4/WebM: em vários aparelhos
+  // ele simplesmente não toca. Vídeo pequeno nos outros formatos segue.
+  const isMov = file.type === "video/quicktime" || /\.mov$/i.test(file.name);
+  if (!isMov && file.size < VIDEO_MIN_BYTES_TO_OPTIMIZE) return base;
 
   let metadata: VideoMetadata;
   try {
@@ -419,7 +485,7 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
   }
   // Já está leve pro tempo que tem (bitrate baixo e até 720p): não mexe.
   const estimatedBytes = metadata.duration * ((VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) / 8) * 1.03;
-  if (estimatedBytes > file.size * 0.82 && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
+  if (!isMov && estimatedBytes > file.size * 0.82 && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
     return base;
   }
   if (options.signal?.aborted) {
@@ -428,7 +494,7 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
 
   try {
     const optimizedFile = await reencodeVideo(file, metadata, options);
-    if (optimizedFile.size >= file.size * 0.98) {
+    if (!isMov && optimizedFile.size >= file.size * 0.98) {
       return { ...base, note: "A otimização não deixou o vídeo menor; ele foi enviado no tamanho original." };
     }
     return {
@@ -451,23 +517,38 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
 }
 
 /**
- * Otimiza foto ou vídeo antes do upload. Nunca lança: em qualquer falha
- * devolve o arquivo original, pra compressão nunca impedir a publicação.
+ * Prepara foto ou vídeo antes do envio. Foto que não re-codifica NÃO
+ * sobe no original (ele pode carregar localização da câmera): lança
+ * erro claro pra pessoa escolher outra. Vídeo MOV que não converte
+ * também para aqui, em vez de publicar algo que não toca pros outros.
  */
 export async function optimizeMediaForUpload(
   file: File,
   options: OptimizeOptions = {},
 ): Promise<OptimizeResult> {
-  try {
-    if (file.type.startsWith("image/")) return await optimizePhoto(file, options);
-    if (file.type.startsWith("video/")) {
-      if (options.allowVideo === false) {
-        return { file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video" };
-      }
-      return await optimizeVideo(file, options);
+  if (file.type.startsWith("image/")) {
+    try {
+      return await optimizePhoto(file, options);
+    } catch {
+      throw new Error(
+        `Não consegui preparar a foto “${file.name}” com segurança. `
+        + "Se ela veio do iPhone (HEIC), salve como JPG e escolha de novo.",
+      );
     }
-  } catch {
-    // Original válido sempre pode subir.
+  }
+  if (file.type.startsWith("video/")) {
+    if (options.allowVideo === false) {
+      return { file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video" };
+    }
+    const result = await optimizeVideo(file, options);
+    const stillMov = result.file.type === "video/quicktime" || /\.mov$/i.test(result.file.name);
+    if (stillMov) {
+      throw new Error(
+        `Não consegui converter o vídeo “${file.name}” (MOV) neste aparelho, `
+        + "e ele não tocaria para todo mundo. Grave ou salve o vídeo como MP4 e tente de novo.",
+      );
+    }
+    return result;
   }
   return {
     file,

@@ -42,9 +42,12 @@ export async function buildMyDataExport(me: Profile): Promise<{
     return rows;
   }
 
-  const byUser = (table: string, column = "user_id") =>
+  // Ordenação estável em toda seção paginada: sem order, página
+  // pode repetir/pular linha entre uma leitura e outra.
+  const byUser = (table: string, column = "user_id", orderBy = "created_at") =>
     section(table, (from, to) =>
-      supabase.from(table).select("*").eq(column, me.id).range(from, to),
+      supabase.from(table).select("*").eq(column, me.id)
+        .order(orderBy, { ascending: true }).range(from, to),
     );
 
   const [
@@ -74,8 +77,10 @@ export async function buildMyDataExport(me: Profile): Promise<{
     notifications,
     reports,
     participations,
+    pushDevices,
+    deletedForMe,
   ] = await Promise.all([
-    byUser("user_settings"),
+    byUser("user_settings", "user_id", "user_id"),
     byUser("user_legal_consents"),
     byUser("posts", "author_id"),
     byUser("comments", "author_id"),
@@ -84,32 +89,42 @@ export async function buildMyDataExport(me: Profile): Promise<{
     byUser("saved_posts"),
     byUser("post_shares"),
     section("seguindo", (from, to) =>
-      supabase.from("follows").select("*").eq("follower_id", me.id).range(from, to)),
+      supabase.from("follows").select("*").eq("follower_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     section("seguidores", (from, to) =>
-      supabase.from("follows").select("*").eq("following_id", me.id).range(from, to)),
+      supabase.from("follows").select("*").eq("following_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     section("bloqueios_que_fiz", (from, to) =>
-      supabase.from("blocks").select("*").eq("blocker_id", me.id).range(from, to)),
+      supabase.from("blocks").select("*").eq("blocker_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     byUser("stories", "author_id"),
     section("stories_que_vi", (from, to) =>
-      supabase.from("story_views").select("*").eq("viewer_id", me.id).range(from, to)),
-    byUser("evolution_entries"),
-    byUser("health_consents"),
-    byUser("health_profiles"),
+      supabase.from("story_views").select("*").eq("viewer_id", me.id).order("created_at", { ascending: true }).range(from, to)),
+    byUser("evolution_entries", "user_id", "recorded_on"),
+    byUser("health_consents", "user_id", "user_id"),
+    byUser("health_profiles", "user_id", "user_id"),
     byUser("health_water_logs"),
     byUser("health_vacuum_sessions"),
     byUser("program_enrollments"),
-    byUser("lesson_progress"),
+    byUser("lesson_progress", "user_id", "lesson_id"),
     section("orders", (from, to) =>
-      supabase.from("orders").select(ORDER_BUYER_COLUMNS).eq("user_id", me.id).range(from, to)),
+      supabase.from("orders").select(ORDER_BUYER_COLUMNS).eq("user_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     section("payments", (from, to) =>
-      supabase.from("payments").select(PAYMENT_BUYER_COLUMNS).eq("user_id", me.id).range(from, to)),
+      supabase.from("payments").select(PAYMENT_BUYER_COLUMNS).eq("user_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     byUser("cart_items"),
     section("notifications", (from, to) =>
-      supabase.from("notifications").select("*").eq("recipient_id", me.id).range(from, to)),
+      supabase.from("notifications").select("*").eq("recipient_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     section("reports", (from, to) =>
-      supabase.from("reports").select("*").eq("reporter_id", me.id).range(from, to)),
+      supabase.from("reports").select("*").eq("reporter_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     section("conversation_participants", (from, to) =>
-      supabase.from("conversation_participants").select("*").eq("user_id", me.id).range(from, to)),
+      supabase.from("conversation_participants").select("*").eq("user_id", me.id).order("conversation_id", { ascending: true }).range(from, to)),
+    // Aparelhos com aviso ativado: sem as chaves de envio (segredo
+    // do aparelho, não serve pra portabilidade e vazaria acesso).
+    section("aparelhos_com_aviso", (from, to) =>
+      supabase.from("push_subscriptions")
+        .select("id,user_agent,created_at,updated_at")
+        .eq("user_id", me.id)
+        .order("created_at", { ascending: true }).range(from, to)),
+    section("mensagens_apagadas_so_pra_mim", (from, to) =>
+      supabase.from("message_deletions").select("*").eq("user_id", me.id)
+        .order("created_at", { ascending: true }).range(from, to)),
   ]);
 
   const postIds = (posts as Array<{ id: string }>).map((post) => post.id);
@@ -120,15 +135,15 @@ export async function buildMyDataExport(me: Profile): Promise<{
   const [postMedia, orderItems, conversations, messages] = await Promise.all([
     postIds.length
       ? section("post_media", (from, to) =>
-          supabase.from("post_media").select("*").in("post_id", postIds).range(from, to))
+          supabase.from("post_media").select("*").in("post_id", postIds).order("created_at", { ascending: true }).range(from, to))
       : Promise.resolve([] as unknown[]),
     orderIds.length
       ? section("order_items", (from, to) =>
-          supabase.from("order_items").select("*").in("order_id", orderIds).range(from, to))
+          supabase.from("order_items").select("*").in("order_id", orderIds).order("created_at", { ascending: true }).range(from, to))
       : Promise.resolve([] as unknown[]),
     conversationIds.length
       ? section("conversations", (from, to) =>
-          supabase.from("conversations").select("*").in("id", conversationIds).range(from, to))
+          supabase.from("conversations").select("*").in("id", conversationIds).order("created_at", { ascending: true }).range(from, to))
       : Promise.resolve([] as unknown[]),
     conversationIds.length
       ? section("messages", (from, to) =>
@@ -180,12 +195,14 @@ export async function buildMyDataExport(me: Profile): Promise<{
     carrinho: cart,
     notificacoes: notifications,
     denuncias_que_fiz: reports,
+    aparelhos_com_aviso_ativado: pushDevices,
+    mensagens_apagadas_so_pra_mim: deletedForMe,
     conversas: conversations,
     participantes_das_conversas: participations,
     mensagens_das_minhas_conversas: messages,
     nao_incluido: [
-      "As fotos e vídeos em si não vão neste arquivo. Baixe suas mídias pelo aplicativo enquanto a conta existir.",
-      "Senha e credenciais de login: nunca são exportadas.",
+      "As fotos e vídeos em si não vão neste arquivo — vão os registros deles (data, legenda e caminho interno), que não abrem a mídia fora da Movah. Pra guardar as mídias, baixe uma a uma pelo aplicativo enquanto a conta existir; não há download de todas de uma vez.",
+      "Senha, credenciais de login e as chaves de envio de aviso do aparelho: nunca são exportadas (os aparelhos com aviso ativado vão listados sem as chaves).",
       "Anotações internas da Movah sobre pedidos: seus pedidos e pagamentos vão completos nas seções próprias.",
       "Bloqueios que outras pessoas fizeram contra você: não são visíveis para a sua conta.",
       "Curtidas e comentários em conteúdo que hoje não está mais visível para você (apagado, privado ou de conta que bloqueou você).",

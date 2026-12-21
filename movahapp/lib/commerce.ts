@@ -16,12 +16,15 @@ export const ORDER_BUYER_COLUMNS =
   "discount_cents,total_cents,currency,shipping_address,request_code,purchase_channel," +
   "expires_at,confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason," +
   "stock_decremented_at,shipping_mode,preparation_estimate_text,delivery_estimate_text," +
-  "shipping_address_updated_at,address_correction_count,created_at,updated_at";
+  "shipping_address_updated_at,address_correction_count,shipping_agreed_at," +
+  "created_at,updated_at";
 export const PAYMENT_BUYER_COLUMNS =
   "id,user_id,order_id,program_id,provider,provider_payment_id,payment_method," +
   "pix_expires_at,status,amount_cents,currency,request_code,purchase_channel," +
   "confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason," +
-  "buyer_paid_reported_at,buyer_paid_reported_by,created_at,updated_at";
+  "buyer_paid_reported_at,buyer_paid_reported_by,sales_whatsapp_number_snapshot," +
+  "pix_recipient_name_snapshot,refunded_at,refunded_by,refund_reason," +
+  "created_at,updated_at";
 import type {
   Order,
   Payment,
@@ -55,12 +58,29 @@ export async function loadPlatformSettings(): Promise<PlatformSettings | null> {
   return (legacy.data as PlatformSettings | null) ?? null;
 }
 
+/** WhatsApp brasileiro de vendas: DDI 55 + DDD + número (12/13 dígitos). */
+export function isValidSalesWhatsapp(number: string | null | undefined): boolean {
+  return /^55[1-9][0-9]{9,10}$/.test((number ?? "").replace(/\D/g, ""));
+}
+
 export function isWhatsappSalesActive(settings: PlatformSettings | null): boolean {
   return Boolean(
     settings?.sales_whatsapp_enabled
-      && settings.sales_whatsapp_number
-      && /^[0-9]{10,15}$/.test(settings.sales_whatsapp_number),
+      && isValidSalesWhatsapp(settings.sales_whatsapp_number)
+      && settings.pix_recipient_name?.trim(),
   );
+}
+
+/** Motivo honesto de as vendas estarem pausadas (ou null se ativas). */
+export function salesInactiveReason(settings: PlatformSettings | null): string | null {
+  if (isWhatsappSalesActive(settings)) return null;
+  if (!settings?.sales_whatsapp_enabled) {
+    return "As vendas pelo WhatsApp ainda não foram ativadas pela Movah.";
+  }
+  if (!isValidSalesWhatsapp(settings.sales_whatsapp_number)) {
+    return "Vendas pausadas por segurança: o WhatsApp oficial precisa estar com DDI 55 e DDD. A Movah está corrigindo o cadastro.";
+  }
+  return "Vendas pausadas por segurança: falta cadastrar o nome do recebedor do Pix, para você conferir no banco antes de pagar. A Movah está completando o cadastro.";
 }
 
 /** Número oficial de vendas formatado para o comprador conferir. */
@@ -124,7 +144,12 @@ export function orderShippingLabel(order: Order): string {
   const mode = order.shipping_mode ?? "to_arrange";
   if (mode === "free") return "Frete grátis";
   if (mode === "fixed") return `Frete ${formatMoney(order.shipping_cents, order.currency)}`;
-  return "Frete a combinar na conversa (não incluído no total dos produtos)";
+  if (order.shipping_agreed_at) {
+    return order.shipping_cents === 0
+      ? "Frete combinado: grátis"
+      : `Frete combinado ${formatMoney(order.shipping_cents, order.currency)}`;
+  }
+  return "Frete a combinar na conversa (ainda não incluído no valor)";
 }
 
 export function programWhatsappMessage(
@@ -142,7 +167,6 @@ export function programWhatsappMessage(
     "",
     "Pode me passar a chave Pix? Depois que eu pagar, aviso em Minhas compras e aguardo a confirmação para liberar meu acesso.",
   ];
-  if (settings.pix_instructions) lines.push("", settings.pix_instructions);
   return lines.join("\n");
 }
 
@@ -175,7 +199,6 @@ export function shopWhatsappMessage(
       ? "Pode me passar a chave Pix e confirmar o frete? Depois que eu pagar, aviso em Minhas compras e aguardo a confirmação."
       : "Pode me passar a chave Pix? Depois que eu pagar, aviso em Minhas compras e aguardo a confirmação.",
   ];
-  if (settings.pix_instructions) lines.push("", settings.pix_instructions);
   return lines.join("\n");
 }
 
@@ -272,10 +295,14 @@ export async function loadLastShippingAddress(meId: string): Promise<ShippingAdd
 export interface MyPurchases {
   payments: Payment[];
   orders: Order[];
+  /** Há compras mais antigas além desta página. */
+  hasMore: boolean;
 }
 
 /** Solicitações/pedidos do próprio usuário, já expirando os vencidos. */
-export async function loadMyPurchases(meId: string): Promise<MyPurchases> {
+const PURCHASES_PAGE = 50;
+
+export async function loadMyPurchases(meId: string, offset = 0): Promise<MyPurchases> {
   const supabase = getSupabase();
   await supabase.rpc("expire_manual_pix_requests");
 
@@ -285,19 +312,22 @@ export async function loadMyPurchases(meId: string): Promise<MyPurchases> {
       .select(PAYMENT_BUYER_COLUMNS)
       .eq("user_id", meId)
       .order("created_at", { ascending: false })
-      .limit(100),
+      .range(offset, offset + PURCHASES_PAGE),
     supabase
       .from("orders")
       .select(ORDER_BUYER_COLUMNS)
       .eq("user_id", meId)
       .order("created_at", { ascending: false })
-      .limit(100),
+      .range(offset, offset + PURCHASES_PAGE),
   ]);
   throwIfError(paymentResult.error);
   throwIfError(orderResult.error);
 
-  const payments = (paymentResult.data ?? []) as unknown as Payment[];
-  const orders = (orderResult.data ?? []) as unknown as Order[];
+  const allPayments = (paymentResult.data ?? []) as unknown as Payment[];
+  const allOrders = (orderResult.data ?? []) as unknown as Order[];
+  const hasMore = allPayments.length > PURCHASES_PAGE || allOrders.length > PURCHASES_PAGE;
+  const payments = allPayments.slice(0, PURCHASES_PAGE);
+  const orders = allOrders.slice(0, PURCHASES_PAGE);
   const programIds = [...new Set(payments.map((p) => p.program_id).filter(Boolean) as string[])];
 
   const [itemsResult, programsResult, enrollmentsResult] = await Promise.all([
@@ -342,6 +372,7 @@ export async function loadMyPurchases(meId: string): Promise<MyPurchases> {
         .filter((item) => item.order_id === order.id),
       payments: payments.filter((payment) => payment.order_id === order.id),
     })),
+    hasMore,
   };
 }
 
@@ -351,8 +382,10 @@ export async function loadMyPurchases(meId: string): Promise<MyPurchases> {
  * 10 min + limpeza ao abrir Minhas compras/Admin).
  */
 export function effectivePaymentStatus(payment: Payment): Payment["status"] {
+  // Quem avisou "já paguei" aguarda conferência sem prazo: não expira.
   if (
     payment.status === "pending"
+    && !payment.buyer_paid_reported_at
     && payment.pix_expires_at
     && new Date(payment.pix_expires_at).getTime() <= Date.now()
   ) {
@@ -371,7 +404,7 @@ export function purchaseStatusLabel(payment: Payment, meId?: string): string {
     switch (status) {
       case "pending":
         return payment.buyer_paid_reported_at
-          ? "Você avisou que pagou — aguardando a Movah conferir na conta"
+          ? "Aguardando conferência do Pix (sem prazo de expiração)"
           : "Aguardando conversa/Pix no WhatsApp";
       case "approved": return "Pix confirmado pela Movah";
       case "cancelled":

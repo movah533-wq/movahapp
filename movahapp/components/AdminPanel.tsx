@@ -16,6 +16,7 @@ import {
   effectivePaymentStatus,
   formatWhatsappNumber,
   isPaymentPending,
+  isValidSalesWhatsapp,
   isWhatsappSalesActive,
   loadPlatformSettings,
   orderShippingLabel,
@@ -43,6 +44,19 @@ import type {
   TrainingProgram,
 } from "@/lib/types";
 
+function parseMoneyInputToCents(value: string): number {
+  const digits = value.replace(/\D/g, "");
+  return digits ? Number(digits) : 0;
+}
+function formatMoneyInput(value: string): string {
+  const cents = parseMoneyInputToCents(value);
+  if (!cents) return "";
+  return (cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function lessonTypeLabelAdmin(type: string): string {
+  return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo" }[type] ?? "Aula";
+}
+
 export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "programs" | "products" | "orders" | "reports" | "audit";
 
 function errorMessage(err: unknown): string {
@@ -51,7 +65,9 @@ function errorMessage(err: unknown): string {
 
 /** Admin focado por aparelho: celular (≤900px) sem Kanban/CRM largo. */
 function useIsMobileAdmin(): boolean {
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 900px)").matches,
+  );
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
     const update = () => setIsMobile(media.matches);
@@ -317,17 +333,31 @@ export default function AdminPanel({
       post: "posts",
       comment: "comments",
       story: "stories",
-      message: "messages",
     };
     const table = tableByType[report.target_type];
     if (!table) {
       onError("Este tipo de alvo não pode ser excluído por aqui. Use a aba Conteúdo, suspender perfil ou alterar o status do programa/produto.");
       return;
     }
-    if (!window.confirm("Excluir definitivamente o conteúdo denunciado?")) return;
+    if (!window.confirm(report.target_type === "message"
+      ? "Remover a mensagem denunciada para todos? Ela vira “mensagem apagada”, a mídia é removida e a ação fica auditada."
+      : "Excluir definitivamente o conteúdo denunciado?")) return;
     setBusy(true);
     try {
       const supabase = getSupabase();
+      if (report.target_type === "message") {
+        const { data: mediaPath, error } = await supabase.rpc("moderate_reported_message", {
+          target_message_id: report.target_id,
+          target_report_id: report.id,
+        });
+        if (error) throw error;
+        if (mediaPath) {
+          await supabase.storage.from("message-media").remove([mediaPath as string]);
+        }
+        onNotice("Mensagem denunciada removida e denúncia resolvida.");
+        await load();
+        return;
+      }
       let storageBucket = "";
       let storagePaths: string[] = [];
       if (report.target_type === "post") {
@@ -470,28 +500,38 @@ export default function AdminPanel({
   });
 
   function exportOrdersCsv() {
+    // Uma linha por compra: pedido da loja e seu pagamento são a
+    // mesma venda, não duas. Pedido sem pagamento entra sozinho.
+    const paidOrderIds = new Set(payments.map((payment) => payment.order_id).filter(Boolean));
+    const rows = [
+      ...payments.map((payment) => {
+        const order = payment.order_id ? orders.find((item) => item.id === payment.order_id) : undefined;
+        return [
+          payment.program_id ? "programa" : "pedido_loja",
+          payment.request_code ?? order?.request_code,
+          payment.buyer?.username ?? order?.buyer?.username,
+          payment.status,
+          order?.fulfillment_status ?? "",
+          payment.amount_cents, payment.currency, payment.created_at, payment.confirmed_at,
+        ];
+      }),
+      ...orders.filter((order) => !paidOrderIds.has(order.id)).map((order) => [
+        "pedido_loja_sem_pagamento", order.request_code, order.buyer?.username, order.status,
+        order.fulfillment_status, order.total_cents, order.currency, order.created_at, order.confirmed_at,
+      ]),
+    ];
     downloadCsv(
       `movah-pedidos-pix-${new Date().toISOString().slice(0, 10)}.csv`,
       ["tipo", "codigo", "comprador", "status", "operacao", "valor_centavos", "moeda", "criado_em", "confirmado_em"],
-      [
-        ...orders.map((order) => [
-          "pedido_loja", order.request_code, order.buyer?.username, order.status,
-          order.fulfillment_status, order.total_cents, order.currency, order.created_at, order.confirmed_at,
-        ]),
-        ...payments.map((payment) => [
-          payment.program_id ? "solicitacao_programa" : "pagamento_pedido",
-          payment.request_code, payment.buyer?.username, payment.status,
-          payment.provider, payment.amount_cents, payment.currency, payment.created_at, payment.confirmed_at,
-        ]),
-      ],
+      rows,
     );
-    onNotice(`CSV de pedidos/Pix exportado com ${orders.length + payments.length} linhas carregadas.`);
+    onNotice(`Planilha de pedidos/Pix exportada com ${rows.length} compra(s), sem duplicar pedido e pagamento.`);
   }
 
   return (
     <div className="list admin-panel-content">
       {loading && tab !== "dashboard" && tab !== "users" && tab !== "audit" && (
-        <Loading text="Carregando esta seção..." />
+        <Loading inline text="Carregando esta seção..." />
       )}
 
       {!loading && tab === "reports" && reports.length >= limits.reports && (
@@ -527,11 +567,12 @@ export default function AdminPanel({
         </div>
       )}
 
-      {isAdmin && tab === "dashboard" && !loading && isWhatsappSalesActive(salesSettings) && !salesSettings?.pix_recipient_name && (
+      {isAdmin && tab === "dashboard" && !loading && salesSettings?.sales_whatsapp_enabled && !salesSettings?.pix_recipient_name?.trim() && (
         <div className="notice" role="alert">
-          <strong>Nome do recebedor do Pix não configurado:</strong>{" "}
-          o comprador precisa ver, antes de pagar, o nome que aparece no Pix
-          (aviso anti-golpe). Cadastre em Pedidos e Pix.{" "}
+          <strong>Vendas pausadas: falta o nome do recebedor do Pix.</strong>{" "}
+          Sem esse nome cadastrado, novas solicitações não são criadas, porque o
+          comprador precisa conferir no banco quem recebe antes de pagar
+          (aviso anti-golpe). Cadastre em Pedidos e Pix para reativar.{" "}
           <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => setTab("orders")}>
             Configurar recebedor do Pix
           </button>
@@ -566,6 +607,7 @@ export default function AdminPanel({
         <AdminMobileDashboard
           payments={payments}
           reports={reports}
+          partial={payments.length >= limits.sales || reports.length >= limits.reports}
           settings={salesSettings}
           loading={loading}
           onNavigate={setTab}
@@ -737,7 +779,7 @@ export default function AdminPanel({
               >
                 Lista e configuração
               </button>
-              <button className="btn secondary small" onClick={exportOrdersCsv}>Exportar CSV</button>
+              <button className="btn secondary small" onClick={exportOrdersCsv}>Exportar planilha</button>
             </div>
             )}
           </div>
@@ -852,10 +894,11 @@ export default function AdminPanel({
  * de que conferiu o dinheiro na conta.
  */
 function AdminMobileDashboard({
-  payments, reports, settings, loading, onNavigate,
+  payments, reports, settings, loading, partial, onNavigate,
 }: {
   payments: Payment[];
   reports: ReportRow[];
+  partial?: boolean;
   settings: PlatformSettings | null;
   loading: boolean;
   onNavigate: (section: AdminSection) => void;
@@ -889,10 +932,16 @@ function AdminMobileDashboard({
   );
   const salesActive = isWhatsappSalesActive(settings);
 
-  if (loading) return <Loading text="Carregando dashboard..." />;
+  if (loading) return <Loading inline text="Carregando dashboard..." />;
 
   return (
     <div className="list admin-mobile-dashboard">
+      {partial && (
+        <div className="notice" role="status">
+          Números parciais: calculados sobre as solicitações e denúncias mais
+          recentes carregadas aqui. O total completo está no Admin no computador.
+        </div>
+      )}
       <section className="admin-mobile-stats" aria-label="Números principais">
         <div className="card admin-mobile-stat">
           <span>Usuários</span>
@@ -931,7 +980,7 @@ function AdminMobileDashboard({
           )}
           {oldPending.length > 0 && (
             <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("orders")}>
-              ⏰ {oldPending.length} Pix aguardando há mais de 24h — conferir e confirmar ou cancelar.
+              {oldPending.length} Pix aguardando há mais de 24h — conferir e confirmar ou cancelar.
             </button>
           )}
           {openReports.length > 0 && (
@@ -1353,7 +1402,7 @@ function AdminOfficialPosts({
             />
           )}
           <div className="row">
-            <button className="btn" disabled={busy}>{optimizing ? "Otimizando..." : busy ? "Salvando..." : editing ? "Salvar oficial" : "Publicar para todos"}</button>
+            <button className="btn" disabled={busy}>{optimizing ? "Preparando..." : busy ? "Salvando..." : editing ? "Salvar oficial" : "Publicar para todos"}</button>
             {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
           </div>
         </form>
@@ -1773,7 +1822,6 @@ function AdminOrders({
         payment.program?.title, order?.request_code,
         ...(order?.items ?? []).map((item) => item.product_name),
       ])) return false;
-      if (normalizedQuery) return true;
       const status = effectivePaymentStatus(payment);
       if (filter === "pending") return status === "pending";
       if (filter === "approved") return status === "approved";
@@ -1787,17 +1835,43 @@ function AdminOrders({
       if (reportedDiff !== 0) return reportedDiff;
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
     });
-  const visibleOrders = orders.filter((order) => matchesQuery([
-    order.request_code, order.buyer?.username, order.buyer?.display_name,
-    ...(order.items ?? []).map((item) => item.product_name),
-  ]));
-  const visibleAllPayments = payments.filter((payment) => matchesQuery([
-    payment.request_code, payment.provider_payment_id, payment.buyer?.username,
-    payment.buyer?.display_name, payment.program?.title,
-  ]));
+  const matchesStatusFilter = (status: string) =>
+    filter === "all"
+    || (filter === "pending" && status === "pending")
+    || (filter === "approved" && status === "approved")
+    || (filter === "closed" && ["cancelled", "expired", "rejected", "refunded"].includes(status));
+  const orderFilterStatus = (order: Order) =>
+    order.status === "pending_payment" ? "pending"
+    : ["paid", "processing", "shipped", "delivered"].includes(order.status) ? "approved"
+    : "closed";
+  const visibleOrders = orders.filter((order) =>
+    matchesStatusFilter(orderFilterStatus(order))
+    && matchesQuery([
+      order.request_code, order.buyer?.username, order.buyer?.display_name,
+      ...(order.items ?? []).map((item) => item.product_name),
+    ]));
+  const visibleAllPayments = payments.filter((payment) =>
+    matchesStatusFilter(effectivePaymentStatus(payment))
+    && matchesQuery([
+      payment.request_code, payment.provider_payment_id, payment.buyer?.username,
+      payment.buyer?.display_name, payment.program?.title,
+    ]));
 
   async function saveSettings(event: FormEvent) {
     event.preventDefault();
+    const digits = settingsForm.number.replace(/\D/g, "");
+    if (digits && !isValidSalesWhatsapp(digits)) {
+      onError("Confira o WhatsApp de vendas: precisa ser brasileiro com DDI 55 + DDD + número (12 ou 13 dígitos, ex.: 55 11 99999-9999).");
+      return;
+    }
+    if (settingsForm.enabled && !digits) {
+      onError("Cadastre o número de WhatsApp (55 + DDD + número) antes de ativar as vendas.");
+      return;
+    }
+    if (settingsForm.enabled && !settingsForm.pixRecipientName.trim()) {
+      onError("Cadastre o nome do recebedor do Pix antes de ativar as vendas: o comprador confere esse nome no banco antes de pagar.");
+      return;
+    }
     setBusy(true);
     try {
       const { error } = await getSupabase().rpc("update_platform_commerce_settings", {
@@ -1807,9 +1881,7 @@ function AdminOrders({
         next_enabled: settingsForm.enabled,
         next_pix_recipient_name: settingsForm.pixRecipientName,
         next_shipping_mode: settingsForm.shippingMode,
-        next_shipping_fixed_cents: Math.round(
-          Number(settingsForm.shippingFixed.replace(".", "").replace(",", ".") || 0) * 100,
-        ),
+        next_shipping_fixed_cents: parseMoneyInputToCents(settingsForm.shippingFixed),
         next_preparation_estimate_text: settingsForm.preparationEstimate,
         next_delivery_estimate_text: settingsForm.deliveryEstimate,
         next_max_pending_requests: Number(settingsForm.maxPendingRequests) || 3,
@@ -1851,7 +1923,106 @@ function AdminOrders({
     }
   }
 
+  async function setOrderShipping(order: Order, shippingCents: number): Promise<boolean> {
+    const { error } = await getSupabase().rpc("admin_set_order_shipping", {
+      target_order_id: order.id,
+      shipping_cents_input: shippingCents,
+    });
+    if (error) throw error;
+    return true;
+  }
+
+  async function promptAndSetShipping(order: Order): Promise<boolean> {
+    const raw = window.prompt(
+      `Frete combinado do pedido ${order.request_code ?? ""} (R$).\n\n` +
+      "Registre o valor fechado na conversa antes de confirmar o Pix " +
+      "(0 se combinou frete grátis). O comprador é avisado e o total final congela.",
+      order.shipping_agreed_at ? String(order.shipping_cents / 100).replace(".", ",") : "",
+    );
+    if (raw === null) return false;
+    const value = Number(raw.replace(/[^0-9,.-]/g, "").replace(".", "").replace(",", "."));
+    if (!Number.isFinite(value) || value < 0) {
+      onError("Informe o frete combinado em reais (ex.: 19,90 ou 0).");
+      return false;
+    }
+    setBusy(true);
+    try {
+      await setOrderShipping(order, Math.round(value * 100));
+      onNotice(`Frete combinado registrado para ${order.request_code ?? "o pedido"} e comprador avisado.`);
+      await reload();
+      return true;
+    } catch (err) {
+      onError(errorMessage(err));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refundManualPix(payment: Payment) {
+    const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+    const reason = window.prompt(
+      `Motivo do reembolso de ${formatMoney(payment.amount_cents, payment.currency)} ` +
+      `(${payment.request_code ?? ""}). Obrigatório: fica auditado e aparece para o comprador.`,
+      "",
+    );
+    if (reason === null) return;
+    if (reason.trim().length < 3) {
+      onError("Informe o motivo do reembolso.");
+      return;
+    }
+    let restock = true;
+    if (order && ["shipped", "delivered"].includes(order.fulfillment_status ?? "")) {
+      restock = window.confirm(
+        "O produto já voltou para o estoque?\n\nOK = já voltou, repõe o estoque. " +
+        "Cancelar = ainda não voltou, reembolsa sem repor estoque.",
+      );
+    }
+    if (!window.confirm(
+      `Registrar reembolso de ${formatMoney(payment.amount_cents, payment.currency)} ` +
+      `(${payment.request_code ?? ""})?\n\n` +
+      (payment.program_id
+        ? "O acesso do comprador ao programa é encerrado. "
+        : restock
+          ? "O estoque dos itens é reposto. "
+          : "O estoque não é reposto. ") +
+      "Faça a devolução do Pix na sua conta e guarde o comprovante.",
+    )) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("admin_refund_manual_pix", {
+        target_payment_id: payment.id,
+        refund_reason_input: reason.trim(),
+        restock_input: restock,
+      });
+      if (error) throw error;
+      const result = data as { already_refunded?: boolean };
+      onNotice(result.already_refunded
+        ? `Solicitação ${payment.request_code ?? ""} já estava reembolsada.`
+        : `Reembolso de ${payment.request_code ?? ""} registrado e comprador notificado.`);
+      setSelected(null);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirmManualPix(payment: Payment) {
+    const pendingOrder = payment.order_id ? orderById.get(payment.order_id) : undefined;
+    if (
+      pendingOrder
+      && pendingOrder.status === "pending_payment"
+      && (pendingOrder.shipping_mode ?? "to_arrange") === "to_arrange"
+      && !pendingOrder.shipping_agreed_at
+    ) {
+      const registered = await promptAndSetShipping(pendingOrder);
+      if (!registered) return;
+      // reload() já atualizou a lista; o valor confirmado é o total novo.
+      onNotice("Frete registrado. Confira o total final na lista e confirme o Pix.");
+      return;
+    }
     const target = payment.program
       ? `o programa "${payment.program.title}"`
       : `o pedido ${payment.request_code}`;
@@ -1889,18 +2060,34 @@ function AdminOrders({
   }
 
   async function cancelManualPix(payment: Payment) {
+    const reported = Boolean(payment.buyer_paid_reported_at);
+    if (reported && !window.confirm(
+      `O comprador avisou que já pagou ${formatMoney(payment.amount_cents, payment.currency)} ` +
+      `(${payment.request_code ?? ""}).\n\n` +
+      "Só cancele se a devolução do Pix já foi tratada com ele. " +
+      "Se o dinheiro caiu e a compra vale, confirme em vez de cancelar.\n\n" +
+      "A devolução já foi tratada?",
+    )) return;
     const reason = window.prompt(
-      `Motivo do cancelamento da solicitação ${payment.request_code} (opcional). ` +
-      "Ele aparece para o usuário na notificação e em Minhas compras.",
+      reported
+        ? `Motivo do cancelamento de ${payment.request_code} (obrigatório), ` +
+          "registrando como a devolução foi tratada. Aparece para o usuário."
+        : `Motivo do cancelamento da solicitação ${payment.request_code} (opcional). ` +
+          "Ele aparece para o usuário na notificação e em Minhas compras.",
       "",
     );
     if (reason === null) return;
+    if (reported && !reason.trim()) {
+      onError("Registre o motivo, incluindo como a devolução foi tratada.");
+      return;
+    }
     if (!window.confirm(`Cancelar a solicitação ${payment.request_code}? O usuário precisará fazer uma nova se quiser comprar.`)) return;
     setBusy(true);
     try {
       const { data, error } = await getSupabase().rpc("admin_cancel_manual_pix", {
         target_payment_id: payment.id,
         cancellation_reason_input: reason.trim() || null,
+        refund_handled_input: reported,
       });
       if (error) throw error;
       const result = data as { expired?: boolean };
@@ -2013,6 +2200,13 @@ function AdminOrders({
                 Confirme somente após conferir
                 o Pix de {formatMoney(selected.total_cents, selected.currency)} na sua conta.
                 <div className="row" style={{ marginTop: ".75rem", flexWrap: "wrap" }}>
+                  {(selected.shipping_mode ?? "to_arrange") === "to_arrange" && !selectedPayment.buyer_paid_reported_at && (
+                    <button className="btn secondary small" disabled={busy} onClick={() => void promptAndSetShipping(selected)}>
+                      {selected.shipping_agreed_at
+                        ? `Frete combinado: ${formatMoney(selected.shipping_cents, selected.currency)} (alterar)`
+                        : "Registrar frete combinado"}
+                    </button>
+                  )}
                   <button className="btn small" disabled={busy} onClick={() => void confirmManualPix(selectedPayment)}>
                     Conferi o Pix, confirmar pedido
                   </button>
@@ -2020,6 +2214,12 @@ function AdminOrders({
                     Cancelar solicitação
                   </button>
                 </div>
+                {(selected.shipping_mode ?? "to_arrange") === "to_arrange" && !selected.shipping_agreed_at && (
+                  <p className="muted small" style={{ marginBottom: 0 }}>
+                    Valor atual é só dos produtos, <strong>sem frete</strong>. Registre o
+                    frete combinado na conversa antes de confirmar.
+                  </p>
+                )}
               </div>
             )}
 
@@ -2097,6 +2297,11 @@ function AdminOrders({
                       </div>
                     </div>
                     <strong>{formatMoney(payment.amount_cents, payment.currency)}</strong>
+                    {payment.status === "approved" && payment.provider === "manual_whatsapp" && (
+                      <button className="btn danger small" disabled={busy} onClick={() => void refundManualPix(payment)}>
+                        Reembolsar
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -2157,8 +2362,9 @@ function AdminOrders({
       <div className="list">
         {!isWhatsappSalesActive(settings) && (
           <div className="notice">
-            As vendas pelo WhatsApp ainda não estão ativadas. Cadastre seu número
-            do WhatsApp Business em Pedidos e Pix para novos cards entrarem no funil.
+            {settings?.sales_whatsapp_enabled && !settings?.pix_recipient_name?.trim()
+              ? "Vendas pausadas: falta cadastrar o nome do recebedor do Pix em Pedidos e Pix. Solicitações pendentes continuam no funil."
+              : "As vendas pelo WhatsApp ainda não estão ativadas. Cadastre seu número do WhatsApp Business (55 + DDD) e o recebedor do Pix em Pedidos e Pix para novos cards entrarem no funil."}
             <div className="row" style={{ marginTop: ".75rem" }}>
               <button type="button" className="btn small" onClick={() => onNavigate("orders")}>
                 Configurar WhatsApp de vendas
@@ -2174,6 +2380,7 @@ function AdminOrders({
           busy={busy}
           onConfirm={confirmManualPix}
           onCancel={cancelManualPix}
+          onRefund={refundManualPix}
           onOpenOrder={openOrder}
           onMoveFulfillment={moveFulfillment}
           onError={onError}
@@ -2199,13 +2406,18 @@ function AdminOrders({
         )}
         <form className="form" onSubmit={saveSettings}>
           <div className="form-row">
-            <label>Número de WhatsApp de vendas (com DDI e DDD)
+            <label>Número de WhatsApp de vendas (DDI 55 + DDD + número)
               <input
                 inputMode="tel"
                 value={settingsForm.number}
                 onChange={(e) => setSettingsForm({ ...settingsForm, number: e.target.value })}
                 placeholder="Ex.: 55 11 99999-9999"
               />
+              <span className="muted small">
+                {isValidSalesWhatsapp(settingsForm.number)
+                  ? <>Número válido: <strong>{formatWhatsappNumber(settingsForm.number)}</strong></>
+                  : "Precisa ter 12 ou 13 dígitos começando com 55 (DDI) + DDD."}
+              </span>
             </label>
             <label>Nome exibido nas mensagens
               <input
@@ -2229,7 +2441,8 @@ function AdminOrders({
               {settings?.sales_whatsapp_number
                 ? `(${formatWhatsappNumber(settings.sales_whatsapp_number)}) `
                 : ""}
-              antes de pagar, com aviso anti-golpe. Sem este nome, o dashboard alerta.
+              antes de pagar, com aviso anti-golpe.{" "}
+              <strong>Sem este nome as vendas não ativam</strong> (novas solicitações ficam pausadas).
             </span>
           </label>
           <div className="form-row">
@@ -2245,11 +2458,11 @@ function AdminOrders({
             </label>
             <label>Valor do frete fixo (R$)
               <input
-                inputMode="decimal"
+                inputMode="numeric"
                 disabled={settingsForm.shippingMode !== "fixed"}
                 value={settingsForm.shippingFixed}
-                onChange={(e) => setSettingsForm({ ...settingsForm, shippingFixed: e.target.value })}
                 placeholder="Ex.: 19,90"
+                onChange={(e) => setSettingsForm({ ...settingsForm, shippingFixed: formatMoneyInput(e.target.value) })}
               />
             </label>
           </div>
@@ -2423,9 +2636,17 @@ function AdminOrders({
                     {payment.program ? ` · Programa: ${payment.program.title}` : ""}
                     {order ? ` · Loja: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}` : ""}
                     {" · "}{formatDate(payment.created_at)}
-                    {isPaymentPending(payment) && payment.pix_expires_at
-                      ? ` · expira ${formatDate(payment.pix_expires_at)}`
+                    {isPaymentPending(payment) && payment.buyer_paid_reported_at
+                      ? " · aguardando conferência, sem expiração"
+                      : isPaymentPending(payment) && payment.pix_expires_at
+                        ? ` · expira ${formatDate(payment.pix_expires_at)}`
+                        : ""}
+                    {order && (order.shipping_mode ?? "to_arrange") === "to_arrange"
+                      ? order.shipping_agreed_at
+                        ? ` · frete combinado ${formatMoney(order.shipping_cents, order.currency)}`
+                        : " · valor sem frete (a combinar)"
                       : ""}
+                    {payment.refund_reason ? ` · reembolso: ${payment.refund_reason}` : ""}
                     {payment.buyer_paid_reported_at
                       ? ` · avisou que pagou ${formatDate(payment.buyer_paid_reported_at)}`
                       : ""}
@@ -2442,6 +2663,11 @@ function AdminOrders({
                   )}
                   {isPaymentPending(payment) && (
                     <>
+                      {order && (order.shipping_mode ?? "to_arrange") === "to_arrange" && !payment.buyer_paid_reported_at && (
+                        <button className="btn secondary small" disabled={busy} onClick={() => void promptAndSetShipping(order)}>
+                          {order.shipping_agreed_at ? "Alterar frete" : "Registrar frete"}
+                        </button>
+                      )}
                       <button className="btn small" disabled={busy} onClick={() => void confirmManualPix(payment)}>
                         Conferi o Pix, confirmar
                       </button>
@@ -2449,6 +2675,11 @@ function AdminOrders({
                         Cancelar
                       </button>
                     </>
+                  )}
+                  {payment.status === "approved" && (
+                    <button className="btn danger small" disabled={busy} onClick={() => void refundManualPix(payment)}>
+                      Reembolsar / revogar
+                    </button>
                   )}
                 </div>
               </div>
@@ -2597,7 +2828,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
   }
 
   async function remove(program: TrainingProgram) {
-    if (!window.confirm(`Excluir definitivamente o programa "${program.title}", módulos e aulas?`)) return;
+    if (!window.confirm(`Excluir definitivamente o programa "${program.title}", módulos e aulas? Se já teve matrícula ou solicitação, a exclusão é bloqueada: arquive em vez disso (quem comprou mantém o acesso).`)) return;
     try {
       const { error } = await getSupabase().from("training_programs").delete().eq("id", program.id);
       if (error) throw error;
@@ -3028,7 +3259,7 @@ function AdminProgramContent({
                   <span className="grow">
                     <strong>{item.title}</strong>
                     <span className="muted small" style={{ display: "block" }}>
-                      {item.lesson_type}{item.is_preview ? " · prévia gratuita" : ""}
+                      {lessonTypeLabelAdmin(item.lesson_type)}{item.is_preview ? " · prévia gratuita" : ""}
                     </span>
                   </span>
                   <button className="btn secondary small" disabled={busy || lessonIndex === 0} onClick={() => void moveLesson(module, item, -1)}>↑</button>
@@ -3063,7 +3294,7 @@ function AdminProgramContent({
               <label>Duração (minutos)<input type="number" min={0} step="0.5" value={lesson.duration_minutes} onChange={(e) => setLesson({ ...lesson, duration_minutes: e.target.value })} /></label>
             </div>
             <label>
-              {editingLesson && existingContent?.video_path ? "Substituir vídeo da aula" : "Vídeo da aula (Storage privado)"}
+              {editingLesson && existingContent?.video_path ? "Substituir vídeo da aula" : "Vídeo da aula"}
               <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
             </label>
             <label>Ou URL externa HTTPS do vídeo<input type="url" value={lesson.external_video_url} onChange={(e) => setLesson({ ...lesson, external_video_url: e.target.value })} placeholder="https://..." /></label>
@@ -3084,7 +3315,7 @@ function AdminProgramContent({
               />
             )}
             <div className="row">
-              <button className="btn" disabled={busy}>{optimizing ? "Otimizando vídeo..." : busy ? "Salvando aula..." : editingLesson ? "Salvar aula" : "Adicionar aula"}</button>
+              <button className="btn" disabled={busy}>{optimizing ? "Preparando vídeo..." : busy ? "Salvando aula..." : editingLesson ? "Salvar aula" : "Adicionar aula"}</button>
               {editingLesson && <button type="button" className="btn secondary" onClick={() => resetLessonForm(lesson.module_id)}>Cancelar edição</button>}
             </div>
           </form>
@@ -3281,7 +3512,7 @@ function AdminProducts({
   }
 
   async function remove(product: Product) {
-    if (!window.confirm(`Excluir definitivamente o produto "${product.name}", imagens e variações?`)) return;
+    if (!window.confirm(`Excluir definitivamente o produto "${product.name}", imagens e variações? Se já teve pedido, a exclusão é bloqueada: arquive em vez disso.`)) return;
     setBusy(true);
     try {
       const supabase = getSupabase();
@@ -3354,7 +3585,7 @@ function AdminProducts({
   }
 
   async function deleteVariant(item: ProductVariant) {
-    if (!variantProduct || !window.confirm(`Excluir a variação "${item.name}"?`)) return;
+    if (!variantProduct || !window.confirm(`Excluir a variação "${item.name}"? Se já teve pedido, a exclusão é bloqueada: desative em vez disso.`)) return;
     setBusy(true);
     try {
       const { error } = await getSupabase().from("product_variants").delete().eq("id", item.id);

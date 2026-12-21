@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import SetupNotice from "@/components/SetupNotice";
 import { PasswordField } from "@/components/ui";
-import { PASSWORD_RULE, authErrorMessage } from "@/lib/auth";
+import { PASSWORD_RULE, authErrorMessage, destinationAfterAuth, loginUrlWithNext, safeNextPath } from "@/lib/auth";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function RedefinirSenhaPage() {
@@ -24,6 +24,8 @@ export default function RedefinirSenhaPage() {
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
+  const [next] = useState(() =>
+    typeof window === "undefined" ? "/" : safeNextPath(new URLSearchParams(window.location.search).get("next")));
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -36,11 +38,25 @@ export default function RedefinirSenhaPage() {
         setChecking(false);
       }
     });
+    // A sessão do link do e-mail pode demorar um instante pra ser
+    // detectada: só mostra o aviso de "abra pelo link" depois de uma
+    // espera de verdade sem sessão — nada de aviso errado piscando
+    // pra quem chegou pelo link certo.
+    let settled = false;
     supabase.auth.getSession().then(({ data }) => {
-      setReady(Boolean(data.session));
-      setChecking(false);
+      if (data.session) {
+        settled = true;
+        setReady(true);
+        setChecking(false);
+      }
     });
-    return () => subscription.subscription.unsubscribe();
+    const timer = window.setTimeout(() => {
+      if (!settled) setChecking(false);
+    }, 3000);
+    return () => {
+      window.clearTimeout(timer);
+      subscription.subscription.unsubscribe();
+    };
   }, []);
 
   if (!isSupabaseConfigured) return <SetupNotice />;
@@ -75,7 +91,7 @@ export default function RedefinirSenhaPage() {
     await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
     setLoading(false);
     setDone(true);
-    window.setTimeout(() => router.push("/#/inicio"), 900);
+    window.setTimeout(() => router.push(destinationAfterAuth(next)), 900);
   }
 
   return (
@@ -124,8 +140,8 @@ export default function RedefinirSenhaPage() {
           </>
         )}
         <p className="muted">
-          <Link href="/recuperar-senha">Solicitar novo link</Link> ·{" "}
-          <Link href="/login">Voltar para o login</Link>
+          <Link href={next === "/" ? "/recuperar-senha" : `/recuperar-senha?next=${encodeURIComponent(next)}`}>Solicitar novo link</Link> ·{" "}
+          <Link href={loginUrlWithNext(next)}>Voltar para o login</Link>
         </p>
       </section>
     </main>
