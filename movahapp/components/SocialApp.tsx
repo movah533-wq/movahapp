@@ -6215,6 +6215,32 @@ function MessagesView({
   const groupSeqRef = useRef(0);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // No celular, o teclado nem sempre encolhe o 100dvh da conversa
+  // fixa: sem acompanhar a área visível de verdade, o campo de
+  // mensagem e os botões ficam cortados atrás do teclado.
+  const [chatViewport, setChatViewport] = useState<{ height: number; offsetTop: number } | null>(null);
+  useEffect(() => {
+    if (!mobileChatOpen || window.innerWidth > 760) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      setChatViewport({ height: viewport.height, offsetTop: viewport.offsetTop });
+      if (nearBottomRef.current) {
+        window.requestAnimationFrame(() => {
+          const container = messagesRef.current;
+          if (container) container.scrollTop = container.scrollHeight;
+        });
+      }
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, [mobileChatOpen]);
   const mobileChatOpenRef = useRef(mobileChatOpen);
   const activeRef = useRef(active);
   useEffect(() => { activeRef.current = active; }, [active]);
@@ -6596,6 +6622,7 @@ function MessagesView({
     if (forceScrollRef.current || nearBottomRef.current) {
       container.scrollTop = container.scrollHeight;
       forceScrollRef.current = false;
+      // eslint-disable-next-line react-hooks/immutability -- ref de posição de rolagem, fora do render
       nearBottomRef.current = true;
     }
   }, [messages, selectedId, mobileChatOpen]);
@@ -6628,6 +6655,12 @@ function MessagesView({
       || (conversation.participants ?? []).some((profile) => profile.username.toLowerCase().includes(term.replace(/^@/, "")))
       || messagePreview(conversation, me.id).toLowerCase().includes(term);
   });
+  // "Pra conversar" só existe com pessoa de verdade: quem já tem
+  // conversa aberta sai da lista, e se não sobrar ninguém a seção
+  // some inteira (nada de título solto sem conteúdo).
+  const visibleSuggestions = chatSuggestions.filter((profile) => !conversations.some((conversation) =>
+    conversation.type === "direct"
+    && (conversation.participants ?? []).some((participant) => participant.id === profile.id)));
 
   async function selectConversation(id: string) {
     // Guarda a conversa atual (inclusive pendente/falha) no cache
@@ -6655,6 +6688,7 @@ function MessagesView({
       );
     }
     forceScrollRef.current = true;
+    // eslint-disable-next-line react-hooks/immutability -- ref de posição de rolagem, fora do render
     nearBottomRef.current = true;
     setLoadingChat(true);
     setLocalError("");
@@ -6925,6 +6959,7 @@ function MessagesView({
     });
     // Aparece na hora (otimista) e o rascunho desta conversa limpa.
     forceScrollRef.current = true;
+    // eslint-disable-next-line react-hooks/immutability -- ref de posição de rolagem, fora do render
     nearBottomRef.current = true;
     setMessages((current) => [...current, {
       id: `temp-${clientId}`,
@@ -7321,19 +7356,47 @@ function MessagesView({
     <section className={`card messages-layout ${mobileChatOpen ? "chat-open" : ""}`} aria-label="Mensagens">
       <div className="conversation-list">
         <div className="messages-list-head">
-          <strong className="messages-username">@{me.username}</strong>
-          <IconButton icon="edit" label="Nova conversa em grupo" onClick={() => setShowGroup(true)} />
+          <h1 className="messages-title">Mensagens</h1>
+          <div className="messages-head-actions">
+            <button
+              type="button"
+              className="messages-head-btn"
+              onClick={() => searchInputRef.current?.focus()}
+            >
+              <Icon name="message" size={19} />
+              <span>Nova conversa</span>
+            </button>
+            <button
+              type="button"
+              className="messages-head-btn"
+              onClick={() => setShowGroup(true)}
+            >
+              <Icon name="users" size={19} />
+              <span>Novo grupo</span>
+            </button>
+          </div>
         </div>
-        <h1 className="messages-title">Mensagens</h1>
         <label className="messages-search">
           <Icon name="search" size={19} />
-          <span className="sr-only">Buscar conversa</span>
+          <span className="sr-only">Buscar conversa ou pessoa</span>
           <input
+            ref={searchInputRef}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Buscar conversa ou pessoa"
             type="search"
+            enterKeyHint="search"
           />
+          {search && (
+            <button
+              type="button"
+              className="messages-search-clear"
+              aria-label="Limpar busca"
+              onClick={() => { setSearch(""); searchInputRef.current?.focus(); }}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          )}
         </label>
 
         {localError && (
@@ -7347,12 +7410,34 @@ function MessagesView({
         )}
 
         <div className="conversation-items">
+          {!search.trim() && visibleSuggestions.length > 0 && (
+            <div className="messages-people">
+              <p className="messages-section-label">Pessoas pra conversar</p>
+              <div className="messages-people-row">
+                {visibleSuggestions.map((profile) => (
+                  <button
+                    type="button"
+                    key={profile.id}
+                    className="messages-person"
+                    onClick={() => void startDirectConversation(profile)}
+                    aria-label={`Conversar com ${profile.display_name}, @${profile.username}`}
+                  >
+                    <span className="conversation-avatar"><Avatar profile={profile} size={58} /></span>
+                    <span className="messages-person-name">{profile.display_name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {loadingList && conversations.length === 0 && <p className="muted messages-state movah-loading-inline" role="status" aria-label="Carregando conversas"><MovahLoader small /></p>}
           {!loadingList && conversations.length === 0 && !search.trim() && (
             <div className="messages-empty">
               <strong>Nenhuma conversa ainda</strong>
-              <p>Toque numa pessoa abaixo pra começar, ou procure pelo nome ou @usuário.</p>
+              <p>Procure uma pessoa pelo nome ou @usuário na busca acima, ou toque em “Novo grupo” pra conversar com várias pessoas de uma vez.</p>
             </div>
+          )}
+          {!search.trim() && filteredConversations.length > 0 && (
+            <p className="messages-section-label">Conversas recentes</p>
           )}
           {!loadingList && search.trim() && filteredConversations.length === 0 && peopleResults.length === 0 && peopleSearched === search.trim() && (
             <p className="muted messages-state">Nenhuma pessoa encontrada para “{search.trim()}”. Confira o nome ou o @usuário.</p>
@@ -7462,38 +7547,16 @@ function MessagesView({
             </>
           )}
 
-          {!search.trim() && chatSuggestions.length > 0 && (
-            <>
-              <p className="messages-section-label">Pra conversar</p>
-              {chatSuggestions
-                .filter((profile) => !conversations.some((conversation) =>
-                  conversation.type === "direct"
-                  && (conversation.participants ?? []).some((participant) => participant.id === profile.id)))
-                .map((profile) => (
-                  <button
-                    type="button"
-                    key={profile.id}
-                    className="conversation-item"
-                    onClick={() => void startDirectConversation(profile)}
-                    aria-label={`Conversar com ${profile.display_name}, @${profile.username}`}
-                  >
-                    <span className="conversation-avatar"><Avatar profile={profile} size={64} /></span>
-                    <span className="conversation-copy">
-                      <span className="conversation-title-row"><strong>{profile.display_name}</strong></span>
-                      <span className="conversation-preview-row">
-                        <span className="conversation-preview">
-                          @{profile.username}{profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : ""}
-                        </span>
-                      </span>
-                    </span>
-                  </button>
-                ))}
-            </>
-          )}
         </div>
       </div>
 
-      <div className="chat">
+      <div
+        className="chat"
+        style={mobileChatOpen && chatViewport ? {
+          height: `${chatViewport.height}px`,
+          transform: chatViewport.offsetTop ? `translateY(${chatViewport.offsetTop}px)` : undefined,
+        } : undefined}
+      >
         <header className="chat-head">
           <button type="button" className="chat-back" onClick={closeMobileChat} aria-label="Voltar para conversas" title="Voltar"><Icon name="back" /></button>
           {selected && (selected.type === "group"
@@ -7549,6 +7612,7 @@ function MessagesView({
           onScroll={(event) => {
             const element = event.currentTarget;
             const wasNearBottom = nearBottomRef.current;
+            // eslint-disable-next-line react-hooks/immutability -- ref de posição de rolagem, fora do render
             nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 140;
             if (!wasNearBottom && nearBottomRef.current && selectedIdRef.current && isChatVisible()) {
               void markRead(selectedIdRef.current);

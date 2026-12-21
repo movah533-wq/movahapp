@@ -41,18 +41,41 @@ function videoDurationSeconds(file: File): Promise<number | null> {
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");
     const timer = window.setTimeout(() => finish(null), 8000);
+    let settled = false;
     function finish(value: number | null) {
+      if (settled) return;
+      settled = true;
       window.clearTimeout(timer);
       video.removeAttribute("src");
+      video.load();
       URL.revokeObjectURL(url);
       resolve(value);
     }
     video.preload = "metadata";
     video.muted = true;
     video.playsInline = true;
-    video.onloadedmetadata = () => finish(
-      Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null,
-    );
+    video.onloadedmetadata = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        finish(video.duration);
+        return;
+      }
+      // Vídeo gravado na câmera do app (WebM do Android) costuma vir
+      // com duração "infinita" nos metadados. Pular pro fim força o
+      // navegador a revelar a duração real — sem isso, todo vídeo
+      // gravado era recusado como "não consegui abrir".
+      const reveal = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          finish(video.duration);
+        }
+      };
+      video.ondurationchange = reveal;
+      video.ontimeupdate = reveal;
+      try {
+        video.currentTime = Number.MAX_SAFE_INTEGER;
+      } catch {
+        finish(null);
+      }
+    };
     video.onerror = () => finish(null);
     video.src = url;
   });
@@ -88,7 +111,7 @@ export async function validateMediaFiles(
       );
       continue;
     }
-    const type = file.type.toLowerCase();
+    const type = file.type.toLowerCase().split(";")[0].trim();
     const isPhoto = PHOTO_TYPES.has(type)
       || (type === "" && ["jpg", "jpeg", "png", "webp", "gif"].includes(extensionOf(file)));
     const isVideo = VIDEO_TYPES.has(type)

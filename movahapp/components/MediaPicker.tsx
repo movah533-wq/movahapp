@@ -76,6 +76,7 @@ export function CameraCapture({
   const [mode, setMode] = useState<CaptureMode>(initialMode);
   const [facingMode, setFacingMode] = useState<FacingMode>("environment");
   const [starting, setStarting] = useState(true);
+  const [slowStart, setSlowStart] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -123,6 +124,7 @@ export function CameraCapture({
   const startCamera = useCallback(async (nextFacing: FacingMode, nextMode: CaptureMode) => {
     const token = ++startTokenRef.current;
     setStarting(true);
+    setSlowStart(false);
     setError("");
     stopTracks();
     try {
@@ -157,9 +159,22 @@ export function CameraCapture({
       const videoTrack = stream.getVideoTracks()[0];
       const capabilities = videoTrack?.getCapabilities?.() as { torch?: boolean } | undefined;
       setFlashSupported(Boolean(capabilities?.torch));
+      // Outro aplicativo tomou a câmera ou o sistema a desligou:
+      // avisa com alternativa em vez de deixar a tela preta.
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (streamRef.current !== stream) return;
+          setError("A câmera foi interrompida por outro aplicativo. Toque em “Tentar de novo” ou use a galeria abaixo.");
+        };
+      }
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
+        // play() pode ficar pendurado em alguns aparelhos; a prévia
+        // aparece pelo autoplay de qualquer forma, sem travar a tela.
+        await Promise.race([
+          videoRef.current.play().catch(() => undefined),
+          new Promise((resolve) => window.setTimeout(resolve, 3000)),
+        ]);
       }
     } catch (err) {
       if (token !== startTokenRef.current) return;
@@ -197,6 +212,16 @@ export function CameraCapture({
     void startCamera(facingRef.current, modeRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Se a câmera demorar (permissão aguardando, aparelho lento), a
+  // pessoa não fica presa numa tela preta: aparecem as alternativas
+  // enquanto a abertura continua tentando por trás.
+  useEffect(() => {
+    if (!starting || error) return;
+    const timer = window.setTimeout(() => setSlowStart(true), 7000);
+    return () => window.clearTimeout(timer);
+  }, [starting, error]);
+  const showSlowStart = slowStart && starting && !error;
 
   async function changeMode(nextMode: CaptureMode) {
     if (nextMode === modeRef.current || recording) return;
@@ -491,10 +516,20 @@ export function CameraCapture({
           )}
         </header>
 
-        {error && (
+        {(error || showSlowStart) && (
           <div className="camera-error-box" role="alert">
-            <p>{error}</p>
+            <p>{error || "A câmera está demorando pra abrir. Se o aparelho pedir permissão, toque em Permitir. Você também pode usar a câmera do aparelho ou a galeria."}</p>
             <div className="camera-fallbacks">
+              {error && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={recording || starting}
+                  onClick={() => void startCamera(facingRef.current, modeRef.current)}
+                >
+                  <Icon name="refresh" size={18} />Tentar de novo
+                </button>
+              )}
               <button type="button" className="btn small" disabled={recording} onClick={() => onFallback(mode)}>
                 <Icon name="camera" size={18} />Câmera do aparelho
               </button>

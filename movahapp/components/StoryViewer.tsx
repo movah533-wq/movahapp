@@ -437,7 +437,9 @@ export default function StoryViewer({
             onPlaying={() => setMediaReady(true)}
             onTimeUpdate={(event) => {
               const video = event.currentTarget;
-              if (video.duration > 0) setProgress(video.currentTime / video.duration);
+              if (Number.isFinite(video.duration) && video.duration > 0) {
+                setProgress(Math.min(1, video.currentTime / video.duration));
+              }
             }}
             onEnded={goNext}
           />

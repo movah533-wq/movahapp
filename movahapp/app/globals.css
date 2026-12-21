@@ -6223,3 +6223,127 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 .lead-card { display: grid; gap: .4rem; }
 .lead-stage-select { display: inline-flex; align-items: center; gap: .5rem; font-weight: 750; }
 .lead-stage-select select { min-height: 44px; }
+
+/* ===== Conversa e câmera no celular: nada cortado nem sumindo =====
+   A câmera abre por cima de qualquer janela (evolução e perfil abrem
+   a câmera de dentro de um modal; com a camada abaixo do modal, ela
+   abria escondida e parecia não abrir). Só o aviso rápido fica acima. */
+.camera-layer { z-index: 450; }
+.camera-panel { height: 100%; }
+.camera-error-box {
+  max-height: calc(100dvh - 13rem - var(--safe-top) - var(--top-breath, 0px));
+  overflow-y: auto;
+  background: #140826;
+  backdrop-filter: none;
+}
+@media (max-width: 760px) {
+  /* Lista de conversas cabe entre a barra de cima e o menu de baixo,
+     sem altura mínima empurrando o fim pra trás do menu. */
+  .messages-layout {
+    height: calc(100dvh - var(--mobile-topbar-h) - var(--mobile-nav-h)
+      - var(--safe-top) - var(--top-breath, 0px) - var(--safe-bottom) - 52px);
+    min-height: 0;
+  }
+  /* Conversa aberta: tela toda acompanhando a área visível (o
+     teclado encolhe a conversa, não cobre o compositor). */
+  .messages-layout.chat-open .chat {
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .chat-head { flex: 0 0 auto; background: #0d0618; backdrop-filter: none; }
+  .chat-form {
+    flex: 0 0 auto;
+    min-width: 0;
+    background: #0d0618;
+    border-top: 1px solid var(--line);
+  }
+  .chat-composer { min-width: 0; width: 100%; }
+  .chat-composer .media-picker.composer { flex: 0 0 auto; }
+  .chat-composer textarea { flex: 1 1 auto; min-width: 0; }
+  .chat-composer .chat-send { flex: 0 0 auto; }
+  .media-picker.composer .media-picker-actions { flex-wrap: nowrap; }
+  .media-picker.composer .media-picker-action { flex: 0 0 auto; }
+  /* Prévia do anexo e erro nunca estouram a largura da conversa. */
+  .media-picker.composer .media-picker-previews { max-width: calc(100vw - 1.2rem); overflow-x: auto; }
+}
+
+/* ===== Mensagens remodelada: topo claro, busca alinhada =====
+   A lupa ficava deslocada pra fora/abaixo porque o campo herdava um
+   respiro interno antigo; agora a lupa mora dentro do campo, no meio. */
+.conversation-list { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.messages-list-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: .55rem;
+  padding: .95rem 1rem .35rem;
+}
+.messages-title { margin: 0; font-size: 1.4rem; line-height: 1.15; }
+.messages-head-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
+.messages-head-btn {
+  min-height: 42px;
+  display: inline-flex; align-items: center; gap: .42rem;
+  padding: .5rem .8rem;
+  border: 1px solid rgba(216, 180, 254, .3);
+  border-radius: 999px;
+  background: rgba(168, 85, 247, .14);
+  color: var(--text);
+  font: inherit; font-size: .86rem; font-weight: 850;
+  cursor: pointer;
+}
+.messages-head-btn:active { transform: scale(.96); }
+.messages-search {
+  position: relative; display: block;
+  margin: .45rem 1rem .65rem; padding: 0;
+}
+.messages-search .ui-icon {
+  position: absolute; left: 1rem; top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted); pointer-events: none;
+}
+.messages-search input {
+  width: 100%; min-height: 50px;
+  border-radius: 999px;
+  padding: .65rem 2.9rem .65rem 2.85rem;
+  font-size: 16px;
+}
+.messages-search-clear {
+  position: absolute; right: .45rem; top: 50%;
+  transform: translateY(-50%);
+  width: 36px; height: 36px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, .08);
+  color: var(--text); cursor: pointer; padding: 0;
+}
+.messages-search-clear .ui-icon {
+  position: static; transform: none; color: inherit;
+}
+@media (max-width: 430px) {
+  .messages-head-btn { padding-inline: .65rem; font-size: .82rem; }
+  .messages-title { font-size: 1.28rem; }
+}
+
+/* Fileira de pessoas pra conversar (só com gente real; sem nota,
+   sem bolinha de online e sem pedidos decorativos). */
+.messages-people { padding-bottom: .35rem; }
+.messages-people .messages-section-label { margin-top: .35rem; }
+.messages-people-row {
+  display: flex; gap: .9rem;
+  overflow-x: auto; overscroll-behavior-x: contain;
+  padding: .45rem 1rem .55rem;
+  scrollbar-width: none;
+}
+.messages-people-row::-webkit-scrollbar { display: none; }
+.messages-person {
+  flex: 0 0 auto; width: 72px;
+  display: grid; justify-items: center; gap: .38rem;
+  padding: 0; border: 0; background: transparent;
+  color: var(--text); font: inherit; cursor: pointer;
+}
+.messages-person:active { transform: scale(.95); }
+.messages-person .avatar { width: 58px; height: 58px; }
+.messages-person-name {
+  max-width: 72px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .78rem; font-weight: 750;
+}
