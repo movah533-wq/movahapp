@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export type IconName =
   | "heart" | "comment" | "share" | "bookmark" | "edit" | "trash" | "more"
@@ -174,7 +175,10 @@ export function ActionMenu({
   align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const [dragY, setDragY] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dragStartRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -187,20 +191,65 @@ export function ActionMenu({
 
   if (!items.length) return null;
 
+  // A folha é renderizada fora das colunas (portal no corpo da página):
+  // dentro de lista/conversa com rolagem ela era cortada nas bordas.
+  // No computador fica junto ao botão, sempre inteira dentro da tela;
+  // no celular vira folha inferior sólida.
+  function toggle() {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect && window.innerWidth > 860) {
+      const width = 272;
+      const estimatedHeight = items.length * 52 + 24;
+      const left = Math.min(
+        Math.max(8, align === "left" ? rect.left : rect.right - width),
+        window.innerWidth - width - 8,
+      );
+      const below = rect.bottom + 6;
+      if (below + estimatedHeight <= window.innerHeight - 8) {
+        setPos({ left, top: below });
+      } else {
+        setPos({ left, bottom: Math.max(8, window.innerHeight - rect.top + 6) });
+      }
+    } else {
+      setPos(null);
+    }
+    setDragY(0);
+    setOpen(true);
+  }
+
+  function onHandlePointerDown(event: ReactPointerEvent) {
+    dragStartRef.current = event.clientY;
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+  }
+  function onHandlePointerMove(event: ReactPointerEvent) {
+    if (dragStartRef.current === null) return;
+    setDragY(Math.max(0, event.clientY - dragStartRef.current));
+  }
+  function onHandlePointerUp() {
+    if (dragY > 70) setOpen(false);
+    dragStartRef.current = null;
+    setDragY(0);
+  }
+
   return (
-    <span className={`action-menu ${className}`.trim()} ref={rootRef}>
+    <span className={`action-menu ${className}`.trim()}>
       <button
         type="button"
+        ref={triggerRef}
         className="icon-action action-menu-trigger"
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         title={label}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
       >
         <Icon name="more" size={24} />
       </button>
-      {open && (
+      {open && createPortal(
         <>
           <button
             type="button"
@@ -208,8 +257,23 @@ export function ActionMenu({
             aria-label="Fechar opções"
             onClick={() => setOpen(false)}
           />
-          <span className={`action-menu-sheet align-${align}`} role="menu" aria-label={label}>
-            <span className="action-menu-handle" aria-hidden="true" />
+          <span
+            className={`action-menu-sheet align-${align}`}
+            role="menu"
+            aria-label={label}
+            style={{
+              ...(pos ? { left: pos.left, right: "auto", top: pos.top, bottom: pos.bottom } : {}),
+              ...(dragY ? { transform: `translateY(${dragY}px)`, animation: "none" } : {}),
+            }}
+          >
+            <span
+              className="action-menu-handle"
+              aria-hidden="true"
+              onPointerDown={onHandlePointerDown}
+              onPointerMove={onHandlePointerMove}
+              onPointerUp={onHandlePointerUp}
+              onPointerCancel={onHandlePointerUp}
+            />
             {items.map((item) => (
               <button
                 type="button"
@@ -223,7 +287,7 @@ export function ActionMenu({
                   item.onClick();
                 }}
               >
-                <Icon name={item.icon} size={21} />
+                <span className="action-menu-item-icon"><Icon name={item.icon} size={21} /></span>
                 <span>{item.label}</span>
                 {item.selected && <Icon name="check" size={19} className="action-menu-selected" />}
               </button>
@@ -232,7 +296,8 @@ export function ActionMenu({
               Cancelar
             </button>
           </span>
-        </>
+        </>,
+        document.body,
       )}
     </span>
   );

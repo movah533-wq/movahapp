@@ -856,7 +856,7 @@ export default function SocialApp() {
 
   return (
     <ConsentGate me={me}>
-    <div className="shell">
+    <div className={`shell ${view === "messages" ? "shell-messages" : ""}`}>
       <aside className="sidebar">
         <MovahLogo className="brand-logo" />
         {renderNavSections()}
@@ -1828,7 +1828,9 @@ function ProfileView({
   const [busy, setBusy] = useState(false);
   const [selectedPost, setSelectedPost] = useState<Post | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [followList, setFollowList] = useState<{ kind: "followers" | "following"; rows: Profile[]; hasMore: boolean } | null>(null);
+  const [followScreen, setFollowScreen] = useState<"followers" | "following" | null>(null);
+  const [followLists, setFollowLists] = useState<Partial<Record<"followers" | "following", { rows: Profile[]; hasMore: boolean }>>>({});
+  const [followSearch, setFollowSearch] = useState("");
   const [postsCursor, setPostsCursor] = useState<string | null>(null);
   const [postsHasMore, setPostsHasMore] = useState(false);
   const [savedCursor, setSavedCursor] = useState<string | null>(null);
@@ -1963,20 +1965,61 @@ function ProfileView({
     }
   }
 
-  const canViewFollowLists = isMine || !profile?.is_private || followStatus === "accepted";
+  const canViewFollowLists = !blocked && (isMine || !profile?.is_private || followStatus === "accepted");
 
-  async function openFollowList(kind: "followers" | "following") {
-    if (!profile || !canViewFollowLists) return;
+  async function loadFollowKind(kind: "followers" | "following", offset = 0) {
+    if (!profile) return;
     setFollowListBusy(true);
     try {
-      const page = await loadFollowList(profile.id, kind, me.id);
-      setFollowList({ kind, rows: page.items, hasMore: page.hasMore });
+      const page = await loadFollowList(profile.id, kind, me.id, offset);
+      setFollowLists((current) => ({
+        ...current,
+        [kind]: {
+          rows: offset
+            ? [...(current[kind]?.rows ?? []), ...page.items.filter((row) => !(current[kind]?.rows ?? []).some((item) => item.id === row.id))]
+            : page.items,
+          hasMore: page.hasMore,
+        },
+      }));
     } catch (err) {
       onError(errorMessage(err));
     } finally {
       setFollowListBusy(false);
     }
   }
+
+  // Tela cheia de verdade (fundo sólido), abre na aba tocada.
+  // Perfil privado/bloqueado: abre igual, mas explica sem vazar lista.
+  function openFollowScreen(kind: "followers" | "following") {
+    setFollowSearch("");
+    setFollowScreen(kind);
+    if (canViewFollowLists && !followLists[kind]) void loadFollowKind(kind);
+    if (!(window.history.state as { movahFollowScreen?: boolean } | null)?.movahFollowScreen) {
+      window.history.pushState(
+        { movahView: "profile", profileId, movahFollowScreen: true },
+        "",
+        `${window.location.pathname}${window.location.search}#/perfil`,
+      );
+    }
+  }
+
+  function closeFollowScreen() {
+    if ((window.history.state as { movahFollowScreen?: boolean } | null)?.movahFollowScreen) {
+      window.history.back();
+      return;
+    }
+    setFollowScreen(null);
+  }
+
+  useEffect(() => {
+    if (!followScreen) return;
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state as { movahFollowScreen?: boolean } | null;
+      if (!state?.movahFollowScreen) setFollowScreen(null);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [followScreen]);
 
   async function toggleFollowInList(target: Profile) {
     const following = target.follow_status === "accepted" || target.follow_status === "pending";
@@ -1990,12 +2033,14 @@ function ProfileView({
             status: target.is_private ? "pending" : "accepted",
           });
       if (error) throw error;
-      setFollowList((current) => current ? {
-        ...current,
-        rows: current.rows.map((row) => row.id === target.id
-          ? { ...row, follow_status: following ? null : target.is_private ? "pending" : "accepted" }
-          : row),
-      } : current);
+      setFollowLists((current) => Object.fromEntries(
+        Object.entries(current).map(([kind, list]) => [kind, list ? {
+          ...list,
+          rows: list.rows.map((row) => row.id === target.id
+            ? { ...row, follow_status: following ? null : target.is_private ? "pending" : "accepted" }
+            : row),
+        } : list]),
+      ) as typeof current);
       onNotice(following ? `Você deixou de seguir @${target.username}.` : target.is_private ? "Solicitação enviada." : `Você começou a seguir @${target.username}.`);
     } catch (err) {
       onError(errorMessage(err));
@@ -2023,18 +2068,16 @@ function ProfileView({
             <button
               type="button"
               className="stat-button"
-              disabled={!canViewFollowLists || followListBusy}
-              title={canViewFollowLists ? "Ver seguidores" : "Perfil privado: lista só para seguidores"}
-              onClick={() => void openFollowList("followers")}
+              title="Ver seguidores"
+              onClick={() => openFollowScreen("followers")}
             >
               <strong>{counts.followers}</strong>seguidores
             </button>
             <button
               type="button"
               className="stat-button"
-              disabled={!canViewFollowLists || followListBusy}
-              title={canViewFollowLists ? "Ver quem segue" : "Perfil privado: lista só para seguidores"}
-              onClick={() => void openFollowList("following")}
+              title="Ver quem segue"
+              onClick={() => openFollowScreen("following")}
             >
               <strong>{counts.following}</strong>seguindo
             </button>
@@ -2132,54 +2175,114 @@ function ProfileView({
         </div>
       )}
 
-      {followList && (
-        <Modal
-          title={followList.kind === "followers" ? "Seguidores" : "Seguindo"}
-          onClose={() => setFollowList(null)}
-        >
-          {followList.rows.length === 0 ? (
-            <p className="muted">
-              {followList.kind === "followers"
-                ? "Nenhum seguidor ainda."
-                : "Não segue ninguém ainda."}
-            </p>
-          ) : (
-            <div className="list">
-              {followList.rows.map((row) => (
-                <div className="list-item" key={row.id}>
-                  <Avatar profile={row} />
-                  <button
-                    className="grow"
-                    style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }}
-                    onClick={() => { setFollowList(null); onOpenProfile(row.id); }}
-                  >
-                    <strong>@{row.username}</strong>
-                    <span className="muted small" style={{ display: "block" }}>{row.display_name}</span>
-                  </button>
-                  {row.id !== me.id && (
+      {followScreen && (
+        <section className="follow-screen" aria-label={followScreen === "followers" ? "Seguidores" : "Seguindo"}>
+          <div className="follow-screen-head">
+            <IconButton icon="back" label="Voltar ao perfil" onClick={closeFollowScreen} />
+            <div className="grow">
+              <h2>@{profile.username}</h2>
+              <span className="muted">{profile.display_name}</span>
+            </div>
+          </div>
+          <div className="follow-screen-tabs" role="tablist" aria-label="Seguidores e seguindo">
+            <button
+              type="button" role="tab" aria-selected={followScreen === "followers"}
+              className={followScreen === "followers" ? "active" : ""}
+              onClick={() => { setFollowScreen("followers"); if (canViewFollowLists && !followLists.followers) void loadFollowKind("followers"); }}
+            >
+              Seguidores · {counts.followers}
+            </button>
+            <button
+              type="button" role="tab" aria-selected={followScreen === "following"}
+              className={followScreen === "following" ? "active" : ""}
+              onClick={() => { setFollowScreen("following"); if (canViewFollowLists && !followLists.following) void loadFollowKind("following"); }}
+            >
+              Seguindo · {counts.following}
+            </button>
+          </div>
+          {canViewFollowLists && (
+            <div className="follow-screen-search">
+              <label className="sr-only" htmlFor="movah-follow-search">Buscar pessoa</label>
+              <input
+                id="movah-follow-search"
+                type="search"
+                placeholder="Buscar por nome ou @usuário"
+                value={followSearch}
+                onChange={(event) => setFollowSearch(event.target.value)}
+              />
+            </div>
+          )}
+          <div className="follow-screen-body">
+            {!canViewFollowLists ? (
+              <div className="follow-screen-note">
+                <strong>{blocked ? "Perfil bloqueado" : "Perfil privado"}</strong>
+                <p className="muted">
+                  {blocked
+                    ? "Você bloqueou este perfil, então a lista de seguidores e de quem ele segue fica escondida."
+                    : "A lista de seguidores e de quem este perfil segue só aparece para quem já foi aceito como seguidor."}
+                </p>
+              </div>
+            ) : (() => {
+              const list = followLists[followScreen];
+              const term = followSearch.trim().toLowerCase().replace(/^@/, "");
+              const rows = (list?.rows ?? []).filter((row) => !term
+                || row.username.toLowerCase().includes(term)
+                || row.display_name.toLowerCase().includes(term));
+              if (!list && followListBusy) return <Loading text="Carregando pessoas..." />;
+              if (!rows.length) {
+                return (
+                  <div className="follow-screen-note">
+                    <strong>{term ? "Ninguém com esse nome aqui" : followScreen === "followers" ? "Nenhum seguidor ainda" : "Não segue ninguém ainda"}</strong>
+                    <p className="muted">{term ? "Confira a escrita ou limpe a busca para ver todo mundo." : "Quando houver pessoas, elas aparecem nesta lista."}</p>
+                  </div>
+                );
+              }
+              return (
+                <div className="list">
+                  {rows.map((row) => (
+                    <div className="follow-row" key={row.id}>
+                      <button
+                        type="button"
+                        className="follow-row-main"
+                        onClick={() => { setFollowScreen(null); onOpenProfile(row.id); }}
+                      >
+                        <Avatar profile={row} />
+                        <span className="follow-row-names">
+                          <strong>{row.display_name}</strong>
+                          <span className="muted">@{row.username}{row.id === me.id ? " · você" : ""}</span>
+                        </span>
+                      </button>
+                      {row.id !== me.id && (
+                        <>
+                          <IconButton
+                            icon="message"
+                            label={`Enviar mensagem para @${row.username}`}
+                            onClick={() => { setFollowScreen(null); void onMessage(row.id); }}
+                          />
+                          <button
+                            type="button"
+                            className={`btn small ${row.follow_status ? "secondary" : ""}`}
+                            onClick={() => void toggleFollowInList(row)}
+                          >
+                            {row.follow_status === "accepted" ? "Seguindo" : row.follow_status === "pending" ? "Solicitado" : row.is_private ? "Solicitar" : "Seguir"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                  {list?.hasMore && (
                     <button
-                      type="button"
-                      className={`btn small ${row.follow_status ? "secondary" : ""}`}
-                      onClick={() => void toggleFollowInList(row)}
+                      type="button" className="btn secondary" disabled={followListBusy}
+                      onClick={() => void loadFollowKind(followScreen, list.rows.length)}
                     >
-                      {row.follow_status === "accepted" ? "Seguindo" : row.follow_status === "pending" ? "Solicitado" : row.is_private ? "Solicitar" : "Seguir"}
+                      {followListBusy ? "Carregando..." : "Carregar mais pessoas"}
                     </button>
                   )}
                 </div>
-              ))}
-              {followList.hasMore && (
-                <button type="button" className="btn secondary" disabled={followListBusy} onClick={async () => {
-                  if (!profile) return;
-                  setFollowListBusy(true);
-                  try {
-                    const page = await loadFollowList(profile.id, followList.kind, me.id, followList.rows.length);
-                    setFollowList((current) => current ? { ...current, rows: [...current.rows, ...page.items.filter((row) => !current.rows.some((item) => item.id === row.id))], hasMore: page.hasMore } : current);
-                  } catch (err) { onError(errorMessage(err)); } finally { setFollowListBusy(false); }
-                }}>{followListBusy ? "Carregando..." : "Carregar mais pessoas"}</button>
-              )}
-            </div>
-          )}
-        </Modal>
+              );
+            })()}
+          </div>
+        </section>
       )}
 
       {selectedPost && (
@@ -4094,6 +4197,45 @@ function MessagesView({
     void onUnreadChanged();
   }, [me.id, onUnreadChanged]);
 
+  // Conversa "vista" de verdade: aberta na tela E app na frente.
+  // App em segundo plano/aba escondida não marca como lida.
+  const isChatVisible = useCallback(() => (
+    (mobileChatOpenRef.current || window.innerWidth > 760)
+    && document.visibilityState === "visible"
+    && document.hasFocus()
+  ), []);
+
+  // Mensagem chegando com a conversa aberta: marca lida com um
+  // respiro curto pra juntar rajadas num envio só, sem responder.
+  const markReadTimerRef = useRef<number | null>(null);
+  const scheduleMarkRead = useCallback((conversationId: string) => {
+    if (markReadTimerRef.current) window.clearTimeout(markReadTimerRef.current);
+    markReadTimerRef.current = window.setTimeout(() => {
+      markReadTimerRef.current = null;
+      if (selectedIdRef.current === conversationId && isChatVisible()) {
+        void markRead(conversationId);
+      }
+    }, 400);
+  }, [isChatVisible, markRead]);
+
+  useEffect(() => () => {
+    if (markReadTimerRef.current) window.clearTimeout(markReadTimerRef.current);
+  }, []);
+
+  // Voltou pra frente com a conversa aberta: marca lida na hora.
+  useEffect(() => {
+    const onVisible = () => {
+      const conversationId = selectedIdRef.current;
+      if (conversationId && isChatVisible()) void markRead(conversationId);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [isChatVisible, markRead]);
+
   const loadSelectedMessages = useCallback(async (conversationId: string, markReadFlag = true) => {
     if (!conversationId) {
       setMessages([]);
@@ -4173,7 +4315,8 @@ function MessagesView({
           selectedIdRef.current = initial;
           setSelectedId(initial);
           setLoadingChat(true);
-          const shouldMarkRead = mobileChatOpenRef.current || window.innerWidth > 760;
+          const shouldMarkRead = (mobileChatOpenRef.current || window.innerWidth > 760)
+            && document.visibilityState === "visible" && document.hasFocus();
           await loadSelectedMessages(initial, shouldMarkRead);
         }
       } catch (err) {
@@ -4227,17 +4370,41 @@ function MessagesView({
               if (cached) chatCacheRef.current.set(incoming.conversation_id, { ...cached, messages: next });
               return next;
             });
-            const shouldMarkRead = mobileChatOpenRef.current || window.innerWidth > 760;
-            if (shouldMarkRead && incoming.sender_id !== me.id) void markRead(incoming.conversation_id);
+            // Conversa aberta e app na frente: já nasce lida pro
+            // outro lado, sem precisar responder.
+            if (isChatVisible() && incoming.sender_id !== me.id) scheduleMarkRead(incoming.conversation_id);
           })();
         }
       })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversation_participants" }, () => {
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversation_participants" }, (payload) => {
+        // Leitura do outro lado em tempo real: aplica direto na
+        // conversa, os dois checks ficam azuis sem sair e voltar.
+        const row = payload.new as { conversation_id?: string; user_id?: string; last_read_at?: string | null };
+        const { conversation_id: conversationId, user_id: userId, last_read_at: lastReadAt } = row;
+        if (!conversationId || !userId || !lastReadAt) {
+          void loadConversationsList().catch(() => undefined);
+          return;
+        }
+        setConversations((rows) => rows.map((conversation) => {
+          if (conversation.id !== conversationId) return conversation;
+          const current = conversation.participant_reads?.[userId];
+          if (current && new Date(current).getTime() >= new Date(lastReadAt).getTime()) return conversation;
+          return {
+            ...conversation,
+            unread_count: userId === me.id ? 0 : conversation.unread_count,
+            participant_reads: { ...(conversation.participant_reads ?? {}), [userId]: lastReadAt },
+          };
+        }));
+      })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "conversation_participants" }, () => {
+        void loadConversationsList().catch(() => undefined);
+      })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "conversation_participants" }, () => {
         void loadConversationsList().catch(() => undefined);
       })
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
-  }, [loadConversationsList, markRead, me.id]);
+  }, [loadConversationsList, isChatVisible, scheduleMarkRead, me.id]);
 
   useEffect(() => {
     const container = messagesRef.current;
@@ -4366,6 +4533,7 @@ function MessagesView({
         setSelectedId(state.conversationId);
         setMobileChatOpen(true);
         mobileChatOpenRef.current = true;
+        if (document.visibilityState === "visible" && document.hasFocus()) void markRead(state.conversationId);
       } else if (mobileChatOpenRef.current) {
         setMobileChatOpen(false);
         mobileChatOpenRef.current = false;
@@ -4374,7 +4542,7 @@ function MessagesView({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [loadConversationsList]);
+  }, [loadConversationsList, markRead]);
 
   async function deliverMessage(clientId: string, payload: PendingSend): Promise<void> {
     const supabase = getSupabase();
@@ -5531,6 +5699,15 @@ function SettingsView({
             <input type="checkbox" checked={soundsOn} onChange={(e) => { setSoundsOn(e.target.checked); setNotificationSoundsEnabled(e.target.checked); }} />
             Sons de notificação (um som para cada tipo: mensagem, curtida, comentário, seguidor)
           </label>
+          <div className="row">
+            <button
+              type="button" className="btn secondary small" disabled={!soundsOn}
+              onClick={() => { unlockNotificationSounds(); playNotificationSound("message"); }}
+            >
+              <Icon name="volume" size={17} />Ouvir o som de mensagem
+            </button>
+            <span className="muted small">O volume máximo é o volume de mídia do aparelho.</span>
+          </div>
           <PushSetup meId={me.id} onNotice={onNotice} onError={onError} />
           <div className="notice">A linha do tempo de evolução continua privada por padrão. O compartilhamento é definido registro a registro no seu perfil.</div>
           <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar configurações"}</button>

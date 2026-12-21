@@ -4404,3 +4404,135 @@ button.health-tool-card:active { transform: scale(.99); }
   .health-huge-number { font-size: 2.7rem; }
   .health-week-row { grid-template-columns: 64px 1fr auto; gap: .5rem; }
 }
+
+/* ===== Folhas e popups sólidos (sem transparência misturando) ===== */
+/* O Modal usava .card, que é translúcido: o conteúdo atrás vazava.
+   Toda folha/popup agora tem fundo opaco da Movah e contraste alto. */
+.modal {
+  background: linear-gradient(180deg, #22103d, #120722);
+  border: 1px solid rgba(216,180,254,.32);
+}
+.modal-backdrop { background: rgba(2,0,6,.78); }
+.action-menu-backdrop { background: rgba(2,0,6,.68); backdrop-filter: none; }
+.action-menu-sheet {
+  background: linear-gradient(180deg, #2a1450, #160a2e);
+  border: 1px solid rgba(216,180,254,.38);
+  box-shadow: 0 28px 80px rgba(0,0,0,.7);
+  padding: .65rem;
+}
+.action-menu-handle {
+  width: 48px; height: 5px; background: rgba(255,255,255,.45);
+  padding: .55rem 2.2rem; margin: -.2rem auto .3rem;
+  background-clip: content-box; touch-action: none; cursor: grab;
+}
+.action-menu-item {
+  min-height: 56px; font-size: 1.02rem; font-weight: 800; color: #ffffff;
+  border-radius: 16px; padding: .7rem .85rem;
+}
+.action-menu-item-icon {
+  flex: 0 0 auto; width: 38px; height: 38px; display: grid; place-items: center;
+  border-radius: 12px; background: rgba(168,85,247,.22); color: #f0abfc;
+}
+.action-menu-item.danger { color: #ffc4c4; }
+.action-menu-item.danger .action-menu-item-icon { background: rgba(255,107,107,.18); color: #ffb3b3; }
+.action-menu-cancel {
+  min-height: 52px; background: rgba(255,255,255,.12); color: #ffffff; font-size: 1rem;
+}
+.story-viewers { background: #160a2e; backdrop-filter: none; }
+.reel-comments { background: #160a2e; backdrop-filter: none; }
+@media (min-width: 861px) {
+  /* Computador: menu fixo junto ao botão (portal), inteiro na tela,
+     nunca cortado pela coluna; fundo atrás só escurece de leve. */
+  .action-menu-backdrop { background: rgba(2,0,6,.45); }
+  .action-menu-sheet {
+    position: fixed; width: 272px; max-height: calc(100dvh - 16px); overflow-y: auto;
+    padding: .5rem; border-radius: 20px;
+  }
+  .action-menu-item { min-height: 50px; }
+}
+
+/* ===== Tela de seguidores/seguindo (tela cheia, fundo sólido) ===== */
+.follow-screen {
+  position: fixed; inset: 0; z-index: 130; display: flex; flex-direction: column;
+  background: radial-gradient(circle at top left, #3b0764 0, var(--bg) 34rem), var(--bg);
+  color: var(--text);
+}
+.follow-screen-head {
+  display: flex; align-items: center; gap: .8rem;
+  padding: calc(.8rem + var(--safe-top, 0px)) 1rem .6rem;
+  max-width: 680px; width: 100%; margin-inline: auto;
+}
+.follow-screen-head h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+.follow-screen-head .muted { display: block; font-size: .88rem; }
+.follow-screen-tabs {
+  display: flex; gap: .5rem; padding: .4rem 1rem .7rem;
+  max-width: 680px; width: 100%; margin-inline: auto;
+}
+.follow-screen-tabs button {
+  flex: 1; min-height: 48px; border-radius: 999px; font-weight: 850; font-size: 1rem;
+  border: 1px solid var(--line); background: rgba(255,255,255,.06); color: var(--muted);
+}
+.follow-screen-tabs button.active {
+  color: #ffffff; border-color: transparent;
+  background: linear-gradient(135deg, #7c3aed, #d946ef 48%, #f97316);
+}
+.follow-screen-search { padding: 0 1rem .7rem; max-width: 680px; width: 100%; margin-inline: auto; }
+.follow-screen-body {
+  flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  padding: .2rem 1rem calc(1.2rem + var(--safe-bottom, 0px));
+  max-width: 680px; width: 100%; margin-inline: auto;
+}
+.follow-screen-body .list { display: grid; gap: .55rem; }
+.follow-row {
+  display: flex; align-items: center; gap: .8rem; min-width: 0;
+  padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 18px;
+  background: #1a0b30;
+}
+.follow-row-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: .8rem;
+  background: none; border: 0; color: inherit; text-align: left; padding: 0;
+}
+.follow-row-names { min-width: 0; display: grid; }
+.follow-row-names strong, .follow-row-names span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.follow-row .icon-action { flex: 0 0 auto; }
+.follow-screen-note {
+  display: grid; gap: .6rem; justify-items: start; padding: 1.2rem;
+  border: 1px solid var(--line); border-radius: 18px; background: #1a0b30;
+}
+
+/* ===== Mensagens no computador: conversa larga e confortável ===== */
+@media (min-width: 861px) {
+  /* Nas mensagens a coluna do meio deixa de ser espremida em 760px:
+     lista e sugestões cedem espaço pra conversa. */
+  .shell-messages { grid-template-columns: 248px minmax(0, 1fr) 308px; gap: 1.1rem; }
+  .shell-messages .messages-layout {
+    grid-template-columns: minmax(300px, 344px) minmax(0, 1fr);
+    height: min(880px, calc(100dvh - 2.2rem));
+  }
+  .shell-messages .chat-messages { padding: 1.2rem clamp(1.2rem, 3.5vw, 2.6rem); }
+  .shell-messages .bubble {
+    max-width: min(66%, 640px);
+    padding: .72rem .95rem .55rem;
+    font-size: 1rem; line-height: 1.45;
+  }
+  .shell-messages .chat-head { min-height: 78px; padding: .8rem 1.4rem; gap: 1rem; }
+  .shell-messages .chat-form { padding: .9rem 1.4rem 1.1rem; }
+  .shell-messages .chat-composer { gap: .8rem; align-items: center; }
+  .shell-messages .chat-composer textarea {
+    min-height: 54px; padding: .92rem 1.2rem; font-size: 1rem; border-radius: 27px;
+  }
+  .shell-messages .chat-send { width: 54px; height: 54px; }
+  .shell-messages .media-picker.composer .media-picker-actions { gap: .6rem; }
+  .shell-messages .media-picker.composer .media-picker-action {
+    min-width: 54px; min-height: 54px; padding: .6rem .8rem;
+  }
+  .shell-messages .media-picker.composer .media-picker-action svg { width: 24px; height: 24px; }
+  .shell-messages .media-picker.composer .media-picker-action span { font-size: .88rem; }
+}
+@media (min-width: 861px) and (max-width: 1440px) {
+  /* Antes de espremer a conversa, some a coluna de sugestões. */
+  .shell-messages { grid-template-columns: 240px minmax(0, 1fr); }
+  .shell-messages .rightbar { display: none; }
+}

@@ -54,20 +54,44 @@ export function playNotificationSound(type: string) {
     const ctx = audioContext;
     if (ctx.state === "suspended") void ctx.resume();
     const notes = PATTERNS[type] ?? DEFAULT_PATTERN;
+    // Mensagem toca duas vezes: é o som que a pessoa não pode perder.
+    const repeats = type === "message" ? [0, 460] : [0];
     const start = ctx.currentTime + 0.01;
-    for (const [frequency, offsetMs, durationMs] of notes) {
-      const oscillator = ctx.createOscillator();
-      const gain = ctx.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.value = frequency;
-      const at = start + offsetMs / 1000;
-      const duration = durationMs / 1000;
-      gain.gain.setValueAtTime(0, at);
-      gain.gain.linearRampToValueAtTime(0.16, at + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
-      oscillator.connect(gain).connect(ctx.destination);
-      oscillator.start(at);
-      oscillator.stop(at + duration + 0.02);
+    // Compressor segura os picos: dá pra subir bem o ganho sem
+    // distorcer nem estourar no alto-falante do celular.
+    const master = ctx.createGain();
+    master.gain.value = 0.95;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 8;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.18;
+    master.connect(compressor).connect(ctx.destination);
+    for (const repeatMs of repeats) {
+      for (const [frequency, offsetMs, durationMs] of notes) {
+        const at = start + (repeatMs + offsetMs) / 1000;
+        const duration = durationMs / 1000;
+        // Fundamental forte + harmônico: o alto-falante pequeno do
+        // celular reproduz mal seno puro, o harmônico faz soar alto.
+        for (const [wave, peak, freq] of [
+          ["sine", 0.62, frequency],
+          ["triangle", 0.34, frequency],
+          ["sine", 0.14, frequency * 2],
+        ] as Array<[OscillatorType, number, number]>) {
+          const oscillator = ctx.createOscillator();
+          const gain = ctx.createGain();
+          oscillator.type = wave;
+          oscillator.frequency.value = freq;
+          gain.gain.setValueAtTime(0, at);
+          gain.gain.linearRampToValueAtTime(peak, at + 0.012);
+          gain.gain.setValueAtTime(peak, at + Math.max(0.012, duration - 0.05));
+          gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
+          oscillator.connect(gain).connect(master);
+          oscillator.start(at);
+          oscillator.stop(at + duration + 0.02);
+        }
+      }
     }
   } catch {
     // Sem áudio disponível: ignora.
