@@ -246,17 +246,6 @@ function StepVisual({ kind }: { kind: string }) {
       </span>
     );
   }
-  if (kind === "ios-safari") {
-    return (
-      <span className="iv" aria-hidden="true">
-        <span className="iv-page-lines"><i /><i className="short" /></span>
-        <span className="iv-bar bottom">
-          <span className="iv-address">movah.vercel.app</span>
-          <span className="iv-safari-mark"><Icon name="compass" size={20} /></span>
-        </span>
-      </span>
-    );
-  }
   if (kind === "ios-share") {
     return (
       <span className="iv" aria-hidden="true">
@@ -530,9 +519,13 @@ export default function InstallApp() {
 
   const activeGuide = guide ?? (platform === "ios" ? "ios" : "android");
   const alreadyApp = standalone || installed;
-  const manualStepsVisible = showSteps;
 
   function revealSteps() {
+    // O passo a passo abre no aparelho de quem está vendo a página,
+    // detectado na hora do toque (sem depender de estado que pode ainda
+    // não ter montado): Android vê Android, iPhone vê iPhone. A aba do
+    // outro aparelho continua disponível pra trocar.
+    setGuide((current) => current ?? (detectPlatform() === "ios" ? "ios" : "android"));
     setShowSteps(true);
     window.setTimeout(() => {
       stepsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -650,23 +643,10 @@ export default function InstallApp() {
               </span>
             </li>
           ))}
-          <li className="landing-showcase-card landing-showcase-cta">
-            <span className="landing-showcase-copy">
-              <strong>Pronto pra começar?</strong>
-              <span>Baixe o aplicativo e entre pra comunidade.</span>
-            </span>
-            <button
-              type="button"
-              className="btn install-main-btn"
-              disabled={busy}
-              onClick={() => void onInstallClick()}
-            >
-              <Icon name="download" size={21} />
-              {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
-            </button>
-          </li>
         </ul>
 
+        {/* Fechamento: um único CTA, bem depois do hero. O "usar online"
+            já apareceu lá em cima, então aqui não repete. */}
         <div className="install-final-cta">
             <p className="landing-final-phrase">Sua evolução merece companhia.</p>
             <button
@@ -678,13 +658,6 @@ export default function InstallApp() {
               <Icon name="download" size={23} />
               {busy ? "Abrindo a instalação..." : "Baixar o aplicativo"}
             </button>
-            {alreadyApp ? (
-              <Link className="install-online-link" href="/">Abrir a Movah</Link>
-            ) : (
-              <Link className="install-online-link" href="/login">
-                Prefere não baixar? Use online agora
-              </Link>
-            )}
             <button type="button" className="install-share-link" onClick={() => void sharePage()}>
               <Icon name="share" size={16} /> Compartilhar com alguém
             </button>
@@ -728,8 +701,7 @@ export default function InstallApp() {
               em outro celular, é só seguir o passo a passo abaixo.
             </p>
           )}
-          {manualStepsVisible ? (
-            activeGuide === "ios" ? (
+          {activeGuide === "ios" ? (
               <>
                 {platform === "ios" && !iosSafari && (
                   <p className="notice install-browser-note">
@@ -738,16 +710,13 @@ export default function InstallApp() {
                   </p>
                 )}
                 <ol className="install-steps">
-                  <Step number={1} icon={<Icon name="compass" size={25} />} title="Abra no Safari" visual={<StepVisual kind="ios-safari" />}>
-                    Entre em movah.vercel.app/instalar pelo Safari.
-                  </Step>
-                  <Step number={2} icon={<ShareIcon />} title="Toque em Compartilhar" visual={<StepVisual kind="ios-share" />}>
+                  <Step number={1} icon={<ShareIcon />} title="Toque em Compartilhar" visual={<StepVisual kind="ios-share" />}>
                     É o quadradinho com a setinha pra cima, na barra do Safari.
                   </Step>
-                  <Step number={3} icon={<PlusSquareIcon />} title="Adicionar à Tela de Início" visual={<StepVisual kind="ios-add-home" />}>
+                  <Step number={2} icon={<PlusSquareIcon />} title="Adicionar à Tela de Início" visual={<StepVisual kind="ios-add-home" />}>
                     Role as opções e toque em “Adicionar à Tela de Início”.
                   </Step>
-                  <Step number={4} icon={<Icon name="checkCircle" size={25} />} title="Toque em Adicionar" visual={<StepVisual kind="ios-confirm" />}>
+                  <Step number={3} icon={<Icon name="checkCircle" size={25} />} title="Toque em Adicionar" visual={<StepVisual kind="ios-confirm" />}>
                     Pronto: a Movah aparece na tela de início, como aplicativo.
                   </Step>
                 </ol>
@@ -764,12 +733,6 @@ export default function InstallApp() {
                   Depois é só abrir a Movah pelo ícone na tela inicial.
                 </Step>
               </ol>
-            )
-          ) : (
-            <p className="install-guide-ready">
-              Toque em <strong>Baixar o aplicativo</strong> aqui em cima e confirme. Em poucos
-              segundos a Movah fica na sua tela inicial.
-            </p>
           )}
         </section>
       )}

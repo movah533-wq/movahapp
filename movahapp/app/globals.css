@@ -5051,7 +5051,6 @@ button.health-tool-card:active { transform: scale(.99); }
 .install-step-text { min-width: 0; display: grid; gap: .28rem; line-height: 1.5; }
 .install-step-text strong { overflow-wrap: anywhere; }
 .install-step-text span { color: var(--muted); font-size: .94rem; overflow-wrap: anywhere; }
-.install-guide-ready { margin: 0; color: var(--muted); line-height: 1.65; }
 .install-footer {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: .8rem 1.4rem; padding-top: .4rem; color: var(--muted); font-size: .92rem;
@@ -5365,13 +5364,10 @@ button.health-tool-card:active { transform: scale(.99); }
 }
 .landing-showcase-copy strong svg { color: #f0abfc; flex: 0 0 auto; }
 .landing-showcase-copy > span { color: var(--muted); line-height: 1.55; font-size: .96rem; }
-.landing-showcase-cta {
-  align-content: center; justify-items: start;
-  background:
-    radial-gradient(circle at 100% 0%, rgba(255,106,0,.34), transparent 11rem),
-    linear-gradient(150deg, #2a0a45, #12071f 70%);
-}
-.landing-showcase-cta .install-main-btn { width: 100%; min-height: 58px; font-size: 1.02rem; }
+/* Sete cards na grade: o último ocupa duas colunas pra fechar a fileira
+   sem buraco (vale pra grade de 4 e pra de 2). */
+.landing-showcase-card:last-child { grid-column: span 2; }
+.landing .install-final-cta { margin-top: 1.2rem; }
 .landing-final-phrase {
   margin: 0; font-size: clamp(1.7rem, 4.6vw, 2.6rem); font-weight: 950;
   letter-spacing: -.035em; text-align: center;
@@ -5476,6 +5472,7 @@ button.health-tool-card:active { transform: scale(.99); }
   .landing-signup-btn { padding: .64rem .95rem; }
   .landing-showcase-grid { grid-template-columns: minmax(0, 1fr); }
   .landing-showcase-card { padding: 1.1rem; }
+  .landing-showcase-card:last-child { grid-column: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .install-float-card { animation: none; }
@@ -5507,7 +5504,6 @@ button.health-tool-card:active { transform: scale(.99); }
   color: #e9d5ff; font-size: .86rem; font-weight: 750; text-align: center;
 }
 .iv-bar-ghost { color: rgba(233,213,255,.55); font-size: 1.25rem; font-weight: 900; }
-.iv-safari-mark { flex: 0 0 auto; display: grid; place-items: center; color: #f0abfc; }
 .iv-tap {
   position: relative; flex: 0 0 auto; width: 2.7rem; height: 2.7rem;
   display: grid; place-items: center; border-radius: 50%; color: #fff;
