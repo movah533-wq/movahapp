@@ -799,7 +799,7 @@ interface ConversationSummaryRow {
   unread_count: number;
 }
 
-export async function loadConversations(meId: string): Promise<Conversation[]> {
+export async function loadConversations(meId: string, keepConversationId?: string): Promise<Conversation[]> {
   const supabase = getSupabase();
   const { data: memberships, error } = await supabase
     .from("conversation_participants")
@@ -895,7 +895,10 @@ export async function loadConversations(meId: string): Promise<Conversation[]> {
         cleared_at: membershipRows.find((row) => row.conversation_id === conversation.id)?.cleared_at ?? null,
       };
     })
-    .filter((conversation) => !conversation.cleared_at || Boolean(conversation.last_message))
+    // Conversa apagada pra mim some da lista, mas a que a pessoa acabou
+    // de abrir de propósito (escolheu a pessoa de novo) fica: sem isso
+    // ela abria travada em "Selecione uma conversa".
+    .filter((conversation) => !conversation.cleared_at || Boolean(conversation.last_message) || conversation.id === keepConversationId)
     .sort((a, b) => {
       const aTime = new Date(a.last_message?.created_at ?? a.updated_at).getTime();
       const bTime = new Date(b.last_message?.created_at ?? b.updated_at).getTime();

@@ -3,7 +3,7 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v2";
+const VERSION = "movah-shell-v3";
 const SHELL = ["/", "/login", "/manifest.webmanifest", "/movah-icon-192.png", "/movah-icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -128,6 +128,11 @@ self.addEventListener("push", (event) => {
           // que toca de novo a cada mensagem nova (renotify).
           tag,
           renotify: true,
+          // Som e vibração sempre: silent nunca, pra tocar com a tela
+          // bloqueada. O volume final é o do aparelho.
+          silent: false,
+          vibrate: [180, 80, 180],
+          timestamp: Date.now(),
           data: { url },
         });
       }),

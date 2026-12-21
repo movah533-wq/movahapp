@@ -149,8 +149,10 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
   return <Icon name={names[target]} size={22} className="nav-icon" />;
 }
 
-function errorMessage(err: unknown): string {
-  return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
+function errorMessage(err: unknown, fallback = "Algo não saiu como esperado. Tente de novo."): string {
+  // O erro de verdade fica no console pra diagnóstico; na tela vai pt-BR útil.
+  console.error("[Movah]", err);
+  return friendlyErrorMessage(err, fallback);
 }
 
 const VIEW_HASH: Record<View, string> = {
@@ -4188,7 +4190,7 @@ function MessagesView({
   useEffect(() => { sessionStorage.removeItem("movah-open-conversation"); }, []);
 
   const loadConversationsList = useCallback(async () => {
-    const rows = await loadConversations(me.id);
+    const rows = await loadConversations(me.id, selectedIdRef.current || undefined);
     setConversations(rows);
     if (!selectedIdRef.current && rows[0]) {
       selectedIdRef.current = rows[0].id;
@@ -4561,6 +4563,7 @@ function MessagesView({
       });
       if (error) throw error;
       setSearch("");
+      selectedIdRef.current = String(data);
       await loadConversationsList();
       await selectConversation(String(data));
     } catch (err) {
@@ -4804,7 +4807,7 @@ function MessagesView({
     const supabase = getSupabase();
     const { data, error } = await supabase.rpc("delete_message_for_everyone", { target_message_id: message.id });
     if (error) {
-      setLocalError(errorMessage(error));
+      setLocalError(errorMessage(error, "Não foi possível apagar a mensagem pra todos agora. Tente de novo."));
       return;
     }
     const mediaToRemove = typeof data === "string" && data ? data : null;
@@ -4834,7 +4837,7 @@ function MessagesView({
       .from("message_deletions")
       .insert({ message_id: message.id, user_id: me.id });
     if (error && !/duplicate|unique/i.test(error.message)) {
-      setLocalError(errorMessage(error));
+      setLocalError(errorMessage(error, "Não foi possível apagar a mensagem só pra você agora. Tente de novo."));
       return;
     }
     setMessages((current) => current.filter((row) => row.id !== message.id));
@@ -4854,7 +4857,7 @@ function MessagesView({
       target_conversation_id: conversation.id,
     });
     if (error) {
-      setLocalError(errorMessage(error));
+      setLocalError(errorMessage(error, "Não foi possível apagar a conversa agora. Tente de novo."));
       return;
     }
     chatCacheRef.current.delete(conversation.id);

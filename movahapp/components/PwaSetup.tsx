@@ -368,6 +368,15 @@ export function PushSetup({
         )}
       </div>
       <p className="muted small" style={{ marginBottom: 0 }}>{PUSH_EXPLAINER}</p>
+      {state === "on" && (
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          O aviso chega mas <strong>não faz som</strong>? Confira no celular: abra as
+          configurações de notificações do Chrome/Movah e deixe o <strong>som ligado</strong>{" "}
+          (categoria de notificações em “Alertas”/com som), desligue o{" "}
+          <strong>Não Perturbe</strong> e suba o <strong>volume de notificações</strong>.
+          Quem toca é o aparelho — a Movah não controla esse volume.
+        </p>
+      )}
     </div>
   );
 }
