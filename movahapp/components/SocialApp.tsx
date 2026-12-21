@@ -2873,15 +2873,101 @@ function ProfileView({
   );
 }
 
+type EvoScale = "week" | "month" | "year";
+
+const EVO_SCALES: Array<{ key: EvoScale; label: string; current: string; hint: string }> = [
+  { key: "week", label: "Semana", current: "esta semana", hint: "Uma foto por semana na linha, pra economizar seus dados. Toque pra ver inteira." },
+  { key: "month", label: "Mês", current: "este mês", hint: "Uma foto por mês na linha, pra economizar seus dados. Toque pra ver inteira." },
+  { key: "year", label: "Ano", current: "este ano", hint: "Uma foto por ano na linha, pra economizar seus dados. Toque pra ver inteira." },
+];
+
+function evoParseDate(value: string): Date {
+  return new Date(`${value.slice(0, 10)}T12:00:00`);
+}
+
+function evoToday(): Date {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+}
+
+function evoIso(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function evoPeriodStart(date: Date, scale: EvoScale): Date {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
+  if (scale === "year") return new Date(start.getFullYear(), 0, 1, 12);
+  if (scale === "month") return new Date(start.getFullYear(), start.getMonth(), 1, 12);
+  const mondayOffset = (start.getDay() + 6) % 7;
+  start.setDate(start.getDate() - mondayOffset);
+  return start;
+}
+
+function evoAddPeriod(date: Date, scale: EvoScale): Date {
+  const next = new Date(date);
+  if (scale === "year") next.setFullYear(next.getFullYear() + 1);
+  else if (scale === "month") next.setMonth(next.getMonth() + 1);
+  else next.setDate(next.getDate() + 7);
+  return next;
+}
+
+function evoPeriodLabel(start: Date, scale: EvoScale): string {
+  if (scale === "year") return String(start.getFullYear());
+  if (scale === "month") {
+    const month = new Intl.DateTimeFormat("pt-BR", { month: "short" }).format(start).replace(".", "");
+    return `${month}/${String(start.getFullYear()).slice(2)}`;
+  }
+  const month = new Intl.DateTimeFormat("pt-BR", { month: "short" }).format(start).replace(".", "");
+  return `${start.getDate()} ${month}`;
+}
+
+function evoPeriodTitle(start: Date, scale: EvoScale): string {
+  if (scale === "year") return `Ano de ${start.getFullYear()}`;
+  if (scale === "month") {
+    const month = new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(start);
+    return `${month.charAt(0).toUpperCase()}${month.slice(1)} de ${start.getFullYear()}`;
+  }
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  return `Semana de ${formatDate(evoIso(start))} a ${formatDate(evoIso(end))}`;
+}
+
+function evoVisibilityLabel(visibility: EvolutionEntry["visibility"]): string {
+  return visibility === "private" ? "Privado — só você" : visibility === "followers" ? "Seguidores aceitos" : "Público na Movah";
+}
+
+function evoMeasureBadges(entry: EvolutionEntry): string[] {
+  const badges: string[] = [];
+  if (entry.weight_kg) badges.push(`Peso: ${String(entry.weight_kg).replace(".", ",")} kg`);
+  if (entry.body_fat_percent) badges.push(`Gordura: ${String(entry.body_fat_percent).replace(".", ",")}%`);
+  const names: Record<string, string> = { cintura_cm: "Cintura", peito_cm: "Peito", braco_cm: "Braço", coxa_cm: "Coxa" };
+  for (const [key, value] of Object.entries(entry.measurements ?? {})) {
+    badges.push(`${names[key] ?? key.replaceAll("_", " ")}: ${String(value).replace(".", ",")} cm`);
+  }
+  return badges;
+}
+
 function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profile: Profile; onNotice: (m: string) => void; onError: (m: string) => void }) {
   const isMine = me.id === profile.id;
   const [entries, setEntries] = useState<EvolutionEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [scale, setScale] = useState<EvoScale>("month");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addError, setAddError] = useState("");
+  const [showMeasures, setShowMeasures] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareA, setCompareA] = useState<string>("");
+  const [compareB, setCompareB] = useState<string>("");
+  const [sequenceOpen, setSequenceOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [frame, setFrame] = useState(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [form, setForm] = useState({
-    recorded_on: new Date().toISOString().slice(0, 10),
+    recorded_on: evoIso(evoToday()),
     title: "",
     notes: "",
     weight_kg: "",
@@ -2895,6 +2981,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
   const [photo, setPhoto] = useState<File | null>(null);
   const photoFiles = useMemo(() => photo ? [photo] : [], [photo]);
   const photoEntries = useMemo(() => entries.filter((entry) => entry.photo_url), [entries]);
+  const selected = entries.find((entry) => entry.id === selectedId) ?? null;
 
   const load = useCallback(async () => {
     try {
@@ -2915,21 +3002,61 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
     return () => window.clearInterval(timer);
   }, [photoEntries.length, playing]);
 
+  // Linha do tempo agrupada por semana/mês/ano: um marcador por período,
+  // com a foto mais recente daquele período como miniatura leve.
+  const periods = useMemo(() => {
+    const today = evoToday();
+    const first = entries.length ? evoParseDate(entries[0].recorded_on) : today;
+    const last = entries.length ? evoParseDate(entries[entries.length - 1].recorded_on) : today;
+    let cursor = evoPeriodStart(first < today ? first : today, scale);
+    const end = evoPeriodStart(last > today ? last : today, scale);
+    const byKey = new Map<string, EvolutionEntry[]>();
+    for (const entry of entries) {
+      const key = evoIso(evoPeriodStart(evoParseDate(entry.recorded_on), scale));
+      byKey.set(key, [...(byKey.get(key) ?? []), entry]);
+    }
+    const currentKey = evoIso(evoPeriodStart(today, scale));
+    const list: Array<{ key: string; start: Date; entries: EvolutionEntry[]; rep: EvolutionEntry | null; current: boolean }> = [];
+    for (let guard = 0; cursor <= end && guard < 800; guard += 1) {
+      const key = evoIso(cursor);
+      const group = byKey.get(key) ?? [];
+      const rep = [...group].reverse().find((entry) => entry.photo_url) ?? group[group.length - 1] ?? null;
+      list.push({ key, start: new Date(cursor), entries: group, rep, current: key === currentKey });
+      cursor = evoAddPeriod(cursor, scale);
+    }
+    return list;
+  }, [entries, scale]);
+
+  // Abre já no período mais recente (hoje), sem precisar arrastar tudo.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [scale, loading, entries.length]);
+
+  const selectedPeriodEntries = useMemo(() => {
+    if (!selected) return [];
+    const key = evoIso(evoPeriodStart(evoParseDate(selected.recorded_on), scale));
+    return periods.find((period) => period.key === key)?.entries ?? [selected];
+  }, [periods, scale, selected]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!photo) {
+      setAddError("Escolha ou tire uma foto primeiro — é ela que marca esse momento na linha do tempo.");
+      return;
+    }
+    setAddError("");
     setBusy(true);
     const supabase = getSupabase();
     const entryId = crypto.randomUUID();
     let photoPath: string | null = null;
     const results: OptimizeResult[] = [];
     try {
-      if (photo) {
-        const result = await optimizeMediaForUpload(photo, { maxDimension: 1600, quality: 0.88 });
-        results.push(result);
-        photoPath = `${me.id}/${entryId}/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("evolution-media").upload(photoPath, result.file, { contentType: result.file.type });
-        if (uploadError) throw uploadError;
-      }
+      const result = await optimizeMediaForUpload(photo, { maxDimension: 1600, quality: 0.88 });
+      results.push(result);
+      photoPath = `${me.id}/${entryId}/${safeFileName(result.file.name)}`;
+      const { error: uploadError } = await supabase.storage.from("evolution-media").upload(photoPath, result.file, { contentType: result.file.type });
+      if (uploadError) throw uploadError;
       const measurements: Record<string, number> = {};
       for (const [key, value] of Object.entries({
         cintura_cm: form.waist_cm,
@@ -2937,7 +3064,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
         braco_cm: form.arm_cm,
         coxa_cm: form.thigh_cm,
       })) {
-        if (value) measurements[key] = Number(value);
+        if (value) measurements[key] = Number(value.replace(",", "."));
       }
       const { error } = await supabase.from("evolution_entries").insert({
         id: entryId,
@@ -2945,20 +3072,22 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
         recorded_on: form.recorded_on,
         title: form.title || null,
         notes: form.notes,
-        weight_kg: form.weight_kg ? Number(form.weight_kg) : null,
-        body_fat_percent: form.body_fat_percent ? Number(form.body_fat_percent) : null,
+        weight_kg: form.weight_kg ? Number(form.weight_kg.replace(",", ".")) : null,
+        body_fat_percent: form.body_fat_percent ? Number(form.body_fat_percent.replace(",", ".")) : null,
         measurements,
         photo_path: photoPath,
         visibility: form.visibility,
       });
       if (error) throw error;
       setPhoto(null);
-      setForm((current) => ({ ...current, title: "", notes: "", weight_kg: "", body_fat_percent: "", waist_cm: "", chest_cm: "", arm_cm: "", thigh_cm: "", visibility: "private" }));
-      onNotice(withOptimizationNotice(form.visibility === "private" ? "Registro de evolução salvo de forma privada." : "Registro de evolução salvo e compartilhado conforme sua escolha.", results));
+      setForm((current) => ({ ...current, recorded_on: evoIso(evoToday()), title: "", notes: "", weight_kg: "", body_fat_percent: "", waist_cm: "", chest_cm: "", arm_cm: "", thigh_cm: "", visibility: "private" }));
+      setShowMeasures(false);
+      setAddOpen(false);
+      onNotice(withOptimizationNotice(form.visibility === "private" ? "Foto salva na sua linha do tempo, privada — só você vê." : "Foto salva e compartilhada conforme sua escolha.", results));
       await load();
     } catch (err) {
       if (photoPath) await supabase.storage.from("evolution-media").remove([photoPath]);
-      onError(errorMessage(err));
+      setAddError(errorMessage(err, "Não deu pra salvar agora. Confira a conexão e tente de novo."));
     } finally {
       setBusy(false);
     }
@@ -2967,38 +3096,306 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
   async function changeVisibility(entry: EvolutionEntry, visibility: EvolutionEntry["visibility"]) {
     const { error } = await getSupabase().from("evolution_entries").update({ visibility }).eq("id", entry.id);
     if (error) { onError(errorMessage(error)); return; }
-    onNotice(visibility === "private" ? "Registro voltou a ser privado." : "Privacidade do registro atualizada.");
+    onNotice(visibility === "private" ? "Registro voltou a ser privado — só você vê." : "Privacidade do registro atualizada.");
     await load();
   }
 
   async function remove(entry: EvolutionEntry) {
-    if (!window.confirm("Excluir este registro de evolução?")) return;
+    if (!window.confirm("Excluir este registro de evolução? A foto sai da linha do tempo de vez.")) return;
     const supabase = getSupabase();
     const { error } = await supabase.from("evolution_entries").delete().eq("id", entry.id);
     if (error) { onError(errorMessage(error)); return; }
     if (entry.photo_path) await supabase.storage.from("evolution-media").remove([entry.photo_path]);
+    setSelectedId(null);
     onNotice("Registro excluído.");
     await load();
   }
 
+  function openCompare(first?: EvolutionEntry) {
+    if (photoEntries.length < 2) return;
+    const a = first && first.photo_url ? first : photoEntries[0];
+    const b = [...photoEntries].reverse().find((entry) => entry.id !== a.id) ?? photoEntries[photoEntries.length - 1];
+    setCompareA(a.id);
+    setCompareB(b.id);
+    setSelectedId(null);
+    setCompareOpen(true);
+  }
+
   if (loading) return <Loading text="Carregando evolução..." />;
+  const scaleInfo = EVO_SCALES.find((item) => item.key === scale) ?? EVO_SCALES[1];
+  const lastWeight = [...entries].reverse().find((entry) => entry.weight_kg);
   const currentFrame = photoEntries[Math.min(frame, Math.max(0, photoEntries.length - 1))];
+  const entryA = photoEntries.find((entry) => entry.id === compareA) ?? photoEntries[0];
+  const entryB = photoEntries.find((entry) => entry.id === compareB) ?? photoEntries[photoEntries.length - 1];
+  const compareDays = entryA && entryB
+    ? Math.abs(Math.round((evoParseDate(entryB.recorded_on).getTime() - evoParseDate(entryA.recorded_on).getTime()) / 86400000))
+    : 0;
 
   return (
     <div className="list">
-      <section className="card panel">
-        <h2>Linha do tempo de evolução</h2>
-        <p className="muted">
-          {isMine
-            ? "Privada por padrão. Cada registro só é compartilhado se você escolher seguidores ou público."
-            : `Registros que @${profile.username} escolheu compartilhar.`}
-        </p>
-        {photoEntries.length > 0 && currentFrame && (
-          <div className="timelapse">
-            <SignedImage bucket="evolution-media" path={currentFrame.photo_path} url={currentFrame.photo_url} alt={currentFrame.title || "Foto de evolução"} transformWidth={1080} width={1080} height={1350} eager />
+      <section className="card panel evo-panel">
+        <div className="evo-head">
+          <div>
+            <h2>{isMine ? "Minha evolução" : `Evolução de @${profile.username}`}</h2>
+            <p className="muted evo-privacy-note">
+              <Icon name="lock" size={15} />
+              {isMine
+                ? "Privada por padrão: só você vê. Cada foto só é compartilhada se você escolher."
+                : `Só os registros que @${profile.username} escolheu compartilhar.`}
+            </p>
+          </div>
+          {entries.length > 0 && (
+            <div className="evo-summary">
+              <span className="badge">{entries.length} {entries.length === 1 ? "registro" : "registros"}</span>
+              <span className="badge">desde {formatDate(entries[0].recorded_on)}</span>
+              {lastWeight?.weight_kg && <span className="badge">último peso: {String(lastWeight.weight_kg).replace(".", ",")} kg</span>}
+            </div>
+          )}
+        </div>
+
+        {isMine && (
+          <button type="button" className="btn evo-add-btn" onClick={() => { setAddError(""); setAddOpen(true); }}>
+            <Icon name="camera" size={22} /> Adicionar foto de hoje
+          </button>
+        )}
+
+        <div className="evo-scale-tabs" role="tablist" aria-label="Ver a linha do tempo por">
+          {EVO_SCALES.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={scale === item.key}
+              className={scale === item.key ? "active" : ""}
+              onClick={() => setScale(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p className="muted small evo-hint">{scaleInfo.hint}</p>
+
+        <div className="evo-scroll" ref={scrollRef} aria-label="Linha do tempo de evolução">
+          <div className={`evo-track evo-track-${scale}`}>
+            <div className="evo-line" aria-hidden="true" />
+            {periods.map((period) => (
+              <div className={`evo-period${period.current ? " current" : ""}`} key={period.key}>
+                {period.rep ? (
+                  <button
+                    type="button"
+                    className="evo-thumb"
+                    onClick={() => setSelectedId(period.rep?.id ?? null)}
+                    aria-label={`Abrir registro de ${evoPeriodTitle(period.start, scale)}${period.entries.length > 1 ? ` (${period.entries.length} registros)` : ""}`}
+                  >
+                    {period.rep.photo_url ? (
+                      <SignedImage bucket="evolution-media" path={period.rep.photo_path} url={period.rep.photo_url} alt={period.rep.title || "Foto de evolução"} transformWidth={240} width={240} height={240} />
+                    ) : (
+                      <span className="evo-thumb-placeholder"><Icon name="chart" size={26} /></span>
+                    )}
+                    {period.entries.length > 1 && <span className="evo-count">{period.entries.length}</span>}
+                  </button>
+                ) : (
+                  <span className="evo-thumb-empty" aria-hidden="true" />
+                )}
+                <span className={`evo-dot${period.rep ? " filled" : ""}`} aria-hidden="true" />
+                <span className="evo-label">{evoPeriodLabel(period.start, scale)}</span>
+                {period.current && <span className="evo-now">{scaleInfo.current}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {entries.length === 0 && (
+          <div className="evo-empty">
+            <strong>{isMine ? "Sua linha do tempo começa com a primeira foto." : "Nenhum registro compartilhado por aqui ainda."}</strong>
+            {isMine && <p className="muted">Tire uma foto hoje e, com o tempo, você vê sua evolução semana a semana, mês a mês. Fica privado, só pra você.</p>}
+          </div>
+        )}
+
+        {photoEntries.length >= 2 && (
+          <div className="evo-actions">
+            <button type="button" className="btn secondary" onClick={() => openCompare()}>
+              <Icon name="chart" size={19} /> Comparar antes e depois
+            </button>
+            <button type="button" className="btn secondary" onClick={() => { setFrame(0); setSequenceOpen(true); }}>
+              <Icon name="play" size={19} /> Ver sequência
+            </button>
+          </div>
+        )}
+      </section>
+
+      {selected && (
+        <Modal title={selected.title || formatDate(selected.recorded_on)} onClose={() => setSelectedId(null)}>
+          <div className="evo-detail">
+            {selectedPeriodEntries.length > 1 && (
+              <div className="evo-period-chips" aria-label="Registros deste período">
+                {selectedPeriodEntries.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={entry.id === selected.id ? "active" : ""}
+                    onClick={() => setSelectedId(entry.id)}
+                  >
+                    {formatDate(entry.recorded_on)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {selected.photo_url ? (
+              <SignedImage bucket="evolution-media" path={selected.photo_path} url={selected.photo_url} alt={selected.title || "Foto de evolução"} transformWidth={1080} width={1080} height={1350} eager className="evo-detail-img" />
+            ) : (
+              <div className="evo-detail-placeholder"><Icon name="chart" size={40} /><span>Registro sem foto</span></div>
+            )}
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <strong>{formatDate(selected.recorded_on)}</strong>
+              {isMine && (
+                <span className="badge green">
+                  <Icon name={selected.visibility === "private" ? "lock" : selected.visibility === "followers" ? "users" : "globe"} size={14} />
+                  {evoVisibilityLabel(selected.visibility)}
+                </span>
+              )}
+            </div>
+            {evoMeasureBadges(selected).length > 0 && (
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                {evoMeasureBadges(selected).map((badge) => <span className="badge" key={badge}>{badge}</span>)}
+              </div>
+            )}
+            {selected.notes && <p className="caption">{selected.notes}</p>}
+            <div className="evo-detail-actions">
+              {selected.photo_url && photoEntries.length >= 2 && (
+                <button type="button" className="btn secondary" onClick={() => openCompare(selected)}>
+                  <Icon name="chart" size={18} /> Comparar com outra foto
+                </button>
+              )}
+              {isMine && (
+                <ActionMenu
+                  label="Opções do registro de evolução"
+                  items={[
+                    { icon: "lock", label: "Privado — só eu", selected: selected.visibility === "private", onClick: () => void changeVisibility(selected, "private") },
+                    { icon: "users", label: "Seguidores aceitos", selected: selected.visibility === "followers", onClick: () => void changeVisibility(selected, "followers") },
+                    { icon: "globe", label: "Público na Movah", selected: selected.visibility === "public", onClick: () => void changeVisibility(selected, "public") },
+                    { icon: "trash", label: "Excluir registro", danger: true, onClick: () => void remove(selected) },
+                  ]}
+                />
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {addOpen && isMine && (
+        <Modal title="Foto de evolução" onClose={() => { if (!busy) setAddOpen(false); }}>
+          <form className="form evo-add-form" onSubmit={submit}>
+            <p className="muted" style={{ margin: 0 }}>
+              Primeiro a foto. Peso e medidas são opcionais — só se você quiser acompanhar os números também.
+            </p>
+            <MediaPicker
+              label="Foto de evolução"
+              files={photoFiles}
+              onChange={(next) => { setPhoto(next[0] ?? null); setAddError(""); }}
+              allowPhoto
+              allowVideo={false}
+              maxSizeMb={20}
+              disabled={busy}
+              onError={onError}
+            />
+            <label>
+              Dia da foto
+              <input type="date" required max={evoIso(evoToday())} value={form.recorded_on} onChange={(e) => setForm({ ...form, recorded_on: e.target.value })} />
+            </label>
+            <button type="button" className="btn secondary evo-measures-toggle" onClick={() => setShowMeasures((value) => !value)} aria-expanded={showMeasures}>
+              <Icon name={showMeasures ? "minus" : "plus"} size={18} />
+              {showMeasures ? "Esconder peso e medidas" : "Adicionar peso e medidas (opcional)"}
+            </button>
+            {showMeasures && (
+              <>
+                <div className="form-row">
+                  <label>Peso (kg)<input inputMode="decimal" placeholder="Ex.: 81,5" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} /></label>
+                  <label>Gordura corporal (%)<input inputMode="decimal" placeholder="Se você souber" value={form.body_fat_percent} onChange={(e) => setForm({ ...form, body_fat_percent: e.target.value })} /></label>
+                </div>
+                <div className="form-row">
+                  <label>Cintura (cm)<input inputMode="decimal" value={form.waist_cm} onChange={(e) => setForm({ ...form, waist_cm: e.target.value })} /></label>
+                  <label>Peito (cm)<input inputMode="decimal" value={form.chest_cm} onChange={(e) => setForm({ ...form, chest_cm: e.target.value })} /></label>
+                  <label>Braço (cm)<input inputMode="decimal" value={form.arm_cm} onChange={(e) => setForm({ ...form, arm_cm: e.target.value })} /></label>
+                  <label>Coxa (cm)<input inputMode="decimal" value={form.thigh_cm} onChange={(e) => setForm({ ...form, thigh_cm: e.target.value })} /></label>
+                </div>
+                <label>Como você quer chamar esse momento? (opcional)
+                  <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex.: 30 dias de treino" />
+                </label>
+                <label>Anotação pra você (opcional)
+                  <textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Ex.: voltei a treinar 4x por semana" />
+                </label>
+              </>
+            )}
+            <fieldset className="evo-visibility">
+              <legend>Quem pode ver esta foto?</legend>
+              {([
+                { value: "private", icon: "lock", label: "Só eu", hint: "Privado, o padrão" },
+                { value: "followers", icon: "users", label: "Seguidores", hint: "Quem você aceitou" },
+                { value: "public", icon: "globe", label: "Todo mundo", hint: "Público na Movah" },
+              ] as Array<{ value: EvolutionEntry["visibility"]; icon: IconName; label: string; hint: string }>).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={form.visibility === option.value ? "active" : ""}
+                  aria-pressed={form.visibility === option.value}
+                  onClick={() => setForm({ ...form, visibility: option.value })}
+                >
+                  <Icon name={option.icon} size={20} />
+                  <strong>{option.label}</strong>
+                  <span>{option.hint}</span>
+                </button>
+              ))}
+            </fieldset>
+            {addError && <p className="error" role="alert">{addError}</p>}
+            <button className="btn evo-save-btn" disabled={busy}>
+              {busy ? "Salvando..." : "Salvar na minha linha do tempo"}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {compareOpen && entryA && entryB && (
+        <Modal title="Antes e depois" onClose={() => setCompareOpen(false)} wide>
+          <div className="evo-compare">
+            {([
+              { entry: entryA, value: compareA, set: setCompareA, label: "Antes" },
+              { entry: entryB, value: compareB, set: setCompareB, label: "Depois" },
+            ]).map((side) => (
+              <figure key={side.label} className="evo-compare-side">
+                <figcaption>{side.label}</figcaption>
+                {side.entry.photo_url && (
+                  <SignedImage bucket="evolution-media" path={side.entry.photo_path} url={side.entry.photo_url} alt={`Foto de evolução de ${formatDate(side.entry.recorded_on)}`} transformWidth={720} width={720} height={900} className="evo-compare-img" />
+                )}
+                <strong>{formatDate(side.entry.recorded_on)}</strong>
+                {side.entry.weight_kg && <span className="badge">{String(side.entry.weight_kg).replace(".", ",")} kg</span>}
+                <label className="evo-compare-select">
+                  Trocar foto
+                  <select value={side.value} onChange={(e) => side.set(e.target.value)}>
+                    {photoEntries.map((entry) => (
+                      <option key={entry.id} value={entry.id}>{formatDate(entry.recorded_on)}{entry.title ? ` — ${entry.title}` : ""}</option>
+                    ))}
+                  </select>
+                </label>
+              </figure>
+            ))}
+          </div>
+          <p className="muted evo-compare-diff">
+            {compareDays === 0 ? "As duas fotos são do mesmo dia." : `${compareDays} ${compareDays === 1 ? "dia" : "dias"} entre as duas fotos.`}
+            {entryA.weight_kg && entryB.weight_kg && entryA.id !== entryB.id && (
+              <> Diferença de peso: {String(Math.round((Number(entryB.weight_kg) - Number(entryA.weight_kg)) * 10) / 10).replace(".", ",")} kg.</>
+            )}
+          </p>
+        </Modal>
+      )}
+
+      {sequenceOpen && currentFrame && (
+        <Modal title="Sua evolução em sequência" onClose={() => { setPlaying(false); setSequenceOpen(false); }}>
+          <div className="evo-sequence">
+            <SignedImage bucket="evolution-media" path={currentFrame.photo_path} url={currentFrame.photo_url} alt={currentFrame.title || "Foto de evolução"} transformWidth={1080} width={1080} height={1350} eager className="evo-detail-img" />
             <div className="row" style={{ flexWrap: "wrap" }}>
               <strong>{formatDate(currentFrame.recorded_on)}</strong>
-              {currentFrame.weight_kg && <span className="badge">{currentFrame.weight_kg} kg</span>}
+              {currentFrame.weight_kg && <span className="badge">{String(currentFrame.weight_kg).replace(".", ",")} kg</span>}
               <span className="badge">{Math.min(frame + 1, photoEntries.length)}/{photoEntries.length}</span>
               <IconButton
                 icon={playing ? "pause" : "play"}
@@ -3018,92 +3415,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
               onChange={(e) => { setPlaying(false); setFrame(Number(e.target.value)); }}
             />
           </div>
-        )}
-      </section>
-
-      {isMine && (
-        <section className="card panel">
-          <h2>Novo registro</h2>
-          <form className="form" onSubmit={submit}>
-            <div className="form-row">
-              <label>Data<input type="date" required value={form.recorded_on} onChange={(e) => setForm({ ...form, recorded_on: e.target.value })} /></label>
-              <label>Título<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex.: 30 dias de treino" /></label>
-            </div>
-            <MediaPicker
-              label="Foto de evolução"
-              files={photoFiles}
-              onChange={(next) => setPhoto(next[0] ?? null)}
-              allowPhoto
-              allowVideo={false}
-              maxSizeMb={20}
-              disabled={busy}
-              onError={onError}
-            />
-            <div className="form-row">
-              <label>Peso (kg)<input type="number" step="0.1" min="20" max="500" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} /></label>
-              <label>Gordura corporal (%)<input type="number" step="0.1" min="1" max="80" value={form.body_fat_percent} onChange={(e) => setForm({ ...form, body_fat_percent: e.target.value })} /></label>
-            </div>
-            <div className="form-row">
-              <label>Cintura (cm)<input type="number" step="0.1" value={form.waist_cm} onChange={(e) => setForm({ ...form, waist_cm: e.target.value })} /></label>
-              <label>Peito (cm)<input type="number" step="0.1" value={form.chest_cm} onChange={(e) => setForm({ ...form, chest_cm: e.target.value })} /></label>
-              <label>Braço (cm)<input type="number" step="0.1" value={form.arm_cm} onChange={(e) => setForm({ ...form, arm_cm: e.target.value })} /></label>
-              <label>Coxa (cm)<input type="number" step="0.1" value={form.thigh_cm} onChange={(e) => setForm({ ...form, thigh_cm: e.target.value })} /></label>
-            </div>
-            <label>Observações<textarea rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
-            <label>Privacidade deste registro
-              <select value={form.visibility} onChange={(e) => setForm({ ...form, visibility: e.target.value as EvolutionEntry["visibility"] })}>
-                <option value="private">Privado — só eu (padrão)</option>
-                <option value="followers">Seguidores aceitos</option>
-                <option value="public">Público para usuários da Movah</option>
-              </select>
-            </label>
-            <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar registro"}</button>
-          </form>
-        </section>
-      )}
-
-      {entries.length === 0 ? (
-        <Empty title="Nenhum registro de evolução">
-          <p>{isMine ? "Adicione sua primeira foto e suas medidas para começar a linha do tempo." : "Nenhum registro compartilhado por aqui."}</p>
-        </Empty>
-      ) : (
-        <section className="timeline">
-          {[...entries].reverse().map((entry) => (
-            <article className="card timeline-item" key={entry.id}>
-              {entry.photo_url ? (
-<SignedImage bucket="evolution-media" path={entry.photo_path} url={entry.photo_url} alt={entry.title || "Foto de evolução"} transformWidth={720} width={720} height={900} />
-              ) : <div className="cover" style={{ borderRadius: 16 }}>Movah</div>}
-              <div className="list">
-                <div className="row" style={{ flexWrap: "wrap" }}>
-                  <strong>{entry.title || formatDate(entry.recorded_on)}</strong>
-                  <span className="badge">{formatDate(entry.recorded_on)}</span>
-                  {isMine && <span className="badge green"><Icon name={entry.visibility === "private" ? "lock" : entry.visibility === "followers" ? "users" : "globe"} size={14} />{entry.visibility === "private" ? "Privado" : entry.visibility === "followers" ? "Seguidores" : "Público"}</span>}
-                </div>
-                <div className="row" style={{ flexWrap: "wrap" }}>
-                  {entry.weight_kg && <span className="badge">Peso: {entry.weight_kg} kg</span>}
-                  {entry.body_fat_percent && <span className="badge">Gordura: {entry.body_fat_percent}%</span>}
-                  {Object.entries(entry.measurements ?? {}).map(([key, value]) => (
-                    <span className="badge" key={key}>{key.replaceAll("_", " ")}: {String(value)}</span>
-                  ))}
-                </div>
-                {entry.notes && <p className="caption">{entry.notes}</p>}
-                {isMine && (
-                  <div className="row evolution-item-actions">
-                    <ActionMenu
-                      label="Opções do registro de evolução"
-                      items={[
-                        { icon: "lock", label: "Privado — só eu", selected: entry.visibility === "private", onClick: () => void changeVisibility(entry, "private") },
-                        { icon: "users", label: "Seguidores aceitos", selected: entry.visibility === "followers", onClick: () => void changeVisibility(entry, "followers") },
-                        { icon: "globe", label: "Público na Movah", selected: entry.visibility === "public", onClick: () => void changeVisibility(entry, "public") },
-                        { icon: "trash", label: "Excluir registro", danger: true, onClick: () => void remove(entry) },
-                      ]}
-                    />
-                  </div>
-                )}
-              </div>
-            </article>
-          ))}
-        </section>
+        </Modal>
       )}
     </div>
   );
