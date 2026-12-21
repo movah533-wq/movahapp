@@ -1,11 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import { Avatar, Loading } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import MediaPicker from "@/components/MediaPicker";
-import { hydrateProfiles, loadSuggestions } from "@/lib/data";
+import { hydrateProfiles } from "@/lib/data";
 import { optimizeMediaForUpload } from "@/lib/mediaCompression";
 import { getSupabase, safeFileName } from "@/lib/supabase";
 import type { Profile } from "@/lib/types";
@@ -21,8 +21,8 @@ const GOALS = [
 
 /**
  * Boas-vindas de primeiro acesso (depois do aceite legal): foto, meta
- * fitness, seguir pessoas sugeridas e convite ao primeiro registro de
- * evolução. Tudo pulável, nada trava: "Pular por agora" e "Concluir"
+ * fitness e convite ao primeiro registro de evolução.
+ * Tudo pulável, nada trava: "Pular por agora" e "Concluir"
  * marcam onboarding_completed_at e a tela nunca repete. Quem já
  * completou o perfil (foto + meta) ou já tinha conta não vê.
  */
@@ -38,20 +38,8 @@ export default function Onboarding({
   const [step, setStep] = useState(0);
   const [photo, setPhoto] = useState<File | null>(null);
   const [goal, setGoal] = useState(me.fitness_goal ?? "");
-  const [suggestions, setSuggestions] = useState<Profile[]>([]);
-  const [followed, setFollowed] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    void loadSuggestions(me.id, { goal: goal || me.fitness_goal, limit: 6 })
-      .then((rows) => { if (!cancelled) setSuggestions(rows); })
-      .catch(() => { if (!cancelled) setSuggestions([]); });
-    return () => { cancelled = true; };
-    // Sugestões carregam uma vez; a meta escolhida entra no passo seguinte.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me.id]);
 
   async function finish(openEvolution: boolean) {
     setBusy(true);
@@ -98,39 +86,12 @@ export default function Onboarding({
     else onDone(profile);
   }
 
-  async function toggleFollow(profile: Profile) {
-    const supabase = getSupabase();
-    const isFollowed = followed.has(profile.id);
-    setFollowed((current) => {
-      const next = new Set(current);
-      if (isFollowed) next.delete(profile.id); else next.add(profile.id);
-      return next;
-    });
-    try {
-      const { error: followError } = isFollowed
-        ? await supabase.from("follows").delete().eq("follower_id", me.id).eq("following_id", profile.id)
-        : await supabase.from("follows").insert({
-            follower_id: me.id,
-            following_id: profile.id,
-            status: profile.is_private ? "pending" : "accepted",
-          });
-      if (followError) throw followError;
-    } catch {
-      setFollowed((current) => {
-        const next = new Set(current);
-        if (isFollowed) next.add(profile.id); else next.delete(profile.id);
-        return next;
-      });
-      setError("Não foi possível seguir agora. Você pode fazer isso depois em Explorar.");
-    }
-  }
-
   function nextStep(event: FormEvent) {
     event.preventDefault();
-    setStep((value) => Math.min(value + 1, 3));
+    setStep((value) => Math.min(value + 1, 2));
   }
 
-  const steps = ["Sua foto", "Sua meta", "Pessoas para seguir", "Sua evolução"];
+  const steps = ["Sua foto", "Sua meta", "Sua evolução"];
 
   return (
     <main className="auth-wrap">
@@ -138,7 +99,7 @@ export default function Onboarding({
         <MovahLogo className="brand-logo" />
         <h1>Bem-vindo à Movah, {me.display_name.split(/\s+/)[0]}!</h1>
         <p className="muted">
-          Quatro passos rápidos para deixar seu perfil pronto. Pode pular
+          Três passos rápidos para deixar seu perfil pronto. Pode pular
           qualquer um — nada aqui é obrigatório.
         </p>
         <ol className="onboarding-steps" aria-label="Progresso">
@@ -176,7 +137,7 @@ export default function Onboarding({
 
           {step === 1 && (
             <>
-              <p className="muted">Qual é sua meta fitness? Ela aparece no seu perfil e ajuda a sugerir pessoas com a mesma meta.</p>
+              <p className="muted">Qual é sua meta fitness? Ela aparece no seu perfil.</p>
               <div className="goal-chips" role="group" aria-label="Metas sugeridas">
                 {GOALS.map((option) => (
                   <button
@@ -199,37 +160,6 @@ export default function Onboarding({
 
           {step === 2 && (
             <>
-              <p className="muted">Siga algumas pessoas para seu feed já nascer movimentado.</p>
-              {suggestions.length === 0 ? (
-                <p className="muted">Sem sugestões agora — você encontra pessoas em Explorar a qualquer momento.</p>
-              ) : (
-                <div className="list">
-                  {suggestions.map((profile) => (
-                    <div className="list-item" key={profile.id}>
-                      <Avatar profile={profile} />
-                      <span className="grow">
-                        <strong>@{profile.username}</strong>
-                        <span className="muted small" style={{ display: "block" }}>
-                          {profile.display_name}
-                          {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : ""}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        className={`btn small ${followed.has(profile.id) ? "secondary" : ""}`}
-                        onClick={() => void toggleFollow(profile)}
-                      >
-                        {followed.has(profile.id) ? "Seguindo" : profile.is_private ? "Solicitar" : "Seguir"}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-
-          {step === 3 && (
-            <>
               <p className="muted">
                 Registre seu primeiro ponto de evolução — foto, peso e medidas
                 numa linha do tempo <strong>privada por padrão</strong>. Só você
@@ -243,7 +173,7 @@ export default function Onboarding({
           )}
 
           <div className="row" style={{ flexWrap: "wrap" }}>
-            {step < 3 ? (
+            {step < 2 ? (
               <button className="btn" disabled={busy}>Continuar</button>
             ) : (
               <button type="button" className="btn secondary" disabled={busy} onClick={() => void finish(false)}>

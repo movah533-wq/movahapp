@@ -53,7 +53,6 @@ import {
   loadReelsPage,
   loadSavedPostsPage,
   loadStories,
-  loadSuggestions,
   loadTrendingHashtags,
   loadUnreadMessagesCount,
   searchHashtags,
@@ -276,7 +275,7 @@ function clearDestinationParams(hash?: string, state?: unknown) {
   );
 }
 
-/** Falha de uma seção (stories, sugestões, feed) sem derrubar o app. */
+/** Falha de uma seção (stories, feed) sem derrubar o app. */
 function SectionError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <section className="card section-error" role="alert">
@@ -342,7 +341,7 @@ export default function SocialApp() {
   const [reelStartId, setReelStartId] = useState<string | null>(null);
   const [reelSeed, setReelSeed] = useState<Post | null>(null);
   // Seguir/desseguir vale pra todas as telas: quem muda avisa aqui e
-  // sugestões, explorar, vídeos e perfil leem o mesmo estado.
+  // explorar, vídeos e perfil leem o mesmo estado.
   const [followStatusById, setFollowStatusById] = useState<
     Record<string, "pending" | "accepted" | null>
   >({});
@@ -364,7 +363,6 @@ export default function SocialApp() {
     setReelStartId(post.id);
   }, []);
   const [stories, setStories] = useState<Story[]>([]);
-  const [suggestions, setSuggestions] = useState<Profile[]>([]);
   const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [reportTarget, setReportTarget] = useState<{ type: string; id: string } | null>(null);
@@ -428,8 +426,7 @@ export default function SocialApp() {
   const [messagesMounted, setMessagesMounted] = useState(false);
   if (view === "messages" && !messagesMounted) setMessagesMounted(true);
   const [createKey, setCreateKey] = useState(0);
-  const [sectionErrors, setSectionErrors] = useState<{ stories?: string; suggestions?: string; feed?: string }>({});
-  const [seenSuggestionIds, setSeenSuggestionIds] = useState<string[]>([]);
+  const [sectionErrors, setSectionErrors] = useState<{ stories?: string; feed?: string }>({});
   const [onboarding, setOnboarding] = useState<"checking" | "show" | "done">("checking");
   const menuCloseRef = useRef<HTMLButtonElement>(null);
 
@@ -478,18 +475,6 @@ export default function SocialApp() {
       if (queued) void refreshBadges(queued);
     }
   }, [refreshBadgesNow]);
-
-  const refreshSuggestions = useCallback(async (profile: Profile, excludeIds: string[] = []) => {
-    try {
-      const rows = await loadSuggestions(profile.id, { goal: profile.fitness_goal, excludeIds });
-      setSuggestions(rows);
-      setSectionErrors((current) => ({ ...current, suggestions: undefined }));
-      return rows;
-    } catch {
-      setSectionErrors((current) => ({ ...current, suggestions: "Não foi possível carregar sugestões agora." }));
-      return [];
-    }
-  }, []);
 
   const refreshStories = useCallback(async (profileId: string) => {
     try {
@@ -772,7 +757,7 @@ export default function SocialApp() {
           }
         }
 
-        // Feed liberado já: sugestões, contadores, stories e a
+        // Feed liberado já: contadores, stories e a
         // checagem de onboarding chegam em paralelo, sem segurar a
         // abertura atrás deles.
         if (!cancelled) setLoading(false);
@@ -817,12 +802,11 @@ export default function SocialApp() {
         };
         const results = await Promise.allSettled([
           refreshStories(profile.id),
-          refreshSuggestions(profile),
           loadPosts(),
           refreshBadges(profile.id),
         ]);
         if (cancelled) return;
-        if (results[2].status === "rejected") {
+        if (results[1].status === "rejected") {
           setSectionErrors((current) => ({ ...current, feed: "Não foi possível carregar seu feed agora." }));
         }
       } catch (err) {
@@ -833,7 +817,7 @@ export default function SocialApp() {
     }
     void init();
     return () => { cancelled = true; };
-  }, [applyPostsPage, loadMainPosts, refreshBadges, refreshStories, refreshSuggestions, router, showNotice]);
+  }, [applyPostsPage, loadMainPosts, refreshBadges, refreshStories, router, showNotice]);
 
   // Avisa a camada de carregamento/atualização que o conteúdo ficou
   // pronto, pra ela sair de vez sem ficar girando na frente do app.
@@ -947,10 +931,7 @@ export default function SocialApp() {
       } finally {
         setBusy(false);
       }
-      if (next === "feed") {
-        void refreshStories(me.id);
-        void refreshSuggestions(me, seenSuggestionIds);
-      }
+      if (next === "feed") void refreshStories(me.id);
     }
   }
 
@@ -1175,55 +1156,6 @@ export default function SocialApp() {
     return view === target;
   }
 
-  const followBusyRef = useRef<Set<string>>(new Set());
-  async function followSuggestion(profile: Profile) {
-    if (!me || followBusyRef.current.has(profile.id)) return;
-    followBusyRef.current.add(profile.id);
-    setBusy(true); 
-    try {
-      const { error: followError } = await getSupabase().from("follows").insert({
-        follower_id: me.id,
-        following_id: profile.id,
-        status: profile.is_private ? "pending" : "accepted",
-      });
-      if (followError) throw followError;
-      handleFollowChanged(profile.id, profile.is_private ? "pending" : "accepted");
-      const remaining = suggestions.filter((row) => row.id !== profile.id);
-      setSuggestions(remaining);
-      showNotice(profile.is_private ? "Solicitação enviada." : `Você começou a seguir @${profile.username}.`);
-      // Repõe a sugestão com gente nova, sem repetir quem já apareceu.
-      const seen = [...seenSuggestionIds, profile.id, ...remaining.map((row) => row.id)];
-      setSeenSuggestionIds(seen);
-      const fresh = await loadSuggestions(me.id, {
-        goal: me.fitness_goal,
-        excludeIds: seen,
-        limit: 1,
-      }).catch(() => [] as Profile[]);
-      if (fresh.length) setSuggestions((rows) => [...rows, ...fresh.filter((row) => !rows.some((r) => r.id === row.id))]);
-      if (view === "feed") {
-        try { await loadMainPosts(me, "feed"); } catch { /* feed mantém o que tem */ }
-      }
-    } catch (err) {
-      showError(errorMessage(err));
-    } finally {
-      followBusyRef.current.delete(profile.id);
-      setBusy(false);
-    }
-  }
-
-  async function renewSuggestions() {
-    if (!me) return;
-    const seen = [...seenSuggestionIds, ...suggestions.map((row) => row.id)];
-    const rows = await refreshSuggestions(me, seen);
-    if (rows.length) {
-      setSeenSuggestionIds(seen);
-    } else {
-      // Acabou gente nova: recomeça o ciclo em vez de deixar vazio.
-      setSeenSuggestionIds([]);
-      await refreshSuggestions(me, []);
-    }
-  }
-
   function openStory(story: Story) {
     setStoryAuthorId(story.author_id);
   }
@@ -1305,7 +1237,6 @@ export default function SocialApp() {
           onDone={(profile) => {
             setMe(profile);
             setOnboarding("done");
-            void refreshSuggestions(profile);
             void loadMainPosts(profile, "feed").catch(() => undefined);
           }}
           onOpenEvolution={(profile) => {
@@ -1320,40 +1251,6 @@ export default function SocialApp() {
       </ConsentGate>
     );
   }
-
-  const suggestionsBlock = (className: string) => (
-    <section className={`card panel suggestions-block ${className}`} aria-label="Sugestões para seguir">
-      <div className="row">
-        <h2 className="grow">Sugestões para seguir</h2>
-        <button type="button" className="btn secondary small" disabled={busy} onClick={() => void renewSuggestions()}>
-          Ver outras
-        </button>
-      </div>
-      {sectionErrors.suggestions ? (
-        <SectionError message={sectionErrors.suggestions} onRetry={() => void refreshSuggestions(me, seenSuggestionIds)} />
-      ) : suggestions.length === 0 ? (
-        <p className="muted">Sem sugestões novas agora. Explore pessoas e hashtags em Explorar.</p>
-      ) : (
-        <div className="list">
-          {suggestions.filter((profile) => !followStatusById[profile.id]).map((profile) => (
-            <div className="list-item" key={profile.id}>
-              <Avatar profile={profile} />
-              <button className="grow" style={{ background: "none", border: 0, color: "inherit", textAlign: "left", padding: 0 }} onClick={() => openProfile(profile.id)}>
-                <strong>@{profile.username}</strong>
-                <div className="muted small">
-                  {profile.display_name}
-                  {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : ""}
-                </div>
-              </button>
-              <button className="btn small" disabled={busy} onClick={() => void followSuggestion(profile)}>
-                <Icon name="userPlus" size={17} />{profile.is_private ? "Solicitar" : "Seguir"}
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
 
   return (
     <ConsentGate me={me}>
@@ -1453,7 +1350,6 @@ export default function SocialApp() {
               loadingMore={loadingMorePosts}
               loadMoreRef={(element) => { loadMoreSentinelRef.current = element; }}
               onLoadMore={() => void loadMorePosts()}
-              suggestions={suggestions}
               onSearchPage={(page, term) => {
                 postsLoadSeqRef.current += 1;
                 setPostsSource(term ? { kind: "search", term } : { kind: "explore" });
@@ -1508,7 +1404,6 @@ export default function SocialApp() {
                 </button>
               </div>
             )}
-            {suggestionsBlock("suggestions-mobile")}
             {busy && posts.length === 0 && (
               <div className="skeleton-list" aria-label="Carregando publicações">
                 {[0, 1].map((item) => (
@@ -1525,7 +1420,7 @@ export default function SocialApp() {
             )}
             {!busy && !sectionErrors.feed && posts.length === 0 && (
               <Empty title="Seu feed está começando">
-                <p>Siga pessoas nas sugestões acima, descubra gente e hashtags em Explorar ou faça sua primeira publicação.</p>
+                <p>Descubra gente e hashtags em Explorar ou faça sua primeira publicação.</p>
                 <div className="row" style={{ flexWrap: "wrap", justifyContent: "center" }}>
                   <button className="btn" onClick={() => navigate("explore")}><Icon name="compass" size={19} />Explorar pessoas</button>
                   <button className="btn secondary" onClick={() => navigate("create")}>Criar publicação</button>
@@ -1800,10 +1695,7 @@ export default function SocialApp() {
 
       <aside className="rightbar">
         {view !== "explore" && (
-          <SideBannerCarousel
-            onOpenDestination={openSalesDestination}
-            fallback={suggestionsBlock("suggestions-desktop")}
-          />
+          <SideBannerCarousel onOpenDestination={openSalesDestination} />
         )}
         <section className="card panel">
           <h2>Sua evolução</h2>
@@ -1970,7 +1862,7 @@ function DiscoveryShortcuts({ onNavigate }: { onNavigate: (target: NavTarget) =>
 
 function ExploreView({
   me, posts, busy, hasMore, loadingMore, loadMoreRef, onLoadMore,
-  suggestions, onSearchPage, onGoalFilter, onOpenProfile, onOpenReel,
+  onSearchPage, onGoalFilter, onOpenProfile, onOpenReel,
   onOpenProgram, onOpenProduct, onCreate, onReport, onRefreshPost,
   onOpenCta, onError, onNotice, followStatusById, onFollowChanged, onEngagementChanged, onNavigate,
 }: {
@@ -1981,7 +1873,6 @@ function ExploreView({
   loadingMore: boolean;
   loadMoreRef: (element: HTMLDivElement | null) => void;
   onLoadMore: () => void;
-  suggestions: Profile[];
   onSearchPage: (page: Page<Post>, term: string) => void;
   onGoalFilter: (goal: string | null) => void;
   onOpenProfile: (id: string) => void;
@@ -2284,12 +2175,6 @@ function ExploreView({
   const showTags = discoveryTags.length >= 3;
   const peopleWithGoals = goals.reduce((sum, row) => sum + row.count, 0);
   const showGoals = peopleWithGoals >= 2;
-  const suggestionCards = suggestions
-    .filter((profile) => profile.id !== me.id)
-    .map(withFollowStatus)
-    .filter((profile) => !profile.follow_status)
-    .filter((profile) => !selectedGoal
-      || (profile.fitness_goal ?? "").trim().toLowerCase() === selectedGoal.trim().toLowerCase());
   // Vitrine oficial limitada: aparece, sem tomar a descoberta toda.
   const officialItems = [
     ...programs.map((program) => ({ kind: "program" as const, program })),
@@ -2377,33 +2262,6 @@ function ExploreView({
             </button>
           ))}
         </div>
-      )}
-
-      {!searching && suggestionCards.length > 0 && (
-        <section aria-label="Pessoas para seguir">
-          <h2 className="explore-section-title">Pessoas pra seguir</h2>
-          <div className="explore-people-rail">
-            {suggestionCards.map((profile) => (
-              <article className="explore-person-card" key={profile.id}>
-                <button type="button" className="explore-person-open" onClick={() => onOpenProfile(profile.id)}>
-                  <Avatar profile={profile} />
-                  <strong>@{profile.username}</strong>
-                  <span className="muted small">{profile.display_name}</span>
-                  {profile.fitness_goal && <span className="badge">{profile.fitness_goal}</span>}
-                  {profile.suggestion_reason && <span className="muted small">{profile.suggestion_reason}</span>}
-                </button>
-                <button
-                  type="button"
-                  className={`btn small ${profile.follow_status ? "secondary" : ""}`}
-                  disabled={followBusyIds.has(profile.id)}
-                  onClick={() => void toggleFollow(profile)}
-                >
-                  {followLabel(profile)}
-                </button>
-              </article>
-            ))}
-          </div>
-        </section>
       )}
 
       {!searching && visibleReels.length > 0 && (
@@ -2530,7 +2388,7 @@ function ExploreView({
               {renderGrid(visiblePosts)}
             </>
           ) : !searching && !busy && (selectedGoal
-            || (suggestionCards.length === 0 && visibleReels.length === 0
+            || (visibleReels.length === 0
               && !showTags && officialItems.length === 0)) ? (
             <Empty title={selectedGoal ? "Nada nessa meta ainda" : "Nada por aqui ainda"}>
               <p>
