@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./motion.css";
 import { APP_NAME } from "@/lib/supabase";
 import SplashIntro from "@/components/SplashIntro";
 

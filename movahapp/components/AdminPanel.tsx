@@ -21,6 +21,7 @@ import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } fr
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
 import { logAdminAction } from "@/lib/admin";
 import { friendlyErrorMessage } from "@/lib/auth";
+import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
 import { SignedImage } from "@/components/ui";
 import {
   ORDER_BUYER_COLUMNS,
@@ -1139,6 +1140,7 @@ function AdminOfficialPosts({
   useEffect(() => { setSearch(globalQuery); }, [globalQuery]);
   const [form, setForm] = useState({
     post_type: "feed" as Post["post_type"],
+    youtube_link: "",
     caption: "",
     location: "",
     allow_comments: true,
@@ -1164,6 +1166,7 @@ function AdminOfficialPosts({
     setCovers({});
     setForm(post ? {
       post_type: post.post_type,
+      youtube_link: post.youtube_video_id ? `https://www.youtube.com/shorts/${post.youtube_video_id}` : "",
       caption: post.caption,
       location: post.location ?? "",
       allow_comments: post.allow_comments,
@@ -1179,6 +1182,7 @@ function AdminOfficialPosts({
       cta_label: post.cta_label ?? "",
     } : {
       post_type: "feed",
+      youtube_link: "",
       caption: "",
       location: "",
       allow_comments: true,
@@ -1198,6 +1202,9 @@ function AdminOfficialPosts({
       location: form.location.trim() || null,
       allow_comments: form.allow_comments,
       is_official: true,
+      youtube_video_id: form.post_type === "reel" && form.youtube_link.trim()
+        ? parseYouTubeVideoId(form.youtube_link)
+        : null,
       is_pinned: form.is_pinned,
       promotion_priority: Math.min(100, Math.max(0, Number(form.promotion_priority) || 0)),
       promotion_starts_at: form.promotion_starts_at ? new Date(form.promotion_starts_at).toISOString() : null,
@@ -1262,9 +1269,27 @@ function AdminOfficialPosts({
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!editing && files.length === 0) {
-      onError("Selecione pelo menos uma foto ou vídeo para a publicação oficial.");
+    const youtubeId = form.post_type === "reel" && form.youtube_link.trim()
+      ? parseYouTubeVideoId(form.youtube_link)
+      : null;
+    if (form.post_type === "reel" && form.youtube_link.trim() && !youtubeId) {
+      onError("Esse link não parece ser de um vídeo do YouTube. Confira e tente de novo.");
       return;
+    }
+    if (!editing && files.length === 0 && !youtubeId) {
+      onError("Selecione pelo menos uma foto ou vídeo, ou cole o link do YouTube.");
+      return;
+    }
+    if (youtubeId && files.length > 0) {
+      onError("Escolha um caminho só: ou o link do YouTube, ou o arquivo de vídeo.");
+      return;
+    }
+    if (youtubeId) {
+      const check = await checkYouTubeVideo(youtubeId);
+      if (!check.ok) {
+        onError(check.message);
+        return;
+      }
     }
     if (form.post_type === "reel" && files.some((file) => !file.type.startsWith("video/"))) {
       onError("Vídeo oficial do Movah Play precisa ser um vídeo.");
@@ -1405,8 +1430,21 @@ function AdminOfficialPosts({
               <option value="reel">Movah Play</option>
             </select>
           </label>
+          {form.post_type === "reel" && (
+            <label>
+              Link do YouTube (opcional)
+              <input
+                value={form.youtube_link}
+                onChange={(e) => setForm({ ...form, youtube_link: e.target.value })}
+                placeholder="Cole o link do Shorts ou do vídeo"
+                inputMode="url"
+                autoComplete="off"
+              />
+              <span className="muted small">Com o link, o vídeo fica no YouTube e toca dentro da Movah. Sem link, envie o arquivo abaixo.</span>
+            </label>
+          )}
           <label>
-            {editing ? "Adicionar mídia (opcional)" : form.post_type === "reel" ? "Vídeo" : "Fotos e vídeos"}
+            {editing ? "Adicionar mídia (opcional)" : form.post_type === "reel" ? "Vídeo (se não usar o link)" : "Fotos e vídeos"}
             <input
               type="file"
               accept={form.post_type === "reel" ? "video/*" : "image/*,video/*"}
@@ -1518,7 +1556,10 @@ function AdminOfficialPosts({
           return (
             <article className="card panel admin-content-card" key={post.id}>
               <div className="admin-thumb">
-                {firstMedia?.url && firstMedia.media_type === "image" ? (
+                {post.youtube_video_id ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
+                ) : firstMedia?.url && firstMedia.media_type === "image" ? (
 <SignedImage bucket="post-media" path={firstMedia.storage_path} url={firstMedia.url} alt={post.caption || "Publicação oficial"} transformWidth={360} width={360} height={360} />
                 ) : firstMedia?.url && firstMedia.media_type === "video" ? (
                   <VideoThumb src={firstMedia.url} coverUrl={firstMedia.cover_url} coverPath={firstMedia.cover_path} />
@@ -1726,7 +1767,10 @@ function AdminContent({
         return (
           <article className="card panel admin-content-card" key={`post-${post.id}`}>
             <div className="admin-thumb">
-              {firstMedia?.url && firstMedia.media_type === "image" ? (
+              {post.youtube_video_id ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
+              ) : firstMedia?.url && firstMedia.media_type === "image" ? (
 <SignedImage bucket="post-media" path={firstMedia.storage_path} url={firstMedia.url} alt={post.caption || "Publicação"} transformWidth={360} width={360} height={360} />
               ) : firstMedia?.url && firstMedia.media_type === "video" ? (
                 <VideoThumb src={firstMedia.url} coverUrl={firstMedia.cover_url} coverPath={firstMedia.cover_path} />

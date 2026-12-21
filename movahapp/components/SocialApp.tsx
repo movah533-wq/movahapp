@@ -28,6 +28,7 @@ import { notificationSoundsEnabled, playNotificationSound, setNotificationSounds
 import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { validateMediaFiles } from "@/lib/mediaValidation";
+import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
 import { openOverlay } from "@/lib/overlay";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
@@ -2220,7 +2221,10 @@ function ExploreView({
           : `Abrir publicação de @${post.author?.username ?? "usuário"}`}
         onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
       >
-        {media?.url ? (
+        {post.youtube_video_id ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
+        ) : media?.url ? (
           media.media_type === "video"
             ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
             : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
@@ -2416,7 +2420,10 @@ function ExploreView({
                   aria-label={`Abrir no Movah Play o vídeo de @${post.author?.username ?? "usuário"}`}
                   onClick={() => onOpenReel(post)}
                 >
-                  {media?.url && <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />}
+                  {post.youtube_video_id
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
+                    : media?.url && <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />}
                   <span className="explore-tile-play"><Icon name="play" filled /></span>
                   <span className="explore-reel-author">@{post.author?.username}</span>
                 </button>
@@ -2700,6 +2707,11 @@ function CreateView({
   const [location, setLocation] = useState("");
   const [allowComments, setAllowComments] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
+  // Movah Play por link do YouTube: guarda só o código, arquivo fica lá.
+  const [youtubeId, setYoutubeId] = useState<string | null>(null);
+  const [youtubeLink, setYoutubeLink] = useState("");
+  const [youtubePanel, setYoutubePanel] = useState(false);
+  const [youtubeChecking, setYoutubeChecking] = useState(false);
   // Capa escolhida por vídeo (momento do vídeo ou imagem da galeria).
   // Sem capa aqui, a miniatura é o primeiro frame automático.
   const [covers, setCovers] = useState<Record<string, File>>({});
@@ -2775,8 +2787,8 @@ function CreateView({
 
   const dirtyRef = useRef(false);
   useEffect(() => {
-    dirtyRef.current = Boolean(caption.trim() || location.trim() || files.length);
-  }, [caption, location, files.length]);
+    dirtyRef.current = Boolean(caption.trim() || location.trim() || files.length || youtubeId);
+  }, [caption, location, files.length, youtubeId]);
   const requestCloseRef = useRef<() => void>(() => undefined);
   // Voltar do aparelho fecha o Criar (confirmando descarte se houver
   // legenda/mídia), sem cair na tela anterior por baixo.
@@ -2842,9 +2854,33 @@ function CreateView({
     else {
       setVisibleViewport(null);
       setFiles([]);
+      setYoutubeId(null);
       setCovers({});
       setSelectedPreview(0);
       setStep("capture");
+    }
+  }
+
+  async function applyYouTubeLink() {
+    const videoId = parseYouTubeVideoId(youtubeLink);
+    if (!videoId) {
+      onError("Esse link não parece ser de um vídeo do YouTube. Cole o link do Shorts ou do vídeo e tente de novo.");
+      return;
+    }
+    setYoutubeChecking(true);
+    try {
+      const check = await checkYouTubeVideo(videoId);
+      if (!check.ok) {
+        onError(check.message);
+        return;
+      }
+      setFiles([]);
+      setCovers({});
+      setYoutubeId(videoId);
+      setYoutubePanel(false);
+      setStep("details");
+    } finally {
+      setYoutubeChecking(false);
     }
   }
 
@@ -2859,6 +2895,7 @@ function CreateView({
     });
     if (errors.length) onError(errors.join(" "));
     if (!valid.length) return;
+    if (!append) setYoutubeId(null);
     setFiles((current) => (append ? [...current, ...valid] : valid));
     if (!append) setSelectedPreview(0);
     setStep("details");
@@ -2882,7 +2919,7 @@ function CreateView({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (submitRef.current) return;
-    if (!files.length) { onError("Selecione pelo menos uma foto ou vídeo."); return; }
+    if (!files.length && !(mode === "reel" && youtubeId)) { onError("Selecione pelo menos uma foto ou vídeo, ou cole o link do YouTube."); return; }
     if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("No Movah Play, o arquivo precisa ser um vídeo."); return; }
     if (caption.length > captionLimit) {
       onError(mode === "story"
@@ -2894,6 +2931,20 @@ function CreateView({
     setBusy(true);
     const supabase = getSupabase();
     try {
+      // Movah Play por link: nenhum arquivo sobe, só o código do vídeo.
+      if (mode === "reel" && youtubeId && !files.length) {
+        const { error } = await supabase.from("posts").insert({
+          author_id: me.id,
+          caption,
+          location: location || null,
+          post_type: "reel",
+          youtube_video_id: youtubeId,
+          allow_comments: allowComments,
+        });
+        if (error) throw error;
+        await onDone("Vídeo publicado no Movah Play.");
+        return;
+      }
       const controller = new AbortController();
       optimizeAbortRef.current = controller;
       const results: OptimizeResult[] = [];
@@ -3066,6 +3117,7 @@ function CreateView({
             </button>
           </div>
         ) : (
+          <>
           <CameraCapture
             embedded
             initialMode={mode === "reel" ? "video" : "photo"}
@@ -3078,6 +3130,32 @@ function CreateView({
             onFallback={handleFallback}
             footer={lockMode ? undefined : modeTabs}
           />
+          {mode === "reel" && !youtubePanel && (
+            <button type="button" className="create-youtube-open" onClick={() => setYoutubePanel(true)}>
+              <Icon name="play" size={19} /> Colar link do YouTube
+            </button>
+          )}
+          {mode === "reel" && youtubePanel && (
+            <div className="create-youtube-panel" role="dialog" aria-label="Publicar com link do YouTube">
+              <strong>Vídeo do YouTube no Movah Play</strong>
+              <p>Suba o vídeo no YouTube (Shorts) e cole o link aqui. Ele toca dentro da Movah e o arquivo fica lá, sem ocupar espaço aqui.</p>
+              <input
+                value={youtubeLink}
+                onChange={(event) => setYoutubeLink(event.target.value)}
+                placeholder="Cole o link do vídeo ou do Shorts"
+                inputMode="url"
+                autoComplete="off"
+                aria-label="Link do vídeo do YouTube"
+              />
+              <div className="create-youtube-actions">
+                <button type="button" className="btn secondary" disabled={youtubeChecking} onClick={() => setYoutubePanel(false)}>Voltar</button>
+                <button type="button" className="btn" disabled={youtubeChecking || !youtubeLink.trim()} onClick={() => void applyYouTubeLink()}>
+                  {youtubeChecking ? "Conferindo…" : "Usar este vídeo"}
+                </button>
+              </div>
+            </div>
+          )}
+          </>
         )
       ) : (
         <form
@@ -3112,7 +3190,10 @@ function CreateView({
 
           <div className="create-details-scroll" ref={detailsScrollRef}>
             <div className="create-preview-main">
-              {previews[Math.min(selectedPreview, Math.max(0, previews.length - 1))] && (() => {
+              {youtubeId && !files.length ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="create-youtube-thumb" src={youTubeThumbnailUrl(youtubeId)} alt="Capa do vídeo do YouTube" />
+              ) : previews[Math.min(selectedPreview, Math.max(0, previews.length - 1))] && (() => {
                 const preview = previews[Math.min(selectedPreview, previews.length - 1)];
                 return preview.file.type.startsWith("video/")
                   ? <video key={preview.url} src={preview.url} controls playsInline preload="metadata" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} />
@@ -3289,6 +3370,7 @@ function CreateView({
               setLocation("");
               setVisibleViewport(null);
               setFiles([]);
+              setYoutubeId(null);
               setSelectedPreview(0);
               setStep("capture");
               setOverlayNonce((value) => value + 1);
@@ -3785,11 +3867,14 @@ function ProfileView({
                 aria-label={post.post_type === "reel" ? "Abrir no Movah Play" : "Abrir publicação"}
                 onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
               >
-                {media?.url && (media.media_type === "video"
-                  ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
-                  : (
-                    <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
-                  ))}
+                {post.youtube_video_id
+                  // eslint-disable-next-line @next/next/no-img-element
+                  ? <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
+                  : media?.url && (media.media_type === "video"
+                    ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
+                    : (
+                      <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
+                    ))}
                 {(post.post_type === "reel" || (post.media?.length ?? 0) > 1) && (
                   <span className="grid-item-badge"><Icon name={post.post_type === "reel" ? "reels" : "gallery"} /></span>
                 )}

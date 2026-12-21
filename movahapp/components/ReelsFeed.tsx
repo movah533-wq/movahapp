@@ -9,6 +9,7 @@ import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type Post, type Profile } from "@/lib/types";
 import { Avatar, ConfirmDialog, Empty, Loading } from "@/components/ui";
+import { youTubeEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
 import { ActionMenu, Icon } from "@/components/icons";
 
 interface Props {
@@ -168,12 +169,18 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   }, [syncPlayback]);
 
   function togglePlayback(index: number) {
-    const video = videoRefs.current[index];
-    if (!video) return;
     if (index !== activeIndex) {
       itemRefs.current[index]?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
       return;
     }
+    // Vídeo do YouTube: quem pausa/continua é a Movah, por comando
+    // oficial ao player incorporado — nenhum controle do YouTube.
+    if (posts[index]?.youtube_video_id) {
+      setManualPaused((value) => !value);
+      return;
+    }
+    const video = videoRefs.current[index];
+    if (!video) return;
     if (video.paused) {
       setManualPaused(false);
       video.muted = muted;
@@ -272,6 +279,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             me={me}
             index={index}
             active={index === activeIndex}
+            near={Math.abs(index - activeIndex) <= 1}
             muted={muted}
             manualPaused={manualPaused || reducedMotion}
             itemRef={(node) => { itemRefs.current[index] = node; }}
@@ -324,6 +332,7 @@ interface ReelItemProps {
   me: Profile;
   index: number;
   active: boolean;
+  near: boolean;
   muted: boolean;
   manualPaused: boolean;
   itemRef: (node: HTMLElement | null) => void;
@@ -348,6 +357,7 @@ function ReelItem({
   me,
   index,
   active,
+  near,
   muted,
   manualPaused,
   itemRef,
@@ -577,7 +587,20 @@ function ReelItem({
       aria-label={`Vídeo do Movah Play de @${post.author?.username ?? "usuario"}`}
       aria-hidden={!active}
     >
-      {media?.media_type === "video" && videoSrc && !videoError ? (
+      {post.youtube_video_id && !videoError ? (
+        <YouTubeReel
+          videoId={post.youtube_video_id}
+          title={post.caption || "Vídeo do Movah Play"}
+          active={active}
+          near={near}
+          muted={muted}
+          paused={manualPaused}
+          onTogglePlayback={onTogglePlayback}
+          onProgress={setProgress}
+          onPlayingChange={setIsPlaying}
+          onError={() => setVideoError(true)}
+        />
+      ) : media?.media_type === "video" && videoSrc && !videoError ? (
         <video
           ref={videoRef}
           className="reel-video"
@@ -610,13 +633,15 @@ function ReelItem({
       ) : (
         <div className="reel-unavailable">
           <strong>Vídeo indisponível</strong>
-          <span>Este arquivo não pôde ser carregado agora.</span>
+          <span>{post.youtube_video_id
+            ? "Este vídeo não está tocando fora do YouTube agora. Quem publicou pode conferir se a incorporação continua ligada lá."
+            : "Este arquivo não pôde ser carregado agora."}</span>
         </div>
       )}
 
       <div className="reel-gradient" aria-hidden="true" />
 
-      {active && videoSrc && !videoError && (!isPlaying || manualPaused) && (
+      {active && (videoSrc || post.youtube_video_id) && !videoError && (!isPlaying || manualPaused) && (
         <button type="button" className="reel-play" onClick={onTogglePlayback} aria-label="Reproduzir vídeo">
           <Icon name="play" />
         </button>
@@ -825,5 +850,116 @@ function ReelItem({
         />
       )}
     </article>
+  );
+}
+
+/**
+ * Vídeo do YouTube atrás, em tela cheia, com só os controles da Movah
+ * por cima. A incorporação é a oficial, na configuração mais limpa
+ * permitida (sem controles nem relacionados). Tocar na tela
+ * pausa/continua pela Movah, por comando oficial ao player.
+ */
+function YouTubeReel({
+  videoId,
+  title,
+  active,
+  near,
+  muted,
+  paused,
+  onTogglePlayback,
+  onProgress,
+  onPlayingChange,
+  onError,
+}: {
+  videoId: string;
+  title: string;
+  active: boolean;
+  near: boolean;
+  muted: boolean;
+  paused: boolean;
+  onTogglePlayback: () => void;
+  onProgress: (percent: number) => void;
+  onPlayingChange: (playing: boolean) => void;
+  onError: () => void;
+}) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [ready, setReady] = useState(false);
+  // Endereço fixo na montagem: mudar autoplay/mute depois é por comando,
+  // sem recarregar o vídeo.
+  const [src] = useState(() => youTubeEmbedUrl(videoId, { autoplay: true, muted: true }));
+
+  const sendCommand = useCallback((func: string) => {
+    frameRef.current?.contentWindow?.postMessage(
+      JSON.stringify({ event: "command", func, args: [] }),
+      "https://www.youtube-nocookie.com",
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    sendCommand(muted ? "mute" : "unMute");
+    if (active && !paused && !document.hidden) sendCommand("playVideo");
+    else sendCommand("pauseVideo");
+  }, [ready, active, paused, muted, sendCommand]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== "https://www.youtube-nocookie.com") return;
+      if (event.source !== frameRef.current?.contentWindow) return;
+      let data: { event?: string; info?: { currentTime?: number; duration?: number; playerState?: number } } | null = null;
+      try {
+        data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+      if (!data) return;
+      if (data.event === "onError") {
+        onError();
+        return;
+      }
+      if (data.event === "infoDelivery" && data.info) {
+        const { currentTime, duration, playerState } = data.info;
+        if (typeof currentTime === "number" && typeof duration === "number" && duration > 0) {
+          onProgress(Math.min(100, (currentTime / duration) * 100));
+        }
+        if (typeof playerState === "number") onPlayingChange(playerState === 1);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onError, onPlayingChange, onProgress]);
+
+  return (
+    <div className="reel-youtube">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="reel-youtube-backdrop" src={youTubeThumbnailUrl(videoId)} alt="" aria-hidden="true" />
+      {near ? (
+        <iframe
+          ref={frameRef}
+          className="reel-youtube-frame"
+          src={src}
+          title={title}
+          allow="autoplay; encrypted-media; picture-in-picture"
+          referrerPolicy="strict-origin-when-cross-origin"
+          onLoad={() => {
+            frameRef.current?.contentWindow?.postMessage(
+              JSON.stringify({ event: "listening", id: videoId }),
+              "https://www.youtube-nocookie.com",
+            );
+            setReady(true);
+          }}
+        />
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img className="reel-youtube-frame reel-youtube-thumb" src={youTubeThumbnailUrl(videoId)} alt="" />
+      )}
+      <button
+        type="button"
+        className="reel-tap"
+        onClick={onTogglePlayback}
+        aria-label={paused ? "Continuar vídeo" : "Pausar vídeo"}
+        tabIndex={active ? 0 : -1}
+      />
+    </div>
   );
 }

@@ -9,6 +9,7 @@ import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, temporaryPostLabel, type Post, type PostMedia, type Profile } from "@/lib/types";
 import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
+import { youTubeThumbnailUrl } from "@/lib/youtube";
 
 interface Props {
   post: Post;
@@ -251,10 +252,13 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         />
       </header>
 
-      {media && post.post_type === "reel" && onOpenReel ? (
+      {(media || post.youtube_video_id) && post.post_type === "reel" && onOpenReel ? (
         <div className="media-box reel-thumb-box">
           <button type="button" className="reel-thumb" onClick={() => onOpenReel(post)} aria-label="Abrir no Movah Play">
-            {media.url ? <RenewVideo media={media} muted preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
+            {post.youtube_video_id
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
+              : media?.url ? <RenewVideo media={media} muted preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
             <span className="reel-thumb-badge"><Icon name="reels" size={15} /> Movah Play</span>
             <span className="reel-thumb-play"><Icon name="play" size={34} /></span>
           </button>

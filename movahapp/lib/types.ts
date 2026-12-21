@@ -49,6 +49,8 @@ export interface Post {
   caption: string;
   location: string | null;
   post_type: "feed" | "reel";
+  /** Movah Play por link: código do vídeo no YouTube (arquivo fica lá). */
+  youtube_video_id?: string | null;
   /** Nulo = fixo. Preenchido = temporário, some ao expirar (24h). */
   expires_at?: string | null;
   allow_comments: boolean;

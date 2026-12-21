@@ -1,0 +1,298 @@
+/* Movah em movimento: camada de animação do app inteiro.
+   Só transform/opacity (e o degradê correndo devagar onde ele já existe),
+   pra não travar celular fraco nem gastar bateria. Quem ligou
+   "menos movimento" no aparelho fica com tudo parado, como antes. */
+
+:root {
+  --movah-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --movah-out: cubic-bezier(.22, .9, .28, 1);
+  --movah-gradient: linear-gradient(120deg, #7c3aed, #d946ef 45%, #f97316 80%, #d946ef);
+}
+
+@keyframes movah-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes movah-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes movah-pop {
+  0% { transform: scale(.6); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+@keyframes movah-heart-pop {
+  0% { transform: scale(.5) rotate(-8deg); }
+  50% { transform: scale(1.35) rotate(4deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+@keyframes movah-gradient-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes movah-glow-breathe {
+  0%, 100% { box-shadow: 0 12px 30px rgba(217, 70, 239, .38); }
+  50% { box-shadow: 0 12px 42px rgba(249, 115, 22, .5); }
+}
+@keyframes movah-dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.5); opacity: .75; }
+}
+@keyframes movah-badge-pop {
+  0% { transform: scale(.4); }
+  60% { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+@keyframes movah-modal-in {
+  from { opacity: 0; transform: translateY(16px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Anel de story girando devagar (onde o aparelho suporta) */
+@property --movah-angle {
+  syntax: "<angle>";
+  initial-value: 180deg;
+  inherits: false;
+}
+@keyframes movah-ring-spin { to { --movah-angle: 540deg; } }
+.story-ring:not(.viewed) {
+  background: conic-gradient(from var(--movah-angle), #7c3aed, #d946ef, #f97316, #7c3aed);
+  animation: movah-ring-spin 7s linear infinite;
+}
+
+/* ---------- Degradê vivo onde ele já aparece ---------- */
+.btn:not(.secondary):not(.danger):not(.google),
+.tabs button.active,
+.explore-tabs button.active,
+.store-chip.active,
+.shopping-item.status-bought .shopping-check {
+  background-image: var(--movah-gradient);
+  background-size: 220% 220%;
+  animation: movah-gradient-flow 7s ease-in-out infinite;
+}
+.btn {
+  transition: transform .18s var(--movah-spring), box-shadow .25s ease, background .18s ease, filter .18s ease;
+}
+.btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.07); }
+.btn:active:not(:disabled) { transform: scale(.965); }
+.health-progress-fill {
+  background-image: var(--movah-gradient);
+  background-size: 220% 100%;
+  animation: movah-gradient-flow 5s ease-in-out infinite;
+}
+
+/* ---------- Ícones vivos ---------- */
+button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
+  transition: transform .22s var(--movah-spring), filter .22s ease, color .18s ease;
+}
+.icon-action:active:not(:disabled) .ui-icon { transform: scale(.8); }
+.icon-action.active .ui-icon { animation: movah-heart-pop .45s var(--movah-spring); }
+.story-heart.liked .ui-icon, .story-heart.liked svg { animation: movah-heart-pop .45s var(--movah-spring); }
+.round-icon-btn { transition: background .18s ease, transform .22s var(--movah-spring), box-shadow .25s ease; }
+.round-icon-btn:hover { box-shadow: 0 6px 22px rgba(217, 70, 239, .35); }
+.round-icon-btn:active { transform: scale(.9); }
+.icon-badge { animation: movah-badge-pop .4s var(--movah-spring); }
+.brand-logo-button { transition: transform .25s var(--movah-spring); }
+.brand-logo-button:hover { transform: scale(1.04); }
+.brand-logo-button:active { transform: scale(.96); }
+
+@media (hover: hover) {
+  .icon-action:hover:not(:disabled) .ui-icon { transform: scale(1.14) rotate(-4deg); }
+  .nav button:hover .nav-icon, .admin-nav button:hover .admin-nav-icon { transform: scale(1.15); }
+}
+
+/* Menu inferior e lateral: ícone ativo com vida */
+.mobile-nav button .nav-icon { transition: transform .28s var(--movah-spring), filter .25s ease; }
+.mobile-nav button.active .nav-icon {
+  animation: movah-pop .45s var(--movah-spring);
+  filter: drop-shadow(0 3px 10px rgba(217, 70, 239, .65));
+}
+.mobile-nav button.active::after { animation: movah-dot-pulse 2.2s ease-in-out infinite; }
+.mobile-nav button:active .nav-icon { transform: scale(.82); }
+.mobile-nav button.create {
+  background-image: var(--movah-gradient);
+  background-size: 220% 220%;
+  animation: movah-gradient-flow 6s ease-in-out infinite, movah-glow-breathe 3.4s ease-in-out infinite;
+}
+.mobile-nav button.create:active .nav-icon { transform: rotate(90deg) scale(.9); }
+.nav button.active .nav-icon, .admin-nav button.active .admin-nav-icon {
+  animation: movah-pop .4s var(--movah-spring);
+  filter: drop-shadow(0 2px 8px rgba(217, 70, 239, .55));
+}
+.nav button:active, .admin-nav button:active { transform: scale(.98); }
+
+/* ---------- Vidro/transparência com leitura garantida ---------- */
+.topbar, .mobile-nav {
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+}
+.card {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.028));
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255,255,255,.08);
+}
+
+/* ---------- Entrada de telas e cards ---------- */
+.main > * { animation: movah-rise .45s var(--movah-out) both; }
+.main > *:nth-child(2) { animation-delay: .04s; }
+.main > *:nth-child(3) { animation-delay: .08s; }
+.main > *:nth-child(4) { animation-delay: .12s; }
+.post, .store-card, .challenge-card-mini, .product-card, .program-card,
+.explore-person-card, .list-item, .shopping-item {
+  animation: movah-rise .5s var(--movah-out) both;
+}
+.post:nth-child(2), .store-card:nth-child(2), .list-item:nth-child(2) { animation-delay: .05s; }
+.post:nth-child(3), .store-card:nth-child(3), .list-item:nth-child(3) { animation-delay: .1s; }
+.post:nth-child(4), .store-card:nth-child(4), .list-item:nth-child(4) { animation-delay: .15s; }
+.post:nth-child(5), .store-card:nth-child(5), .list-item:nth-child(5) { animation-delay: .2s; }
+.story { animation: movah-rise .45s var(--movah-out) both; }
+.story:nth-child(2) { animation-delay: .04s; }
+.story:nth-child(3) { animation-delay: .08s; }
+.story:nth-child(4) { animation-delay: .12s; }
+.story:nth-child(5) { animation-delay: .16s; }
+.story:active .story-ring { transform: scale(.92); }
+.story-ring { transition: transform .22s var(--movah-spring); }
+.bubble:last-child { animation: movah-rise .3s var(--movah-out) both; }
+
+/* Cards respondem ao passar o mouse (computador) */
+.store-card, .challenge-card-mini, .product-card, .program-card, .explore-person-card, .grid-item {
+  transition: transform .25s var(--movah-out), border-color .2s ease, box-shadow .3s ease;
+}
+.store-card-media img, .challenge-card-cover img, .cover img, .grid-item img, .grid-item video {
+  transition: transform .5s var(--movah-out);
+}
+@media (hover: hover) {
+  .challenge-card-mini:hover, .product-card:hover, .program-card:hover, .explore-person-card:hover {
+    transform: translateY(-4px);
+    border-color: rgba(217, 70, 239, .55);
+    box-shadow: 0 18px 44px rgba(124, 58, 237, .3);
+  }
+  .store-card:hover .store-card-media img,
+  .challenge-card-mini:hover .challenge-card-cover img,
+  .product-card:hover .cover img, .program-card:hover .cover img,
+  .grid-item:hover img, .grid-item:hover video { transform: scale(1.06); }
+}
+.store-card:active, .challenge-card-mini:active, .grid-item:active { transform: scale(.98); }
+
+/* ---------- Carrosséis deslizando suaves ---------- */
+.stories, .challenges-track, .store-carousel, .store-category-chips,
+.explore-people-rail, .explore-reels-rail, .explore-official-rail, .evo-scroll {
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+}
+.tabs button, .store-chip, .explore-tabs button {
+  transition: transform .2s var(--movah-spring), background .18s ease, color .18s ease, border-color .18s ease;
+}
+.tabs button:active, .store-chip:active, .explore-tabs button:active { transform: scale(.94); }
+
+/* ---------- Janelas, toast e menus ---------- */
+.modal-backdrop { animation: movah-fade .22s ease both; }
+.modal { animation: movah-modal-in .32s var(--movah-out) both; }
+@keyframes movah-toast-in {
+  from { opacity: 0; transform: translate(-50%, 16px) scale(.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.toast { animation: movah-toast-in .38s var(--movah-spring) both; }
+.drawer .nav button { animation: movah-rise .4s var(--movah-out) both; }
+.drawer .nav button:nth-child(2) { animation-delay: .03s; }
+.drawer .nav button:nth-child(3) { animation-delay: .06s; }
+.drawer .nav button:nth-child(4) { animation-delay: .09s; }
+.drawer .nav button:nth-child(5) { animation-delay: .12s; }
+.drawer .nav button:nth-child(6) { animation-delay: .15s; }
+
+/* ---------- Admin: movimento discreto, é ferramenta ---------- */
+.admin-main > * { animation: movah-rise .35s var(--movah-out) both; }
+.admin-nav button { transition: background .16s ease, color .16s ease, transform .2s var(--movah-out); }
+.admin-kanban-card, .admin-alert-row { transition: transform .2s var(--movah-out), border-color .18s ease, box-shadow .25s ease; }
+@media (hover: hover) {
+  .admin-kanban-card:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(0,0,0,.35); }
+  .admin-panel-content tbody tr { transition: background .15s ease; }
+  .admin-panel-content tbody tr:hover { background: rgba(168, 85, 247, .07); }
+}
+
+/* ---------- Menos movimento: tudo parado, como a pessoa pediu ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .main > *, .post, .store-card, .challenge-card-mini, .product-card, .program-card,
+  .explore-person-card, .list-item, .shopping-item, .story, .bubble:last-child,
+  .modal, .modal-backdrop, .toast, .drawer .nav button, .admin-main > *,
+  .icon-action.active .ui-icon, .story-heart.liked .ui-icon,
+  .mobile-nav button.active .nav-icon, .mobile-nav button.active::after,
+  .nav button.active .nav-icon, .admin-nav button.active .admin-nav-icon,
+  .icon-badge, .story-ring:not(.viewed),
+  .btn:not(.secondary):not(.danger):not(.google),
+  .tabs button.active, .explore-tabs button.active, .store-chip.active,
+  .mobile-nav button.create, .health-progress-fill,
+  .shopping-item.status-bought .shopping-check { animation: none; }
+  .btn, button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon,
+  .mobile-nav button .nav-icon, .round-icon-btn, .brand-logo-button,
+  .store-card, .challenge-card-mini, .product-card, .program-card,
+  .explore-person-card, .grid-item, .tabs button, .store-chip,
+  .explore-tabs button, .admin-nav button, .admin-kanban-card,
+  .store-card-media img, .challenge-card-cover img, .cover img,
+  .grid-item img, .grid-item video { transition: none; }
+  .stories, .challenges-track, .store-carousel, .store-category-chips,
+  .explore-people-rail, .explore-reels-rail, .explore-official-rail,
+  .evo-scroll { scroll-behavior: auto; }
+}
+
+/* ---------- Movah Play por link do YouTube ---------- */
+.reel-item { container-type: size; }
+.reel-youtube { position: absolute; inset: 0; overflow: hidden; background: #030105; }
+.reel-youtube-backdrop {
+  position: absolute; inset: -8%;
+  width: 116%; height: 116%;
+  object-fit: cover;
+  filter: blur(28px) saturate(1.3) brightness(.55);
+}
+.reel-youtube-frame {
+  position: absolute; inset: 0; margin: auto;
+  width: min(100cqw, 56.25cqh);
+  aspect-ratio: 9 / 16;
+  max-height: 100%;
+  border: 0; display: block; background: #000;
+}
+.reel-youtube-thumb { object-fit: cover; }
+.reel-tap {
+  position: absolute; inset: 0; z-index: 2;
+  border: 0; padding: 0; background: transparent; cursor: pointer;
+}
+.reel-play { z-index: 3; }
+
+/* Colar link do YouTube ao publicar no Movah Play */
+.create-youtube-open {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(7.2rem + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  display: inline-flex; align-items: center; gap: .5rem;
+  min-height: 48px; padding: .7rem 1.15rem;
+  border: 1px solid rgba(255,255,255,.35); border-radius: 999px;
+  background: rgba(5,3,8,.62); color: #fff; font-weight: 850;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px rgba(0,0,0,.45);
+  transition: transform .22s var(--movah-spring), background .18s ease;
+}
+.create-youtube-open:active { transform: translateX(-50%) scale(.95); }
+.create-youtube-panel {
+  position: absolute; left: .8rem; right: .8rem;
+  bottom: calc(6.4rem + env(safe-area-inset-bottom, 0px));
+  z-index: 21;
+  display: grid; gap: .7rem; padding: 1rem;
+  border: 1px solid rgba(216,180,254,.3); border-radius: 20px;
+  background: linear-gradient(180deg, #1d0b33, #0d0519);
+  box-shadow: 0 24px 70px rgba(0,0,0,.6);
+  animation: movah-modal-in .32s var(--movah-out) both;
+}
+.create-youtube-panel strong { font-size: 1.02rem; }
+.create-youtube-panel p { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.45; }
+.create-youtube-panel input {
+  min-height: 52px; border-radius: 14px;
+  border: 1px solid var(--line); background: rgba(255,255,255,.07);
+  color: #fff; padding: .8rem 1rem; font: inherit; width: 100%;
+}
+.create-youtube-actions { display: flex; gap: .6rem; }
+.create-youtube-actions .btn { flex: 1; min-height: 50px; }
+.create-youtube-thumb {
+  width: 100%; height: 100%; object-fit: contain; display: block; background: #000;
+}
+@media (prefers-reduced-motion: reduce) {
+  .create-youtube-panel { animation: none; }
+  .create-youtube-open { transition: none; }
+}
