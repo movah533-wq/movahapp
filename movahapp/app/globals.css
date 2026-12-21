@@ -6775,3 +6775,26 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   .store-card-name { font-size: .92rem; }
   .store-section-actions button:not(.store-see-all) { display: none; }
 }
+
+/* Capas de detalhe (desafio, programa, produto e anúncio):
+   a imagem nunca empurra a grade nem vaza da tela. A coluna
+   encolhe de verdade (minmax(0, 1fr)) e a capa fica inteira,
+   proporcional, dentro do cartão — celular e computador. */
+.list { grid-template-columns: minmax(0, 1fr); }
+.list > *, .cards-grid > *, .card-body > * { min-width: 0; }
+.cards-grid { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
+.program-card, .product-card, .ad-card { width: 100%; max-width: 100%; min-width: 0; }
+.cover, .product-cover, .challenge-card-cover, .store-gallery-main {
+  width: 100%; max-width: 100%; min-width: 0; overflow: hidden;
+}
+.cover img, .product-cover img, .challenge-card-cover img,
+.store-gallery-main img, .store-card-media img,
+.ad-media img, .ad-media video, .ad-media-image,
+.side-banner-cover {
+  max-width: 100%; min-width: 0;
+}
+.ad-media-button, .side-banner-main { max-width: 100%; min-width: 0; overflow: hidden; }
+.ad-media-image { height: auto; }
+@media (max-width: 900px) {
+  .cards-grid { grid-template-columns: minmax(0, 1fr); }
+}
