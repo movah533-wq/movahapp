@@ -6,13 +6,21 @@ import type { PlatformSettings, UserLegalConsent } from "@/lib/types";
  * Ao mudar o texto de forma relevante, suba a versão: quem já
  * aceitou a anterior verá a tela de aceite de novo no próximo acesso.
  */
-export const TERMS_VERSION = "2026-12-20";
-export const PRIVACY_VERSION = "2026-12-20";
+export const TERMS_VERSION = "2026-12-20.2";
+export const PRIVACY_VERSION = "2026-12-20.2";
 export const LEGAL_UPDATED_LABEL = "20 de dezembro de 2026";
 export const MINIMUM_AGE = 18;
 
-/** Colunas públicas de platform_settings (vendas + identidade legal). */
+/** Colunas públicas de platform_settings (vendas + identidade legal + confiança na compra). */
 export const PLATFORM_SETTINGS_COLUMNS =
+  "id,sales_whatsapp_number,sales_whatsapp_display_name,pix_instructions,sales_whatsapp_enabled," +
+  "seller_legal_name,seller_document,seller_contact_email,seller_contact_phone,seller_address," +
+  "dpo_name,dpo_contact_email,legal_identity_updated_at," +
+  "pix_recipient_name,shipping_mode,shipping_fixed_cents,preparation_estimate_text," +
+  "delivery_estimate_text,max_pending_requests,commerce_settings_updated_at,created_at,updated_at";
+
+/** Colunas do Lote 1, para o app continuar funcionando antes da migration do Lote 2. */
+export const PLATFORM_SETTINGS_COLUMNS_LOTE1 =
   "id,sales_whatsapp_number,sales_whatsapp_display_name,pix_instructions,sales_whatsapp_enabled," +
   "seller_legal_name,seller_document,seller_contact_email,seller_contact_phone,seller_address," +
   "dpo_name,dpo_contact_email,legal_identity_updated_at,created_at,updated_at";

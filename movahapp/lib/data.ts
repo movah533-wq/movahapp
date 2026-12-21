@@ -420,17 +420,27 @@ export async function loadPrograms(meId: string): Promise<TrainingProgram[]> {
 
 export async function loadProducts(): Promise<Product[]> {
   const supabase = getSupabase();
-  const [{ data, error }, { data: categories }, { data: images }, { data: variants }] = await Promise.all([
+  const [{ data, error }, { data: categories }, { data: images }, { data: variants }, availability] = await Promise.all([
     supabase.from("products").select("*").order("created_at", { ascending: false }),
     supabase.from("product_categories").select("*").order("position"),
     supabase.from("product_images").select("*").order("position"),
     supabase.from("product_variants").select("*").order("created_at"),
+    // Disponível de verdade (estoque menos reservas aguardando Pix).
+    // Sem a RPC (migration pendente), cai para o estoque cadastrado.
+    supabase.rpc("commerce_availability").then(
+      (result) => (result.error ? [] : (result.data ?? [])),
+      () => [],
+    ) as Promise<Array<{ product_id: string; variant_id: string | null; available_quantity: number }>>,
   ]);
   throwIfError(error);
   const rows = (data ?? []) as Product[];
   const urls = await signedUrls("product-media", (images ?? []).map((i: { storage_path: string }) => i.storage_path));
+  const availableFor = (productId: string, variantId: string | null, fallback: number) =>
+    availability.find((row) => row.product_id === productId && row.variant_id === variantId)
+      ?.available_quantity ?? fallback;
   return rows.map((product) => ({
     ...product,
+    available_quantity: availableFor(product.id, null, product.stock_quantity),
     category: (categories ?? []).find((c: { id: string }) => c.id === product.category_id) ?? null,
     images: (images ?? [])
       .filter((i: { product_id: string }) => i.product_id === product.id)
@@ -438,7 +448,12 @@ export async function loadProducts(): Promise<Product[]> {
         ...i,
         url: urls.get(i.storage_path) ?? null,
       })),
-    variants: (variants ?? []).filter((v: { product_id: string }) => v.product_id === product.id),
+    variants: (variants ?? [])
+      .filter((v: { product_id: string }) => v.product_id === product.id)
+      .map((variant: Product["variants"] extends Array<infer T> | undefined ? T : never) => ({
+        ...variant,
+        available_quantity: availableFor(product.id, variant.id, variant.stock_quantity),
+      })),
   }));
 }
 

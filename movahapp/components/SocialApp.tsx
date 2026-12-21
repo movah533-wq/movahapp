@@ -3,6 +3,7 @@
 import MovahLogo from "@/components/MovahLogo";
 import ConsentGate from "@/components/ConsentGate";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
+import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
 import { legalIdentityFromSettings } from "@/lib/legal";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,17 +41,27 @@ import {
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
 import {
   PAYMENT_BUYER_COLUMNS,
+  cancelMyManualPixRequest,
   createProgramWhatsappRequest,
   createShopWhatsappOrder,
+  effectivePaymentStatus,
+  isPaymentPending,
   isWhatsappSalesActive,
+  loadLastShippingAddress,
   loadMyPurchases,
   loadPlatformSettings,
   openWhatsapp,
+  orderShippingLabel,
   programWhatsappMessage,
   purchaseStatusLabel,
+  reportManualPixPaid,
   reserveWhatsappPopup,
   sendWhatsappPopup,
+  shippingAddressLines,
+  shippingRuleLabel,
   shopWhatsappMessage,
+  updateMyOrderShippingAddress,
+  validateShippingAddress,
 } from "@/lib/commerce";
 import type {
   Payment,
@@ -566,7 +577,7 @@ export default function SocialApp() {
           <CartView me={me} onNotice={setNotice} onError={setError} onCartChanged={() => refreshBadges(me.id)} onShop={() => void changeView("shop")} onPurchases={() => void changeView("purchases")} />
         )}
         {view === "purchases" && (
-          <PurchasesView me={me} onNotice={setNotice} onError={setError} onPrograms={() => void changeView("programs")} onShop={() => void changeView("shop")} />
+          <PurchasesView me={me} onNotice={setNotice} onError={setError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onShop={() => void changeView("shop")} />
         )}
         {view === "messages" && (
           <MessagesView me={me} stories={stories} onOpenProfile={openProfile} onReport={(type, id) => setReportTarget({ type, id })} onNotice={setNotice} onError={setError} />
@@ -1582,7 +1593,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
     <div className="list">
       <section className="card panel">
         <h1>Programas de treinamento</h1>
-        <p className="muted">Programas oficiais publicados somente pela administração da Movah. A compra é pelo WhatsApp com Pix manual: o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar sua solicitação.</p>
+        <p className="muted">Programas oficiais publicados somente pela administração da Movah. A compra é pelo WhatsApp com Pix manual: o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar sua solicitação. O acesso confirmado é <strong>sem prazo definido (vitalício)</strong>, sem mensalidade.</p>
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar programa, objetivo ou nível" />
       </section>
       {loading ? <Loading /> : visible.length === 0 ? (
@@ -1609,6 +1620,10 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
                 <h2 style={{ margin: 0 }}>{program.title}</h2>
                 {program.subtitle && <p className="muted" style={{ margin: 0 }}>{program.subtitle}</p>}
                 <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+                <span className="muted small">
+                  {program.duration_days ? `Conteúdo de ${program.duration_days} dias de treino · ` : ""}
+                  Acesso sem prazo definido (vitalício) após a confirmação
+                </span>
                 <button className="btn" onClick={() => setSelected(program)}><Icon name="eye" size={19} />Ver programa</button>
               </div>
             </article>
@@ -1704,6 +1719,56 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     }
   }
 
+  async function reportPaid() {
+    if (!pendingPayment) return;
+    if (!window.confirm(
+      "Você já pagou o Pix desta solicitação?\n\n" +
+      "Vamos avisar a Movah para conferir o dinheiro na conta. " +
+      "O acesso só é liberado depois dessa conferência — guarde o comprovante.",
+    )) return;
+    setBusy(true);
+    try {
+      const result = await reportManualPixPaid(pendingPayment.id);
+      setPendingPayment(result.payment);
+      onNotice(
+        result.expired
+          ? "Esta solicitação expirou. Se você pagou, fale com a Movah no WhatsApp oficial com o código e o comprovante."
+          : result.already_reported
+            ? "Você já tinha avisado que pagou. A Movah vai conferir na conta e confirmar."
+            : "Aviso enviado! A Movah vai conferir o Pix na conta e liberar seu acesso.",
+      );
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelRequest() {
+    if (!pendingPayment) return;
+    if (!window.confirm(
+      `Cancelar a solicitação ${pendingPayment.request_code}?\n\n` +
+      (pendingPayment.buyer_paid_reported_at
+        ? "Você avisou que já pagou: se o Pix caiu, não cancele — fale com a Movah no WhatsApp oficial para combinar a devolução.\n\n"
+        : "") +
+      "Você pode fazer uma nova solicitação quando quiser.",
+    )) return;
+    setBusy(true);
+    try {
+      const result = await cancelMyManualPixRequest(pendingPayment.id);
+      setPendingPayment(null);
+      onNotice(
+        result.expired
+          ? "Esta solicitação já tinha expirado."
+          : "Solicitação cancelada. Você pode comprar de novo quando quiser.",
+      );
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function enrollFree() {
     setBusy(true);
     try {
@@ -1785,22 +1850,52 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
           {program.subtitle && <p className="muted">{program.subtitle}</p>}
           {program.description && <p className="caption">{program.description}</p>}
           <div className="price">{program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+          <p className="muted small" style={{ margin: 0 }}>
+            {program.duration_days
+              ? <>Duração do conteúdo: <strong>{program.duration_days} dias de treino</strong>. </>
+              : null}
+            Duração do acesso após a confirmação:{" "}
+            <strong>sem prazo definido (vitalício)</strong>, sem mensalidade —
+            você faz o programa no seu ritmo e pode repetir quando quiser.
+          </p>
           {!hasAccess && program.price_cents === 0 && (
             <button className="btn" onClick={enrollFree} disabled={busy}>{busy ? "Matriculando..." : "Matricular-se gratuitamente"}</button>
           )}
           {!hasAccess && program.price_cents > 0 && (
             isWhatsappSalesActive(settings) ? (
               <div className="list">
+                <PixTrustBlock
+                  settings={settings}
+                  amountCents={program.price_cents}
+                  currency={program.currency}
+                  expiresAt={pendingPayment && isPaymentPending(pendingPayment) ? pendingPayment.pix_expires_at : null}
+                />
                 <button className="btn whatsapp-btn" onClick={() => void buyByWhatsapp()} disabled={busy || me.is_suspended}>
-                  {busy ? "Criando solicitação..." : pendingPayment ? "Continuar compra pelo WhatsApp" : "Comprar pelo WhatsApp"}
+                  {busy ? "Criando solicitação..." : pendingPayment && isPaymentPending(pendingPayment) ? "Continuar compra pelo WhatsApp" : "Comprar pelo WhatsApp"}
                 </button>
                 <p className="muted small" style={{ margin: 0 }}>
                   Pagamento via Pix na conversa com {settings?.sales_whatsapp_display_name || "a Movah"}.
-                  {pendingPayment
+                  {pendingPayment && isPaymentPending(pendingPayment)
                     ? ` Sua solicitação ${pendingPayment.request_code} está aguardando confirmação; o acesso ainda não foi liberado.`
-                    : " Criamos um código de solicitação e o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar."}
+                    : pendingPayment
+                      ? ` Sua solicitação anterior ${pendingPayment.request_code} expirou; ao comprar, criamos uma nova.`
+                      : " Criamos um código de solicitação e o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar."}
                 </p>
-                {settings?.pix_instructions && <div className="notice">{settings.pix_instructions}</div>}
+                {pendingPayment && isPaymentPending(pendingPayment) && (
+                  <div className="row" style={{ flexWrap: "wrap" }}>
+                    {!pendingPayment.buyer_paid_reported_at ? (
+                      <button className="btn secondary small" disabled={busy} onClick={() => void reportPaid()}>
+                        <Icon name="checkCircle" size={18} />Já paguei
+                      </button>
+                    ) : (
+                      <span className="badge green">Você avisou que pagou — aguardando a Movah conferir</span>
+                    )}
+                    <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest()}>
+                      Cancelar solicitação
+                    </button>
+                  </div>
+                )}
+                <ConsumerRightsBlock settings={settings} />
               </div>
             ) : (
               <div className="notice">
@@ -1890,6 +1985,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
   const [selected, setSelected] = useState<Product | null>(null);
   const [variantId, setVariantId] = useState<string>("");
   const [quantity, setQuantity] = useState(1);
+  const [imageIndex, setImageIndex] = useState(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -1905,11 +2001,12 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
           setCategories((categoryRows ?? []) as ProductCategory[]);
           setProducts(productRows);
           if (initialProductId) {
-            const target = productRows.find((product) => product.id === initialProductId);
+            const target = productRows.find((product) => product.id === initialProductId && product.status === "active");
             if (target) {
               setSelected(target);
               setVariantId(target.variants?.find((variant) => variant.is_active)?.id ?? "");
               setQuantity(1);
+              setImageIndex(0);
             } else {
               onNotice("O produto divulgado não está mais disponível.");
             }
@@ -1925,12 +2022,37 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
     return () => { cancelled = true; };
   }, [initialProductId, onError, onNotice]);
 
+  // Na loja só produto ativo (admin também vê rascunho/arquivado para conferir).
+  // Produto arquivado que está no carrinho de alguém não volta para a vitrine.
   const visible = products.filter((product) =>
+    (me.role === "admin" || product.status === "active") &&
     (category === "all" || product.category_id === category) &&
     `${product.name} ${product.description}`.toLowerCase().includes(search.toLowerCase()),
   );
 
+  function availableOf(product: Product, selectedVariantId: string): number {
+    const activeVariants = product.variants?.filter((variant) => variant.is_active) ?? [];
+    if (activeVariants.length) {
+      const variant = activeVariants.find((item) => item.id === selectedVariantId);
+      return variant ? (variant.available_quantity ?? variant.stock_quantity) : 0;
+    }
+    return product.available_quantity ?? product.stock_quantity;
+  }
+
   async function addToCart(product: Product) {
+    const available = availableOf(product, variantId);
+    if (product.status !== "active") {
+      onError("Este produto não está mais disponível na loja.");
+      return;
+    }
+    if (available <= 0) {
+      onError(`"${product.name}" está esgotado no momento. Estoque reservado por pedidos aguardando Pix conta como indisponível.`);
+      return;
+    }
+    if (quantity > available) {
+      onError(`Quantidade maior que o estoque disponível de "${product.name}" (disponível: ${available}).`);
+      return;
+    }
     setBusy(true);
     try {
       const supabase = getSupabase();
@@ -1945,9 +2067,17 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
         : existingQuery.is("variant_id", null);
       const { data: existing, error: findError } = await existingQuery.maybeSingle();
       if (findError) throw findError;
+      const nextQuantity = (existing?.quantity ?? 0) + quantity;
+      if (nextQuantity > available) {
+        onError(
+          `Você já tem ${existing?.quantity ?? 0} no carrinho e o estoque disponível de "${product.name}" é ${available}. ` +
+          "Ajuste a quantidade no carrinho.",
+        );
+        return;
+      }
       if (existing) {
         const { error } = await supabase.from("cart_items")
-          .update({ quantity: Math.min(99, existing.quantity + quantity) })
+          .update({ quantity: nextQuantity })
           .eq("id", existing.id);
         if (error) throw error;
       } else {
@@ -1969,16 +2099,19 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
     }
   }
 
+  const selectedVariant = selected?.variants?.find((variant) => variant.id === variantId) ?? null;
+  const selectedPrice = selectedVariant?.price_cents ?? selected?.price_cents ?? 0;
+  const selectedAvailable = selected ? availableOf(selected, variantId) : 0;
+  const selectedImages = (selected?.images ?? []).filter((image) => image.url);
+
   return (
     <div className="list">
       <section className="card panel">
         <h1>Loja Movah</h1>
         <p className="muted">Suplementos, roupas de academia e acessórios vendidos somente pela Movah. Finalização pelo WhatsApp com Pix manual e confirmação pela Movah.</p>
         <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} showPendingNotice={false} />
-        <p className="muted small legal-links">
-          <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>
-          <a href="/privacidade" target="_blank" rel="noreferrer">Privacidade</a>
-        </p>
+        <ShippingInfoBlock settings={shopSettings} />
+        <ConsumerRightsBlock settings={shopSettings} showSeller={false} />
         <div className="form-row">
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar produto" />
           <select value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -1998,9 +2131,12 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
           {visible.map((product) => {
             const image = product.images?.[0];
             const activeVariants = product.variants?.filter((variant) => variant.is_active) ?? [];
-            const stock = product.variants?.length
-              ? activeVariants.reduce((sum, variant) => sum + variant.stock_quantity, 0)
-              : product.stock_quantity;
+            const available = activeVariants.length
+              ? activeVariants.reduce((sum, variant) => sum + (variant.available_quantity ?? variant.stock_quantity), 0)
+              : (product.available_quantity ?? product.stock_quantity);
+            const variantPrices = activeVariants
+              .map((variant) => variant.price_cents)
+              .filter((price): price is number => price !== null && price !== product.price_cents);
             return (
               <article className="card product-card" key={product.id}>
                 <div className="cover">
@@ -2012,9 +2148,27 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                 <div className="card-body">
                   <span className="badge">{product.category?.name ?? "Produto"}</span>
                   <h2 style={{ margin: 0 }}>{product.name}</h2>
-                  <div className="price">{formatMoney(product.price_cents, product.currency)}</div>
-                  <span className="muted small">{stock > 0 ? `${stock} em estoque` : "Esgotado"}{product.status !== "active" ? ` · ${product.status}` : ""}</span>
-                  <button className="btn" onClick={() => { setSelected(product); setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? ""); setQuantity(1); }}>
+                  {product.compare_at_price_cents !== null
+                    && product.compare_at_price_cents > product.price_cents && (
+                    <span className="muted small">
+                      De <s>{formatMoney(product.compare_at_price_cents, product.currency)}</s> por
+                    </span>
+                  )}
+                  <div className="price">
+                    {variantPrices.length ? "A partir de " : ""}
+                    {formatMoney(
+                      variantPrices.length
+                        ? Math.min(product.price_cents, ...variantPrices)
+                        : product.price_cents,
+                      product.currency,
+                    )}
+                  </div>
+                  <span className="muted small">
+                    {available > 0 ? `${available} disponível(is)` : "Esgotado"}
+                    {product.status !== "active" ? ` · ${product.status}` : ""}
+                  </span>
+                  <span className="muted small">{shippingRuleLabel(shopSettings)}</span>
+                  <button className="btn" onClick={() => { setSelected(product); setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? ""); setQuantity(1); setImageIndex(0); }}>
                     <Icon name="eye" size={19} />Ver produto
                   </button>
                 </div>
@@ -2028,34 +2182,84 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
         <Modal title={selected.name} onClose={() => setSelected(null)} wide>
           <div className="list">
             <div className="cover" style={{ borderRadius: 16 }}>
-              {selected.images?.[0]?.url ? (
+              {selectedImages[imageIndex]?.url ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={selected.images[0].url} alt={selected.name} />
+                <img src={selectedImages[imageIndex].url ?? undefined} alt={selectedImages[imageIndex].alt_text || selected.name} />
               ) : "MOVAH"}
             </div>
+            {selectedImages.length > 1 && (
+              <div className="product-thumbs" role="tablist" aria-label="Fotos do produto">
+                {selectedImages.map((image, index) => (
+                  <button
+                    key={image.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={index === imageIndex}
+                    aria-label={`Foto ${index + 1} de ${selectedImages.length}`}
+                    className={index === imageIndex ? "product-thumb active" : "product-thumb"}
+                    onClick={() => setImageIndex(index)}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={image.url ?? undefined} alt={image.alt_text || selected.name} />
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="caption">{selected.description}</p>
-            <div className="price">{formatMoney(
-              selected.variants?.find((v) => v.id === variantId)?.price_cents ?? selected.price_cents,
-              selected.currency,
-            )}</div>
+            {selected.compare_at_price_cents !== null
+              && selected.compare_at_price_cents > selectedPrice && (
+              <span className="muted">
+                Preço anterior: <s>{formatMoney(selected.compare_at_price_cents, selected.currency)}</s>
+              </span>
+            )}
+            <div className="price">{formatMoney(selectedPrice, selected.currency)}</div>
+            <span className="muted small">
+              {selectedAvailable > 0
+                ? `${selectedAvailable} disponível(is) agora (já descontadas as reservas aguardando Pix)`
+                : "Esgotado no momento"}
+            </span>
             {(selected.variants?.some((variant) => variant.is_active)) && (
               <label>Opção
-                <select value={variantId} onChange={(e) => setVariantId(e.target.value)}>
-                  {selected.variants?.filter((variant) => variant.is_active).map((variant) => (
-                    <option key={variant.id} value={variant.id} disabled={variant.stock_quantity <= 0}>
-                      {variant.name} — {variant.stock_quantity} em estoque
-                    </option>
-                  ))}
+                <select value={variantId} onChange={(e) => { setVariantId(e.target.value); setQuantity(1); }}>
+                  {selected.variants?.filter((variant) => variant.is_active).map((variant) => {
+                    const variantAvailable = variant.available_quantity ?? variant.stock_quantity;
+                    const variantPrice = variant.price_cents ?? selected.price_cents;
+                    return (
+                      <option key={variant.id} value={variant.id} disabled={variantAvailable <= 0}>
+                        {variant.name} — {formatMoney(variantPrice, selected.currency)}
+                        {variantAvailable > 0 ? ` · ${variantAvailable} disponível(is)` : " · esgotado"}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
             )}
             <label>Quantidade
-              <input type="number" min={1} max={99} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))} />
+              <input
+                type="number"
+                min={1}
+                max={Math.max(1, selectedAvailable)}
+                value={quantity}
+                onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+              />
             </label>
-            <button className="btn" disabled={busy} onClick={() => void addToCart(selected)}>
-              <Icon name="cart" size={19} />{busy ? "Adicionando..." : "Adicionar ao carrinho"}
+            {quantity > selectedAvailable && selectedAvailable > 0 && (
+              <div className="notice">
+                Quantidade maior que o estoque disponível ({selectedAvailable}).
+                Diminua para adicionar ao carrinho.
+              </div>
+            )}
+            <button
+              className="btn"
+              disabled={busy || selectedAvailable <= 0 || quantity > selectedAvailable}
+              onClick={() => void addToCart(selected)}
+            >
+              <Icon name="cart" size={19} />
+              {busy ? "Adicionando..." : selectedAvailable <= 0 ? "Esgotado" : "Adicionar ao carrinho"}
             </button>
-            <p className="muted small">A finalização é pelo WhatsApp com Pix manual, sem cartão nesta etapa.</p>
+            <ShippingInfoBlock settings={shopSettings} />
+            <p className="muted small">A finalização é pelo WhatsApp com Pix manual, sem cartão nesta etapa. Antes de pagar, você confere o número oficial e o nome do recebedor no carrinho e em Minhas compras.</p>
+            <ConsumerRightsBlock settings={shopSettings} />
           </div>
         </Modal>
       )}
@@ -2068,6 +2272,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [reusedAddress, setReusedAddress] = useState(false);
   const [address, setAddress] = useState<ShippingAddress>({
     recipient_name: me.display_name,
     phone: "",
@@ -2082,12 +2287,17 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
 
   const load = useCallback(async () => {
     try {
-      const [cartItems, salesSettings] = await Promise.all([
+      const [cartItems, salesSettings, lastAddress] = await Promise.all([
         loadCart(me.id),
         loadPlatformSettings(),
+        loadLastShippingAddress(me.id),
       ]);
       setItems(cartItems);
       setSettings(salesSettings);
+      if (lastAddress) {
+        setAddress(lastAddress);
+        setReusedAddress(true);
+      }
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -2098,13 +2308,60 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
-  const subtotal = items.reduce((sum, item) => {
-    const price = item.variant?.price_cents ?? item.product?.price_cents ?? 0;
-    return sum + price * item.quantity;
-  }, 0);
+
+  function itemState(item: CartItem): { unavailable: boolean; reason: string; available: number; price: number | null } {
+    if (!item.product) {
+      return { unavailable: true, reason: "Produto não está mais na loja.", available: 0, price: null };
+    }
+    if (item.product.status !== "active") {
+      return {
+        unavailable: true,
+        reason: "Produto indisponível (saiu da loja). Remova para continuar.",
+        available: 0,
+        price: item.variant?.price_cents ?? item.product.price_cents,
+      };
+    }
+    if (item.variant_id && (!item.variant || !item.variant.is_active)) {
+      return {
+        unavailable: true,
+        reason: "Esta opção não está mais disponível. Remova para continuar.",
+        available: 0,
+        price: item.product.price_cents,
+      };
+    }
+    const available = item.variant
+      ? (item.variant.available_quantity ?? item.variant.stock_quantity)
+      : (item.product.available_quantity ?? item.product.stock_quantity);
+    return {
+      unavailable: available <= 0,
+      reason: available <= 0
+        ? "Esgotado no momento (reservas aguardando Pix contam como indisponível)."
+        : item.quantity > available
+          ? `Só há ${available} disponível(is) agora. Diminua a quantidade.`
+          : "",
+      available,
+      price: item.variant?.price_cents ?? item.product.price_cents,
+    };
+  }
+
+  const states = items.map((item) => ({ item, state: itemState(item) }));
+  const hasUnavailable = states.some(({ state }) => state.unavailable);
+  const hasOverQuantity = states.some(({ item, state }) => !state.unavailable && item.quantity > state.available);
+  const subtotal = states.reduce((sum, { item, state }) => (
+    state.unavailable || state.price === null ? sum : sum + state.price * item.quantity
+  ), 0);
+  const shippingMode = settings?.shipping_mode ?? "to_arrange";
+  const shippingValue = shippingMode === "fixed" ? (settings?.shipping_fixed_cents ?? 0) : 0;
   const salesActive = isWhatsappSalesActive(settings);
 
   async function updateQuantity(item: CartItem, quantity: number) {
+    const { state } = states.find((entry) => entry.item.id === item.id) ?? { state: itemState(item) };
+    if (quantity > 0 && !state.unavailable && quantity > state.available) {
+      onError(
+        `Quantidade maior que o estoque disponível de "${item.product?.name ?? "produto"}" (disponível: ${state.available}).`,
+      );
+      return;
+    }
     setBusy(true);
     try {
       const supabase = getSupabase();
@@ -2112,7 +2369,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
         const { error } = await supabase.from("cart_items").delete().eq("id", item.id);
         if (error) throw error;
       } else {
-        const { error } = await supabase.from("cart_items").update({ quantity: Math.min(99, quantity) }).eq("id", item.id);
+        const { error } = await supabase.from("cart_items").update({ quantity }).eq("id", item.id);
         if (error) throw error;
       }
       await load();
@@ -2126,6 +2383,19 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
 
   async function checkoutByWhatsapp(event: FormEvent) {
     event.preventDefault();
+    if (hasUnavailable) {
+      onError("Remova os itens indisponíveis do carrinho para finalizar.");
+      return;
+    }
+    if (hasOverQuantity) {
+      onError("Ajuste as quantidades para o estoque disponível antes de finalizar.");
+      return;
+    }
+    const addressError = validateShippingAddress(address);
+    if (addressError) {
+      onError(addressError);
+      return;
+    }
     const popup = reserveWhatsappPopup();
     setBusy(true);
     try {
@@ -2136,6 +2406,7 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
       sendWhatsappPopup(popup, result.settings, shopWhatsappMessage(me, result, result.settings));
       onNotice(
         `Pedido ${result.order.request_code} criado e aguardando Pix. ` +
+        "Depois de pagar, toque em “Já paguei” em Minhas compras. " +
         "Ele só é confirmado depois que a Movah conferir o pagamento na conta.",
       );
       onPurchases();
@@ -2155,9 +2426,10 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
         <h1>Seu carrinho</h1>
         <p className="muted">
           Finalização pelo WhatsApp com Pix manual. Ao finalizar, criamos um pedido
-          pendente com código e valores congelados; o estoque só baixa quando a Movah
-          confirmar o Pix.
+          pendente com código e valores congelados; o estoque fica reservado por
+          48 horas e só baixa quando a Movah confirmar o Pix.
         </p>
+        <ShippingInfoBlock settings={settings} />
       </section>
       {items.length === 0 ? (
         <Empty title="Carrinho vazio">
@@ -2170,31 +2442,87 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
       ) : (
         <>
           <section className="list">
-            {items.map((item) => {
-              const price = item.variant?.price_cents ?? item.product?.price_cents ?? 0;
-              return (
-                <article className="card list-item" key={item.id}>
-                  <div className="grow">
-                    <strong>{item.product?.name ?? "Produto"}</strong>
-                    {item.variant && <div className="muted small">{item.variant.name}</div>}
-                    <div className="price" style={{ fontSize: "1.05rem" }}>{formatMoney(price * item.quantity, item.product?.currency ?? "BRL")}</div>
-                  </div>
-                  <div className="quantity-controls">
-                    <IconButton icon="minus" label="Diminuir quantidade" disabled={busy} onClick={() => void updateQuantity(item, item.quantity - 1)} />
-                    <strong aria-label={`Quantidade: ${item.quantity}`}>{item.quantity}</strong>
-                    <IconButton icon="plus" label="Aumentar quantidade" disabled={busy} onClick={() => void updateQuantity(item, item.quantity + 1)} />
-                    <IconButton icon="trash" label="Remover do carrinho" danger disabled={busy} onClick={() => void updateQuantity(item, 0)} />
-                  </div>
-                </article>
-              );
-            })}
+            {states.map(({ item, state }) => (
+              <article className={`card list-item${state.unavailable ? " cart-unavailable" : ""}`} key={item.id}>
+                <div className="grow">
+                  <strong>{item.product?.name ?? "Produto indisponível"}</strong>
+                  {state.unavailable && <span className="badge danger-badge" style={{ marginLeft: ".5rem" }}>Indisponível</span>}
+                  {item.variant && <div className="muted small">{item.variant.name}</div>}
+                  {state.price !== null && !state.unavailable ? (
+                    <>
+                      <div className="muted small">
+                        {formatMoney(state.price, item.product?.currency ?? "BRL")} cada · {state.available} disponível(is)
+                      </div>
+                      <div className="price" style={{ fontSize: "1.05rem" }}>
+                        {formatMoney(state.price * item.quantity, item.product?.currency ?? "BRL")}
+                      </div>
+                    </>
+                  ) : state.price !== null ? (
+                    <div className="muted small">
+                      Era {formatMoney(state.price, item.product?.currency ?? "BRL")} cada — não entra no total.
+                    </div>
+                  ) : (
+                    <div className="muted small">Não entra no total.</div>
+                  )}
+                  {state.reason && <div className="muted small">{state.reason}</div>}
+                </div>
+                <div className="quantity-controls">
+                  <IconButton
+                    icon="minus"
+                    label="Diminuir quantidade"
+                    disabled={busy || state.unavailable}
+                    onClick={() => void updateQuantity(item, item.quantity - 1)}
+                  />
+                  <strong aria-label={`Quantidade: ${item.quantity}`}>{item.quantity}</strong>
+                  <IconButton
+                    icon="plus"
+                    label="Aumentar quantidade"
+                    disabled={busy || state.unavailable || item.quantity >= state.available}
+                    onClick={() => void updateQuantity(item, item.quantity + 1)}
+                  />
+                  <IconButton icon="trash" label="Remover do carrinho" danger disabled={busy} onClick={() => void updateQuantity(item, 0)} />
+                </div>
+              </article>
+            ))}
           </section>
 
           <section className="card panel">
-            <div className="row">
-              <span className="grow muted">Total dos produtos (frete a combinar no WhatsApp)</span>
-              <strong className="price">{formatMoney(subtotal)}</strong>
+            <div className="list" style={{ gap: ".35rem" }}>
+              <div className="row">
+                <span className="grow muted">Subtotal dos produtos</span>
+                <strong>{formatMoney(subtotal)}</strong>
+              </div>
+              <div className="row">
+                <span className="grow muted">{shippingRuleLabel(settings)}</span>
+                <strong>
+                  {shippingMode === "to_arrange"
+                    ? "a combinar"
+                    : shippingMode === "free"
+                      ? "grátis"
+                      : formatMoney(shippingValue)}
+                </strong>
+              </div>
+              <div className="row">
+                <span className="grow muted">
+                  {shippingMode === "to_arrange"
+                    ? "Total dos produtos (frete fechado na conversa, antes do Pix)"
+                    : "Total"}
+                </span>
+                <strong className="price">{formatMoney(subtotal + shippingValue)}</strong>
+              </div>
             </div>
+
+            {hasUnavailable && (
+              <div className="notice" style={{ marginTop: "1rem" }}>
+                Há item indisponível no carrinho. Remova para finalizar — ele não
+                entra no total e não será cobrado.
+              </div>
+            )}
+            {hasOverQuantity && (
+              <div className="notice" style={{ marginTop: "1rem" }}>
+                Alguma quantidade passou do estoque disponível. Diminua para finalizar.
+              </div>
+            )}
 
             {!salesActive ? (
               <div className="notice" style={{ marginTop: "1rem" }}>
@@ -2205,43 +2533,24 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
             ) : (
               <form className="form" style={{ marginTop: "1rem" }} onSubmit={checkoutByWhatsapp}>
                 <h2 style={{ margin: 0 }}>Dados de entrega</h2>
-                <div className="form-row">
-                  <label>Nome de quem recebe
-                    <input required maxLength={160} value={address.recipient_name} onChange={(e) => setAddress({ ...address, recipient_name: e.target.value })} />
-                  </label>
-                  <label>Telefone/WhatsApp
-                    <input required maxLength={160} inputMode="tel" value={address.phone} onChange={(e) => setAddress({ ...address, phone: e.target.value })} placeholder="(11) 99999-9999" />
-                  </label>
-                </div>
-                <div className="form-row">
-                  <label>CEP
-                    <input required maxLength={160} inputMode="numeric" value={address.postal_code} onChange={(e) => setAddress({ ...address, postal_code: e.target.value })} placeholder="00000-000" />
-                  </label>
-                  <label>Rua/avenida
-                    <input required maxLength={160} value={address.address_line} onChange={(e) => setAddress({ ...address, address_line: e.target.value })} />
-                  </label>
-                </div>
-                <div className="form-row">
-                  <label>Número
-                    <input required maxLength={160} value={address.address_number} onChange={(e) => setAddress({ ...address, address_number: e.target.value })} />
-                  </label>
-                  <label>Complemento (opcional)
-                    <input maxLength={160} value={address.complement ?? ""} onChange={(e) => setAddress({ ...address, complement: e.target.value })} />
-                  </label>
-                </div>
-                <div className="form-row">
-                  <label>Bairro
-                    <input required maxLength={160} value={address.neighborhood} onChange={(e) => setAddress({ ...address, neighborhood: e.target.value })} />
-                  </label>
-                  <label>Cidade
-                    <input required maxLength={160} value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} />
-                  </label>
-                </div>
-                <label>Estado (UF)
-                  <input required maxLength={2} value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value.toUpperCase() })} placeholder="SP" />
-                </label>
-                {settings?.pix_instructions && <div className="notice">{settings.pix_instructions}</div>}
-                <button className="btn whatsapp-btn" disabled={busy || me.is_suspended}>
+                {reusedAddress && (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    Preenchemos com seu último endereço de entrega. Confira e
+                    corrija se precisar — você também pode corrigir depois em
+                    Minhas compras enquanto o pedido aguardar o Pix.
+                  </p>
+                )}
+                <AddressFields
+                  address={address}
+                  idPrefix="cart-address"
+                  onChange={(next) => { setAddress(next); setReusedAddress(false); }}
+                />
+                <PixTrustBlock settings={settings} amountCents={subtotal + shippingValue} />
+                <ConsumerRightsBlock settings={settings} />
+                <button
+                  className="btn whatsapp-btn"
+                  disabled={busy || me.is_suspended || hasUnavailable || hasOverQuantity}
+                >
                   {busy ? "Criando pedido..." : "Finalizar pelo WhatsApp"}
                 </button>
                 <p className="muted small" style={{ margin: 0 }}>
@@ -2257,18 +2566,22 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
   );
 }
 
-function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
+function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onShop }: {
   me: Profile;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onPrograms: () => void;
+  onOpenProgram: (programId: string) => void;
   onShop: () => void;
 }) {
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "closed">("all");
+  const [editingAddressOrderId, setEditingAddressOrderId] = useState<string | null>(null);
+  const [addressDraft, setAddressDraft] = useState<ShippingAddress | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -2291,13 +2604,15 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
   useEffect(() => { void load(); }, [load]);
 
   const visiblePayments = payments.filter((payment) => {
-    if (filter === "pending") return payment.status === "pending";
-    if (filter === "approved") return payment.status === "approved";
-    if (filter === "closed") return ["cancelled", "expired", "rejected", "refunded"].includes(payment.status);
+    const status = effectivePaymentStatus(payment);
+    if (filter === "pending") return status === "pending";
+    if (filter === "approved") return status === "approved";
+    if (filter === "closed") return ["cancelled", "expired", "rejected", "refunded"].includes(status);
     return true;
   });
   const orderById = new Map(orders.map((order) => [order.id, order]));
   const salesActive = isWhatsappSalesActive(settings);
+  const hasPending = payments.some((payment) => isPaymentPending(payment));
 
   function resumeWhatsapp(payment: Payment) {
     if (!settings || !salesActive) {
@@ -2317,11 +2632,110 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
           : "Compra na Movah",
       `Valor: ${formatMoney(payment.amount_cents, payment.currency)}`,
       "",
-      "Pode me passar a chave Pix / confirmar o andamento?",
+      payment.buyer_paid_reported_at
+        ? "Já paguei e avisei na Movah. Pode conferir e confirmar?"
+        : "Pode me passar a chave Pix / confirmar o andamento?",
     ];
     if (settings.pix_instructions) lines.push("", settings.pix_instructions);
     openWhatsapp(settings, lines.join("\n"));
     onNotice(`Conversa reaberta para a solicitação ${payment.request_code ?? ""}.`);
+  }
+
+  async function reportPaid(payment: Payment) {
+    if (!window.confirm(
+      "Você já pagou o Pix desta solicitação?\n\n" +
+      "Vamos avisar a Movah para conferir o dinheiro na conta. " +
+      "Nada é liberado só por este aviso — guarde o comprovante.",
+    )) return;
+    setBusyId(payment.id);
+    try {
+      const result = await reportManualPixPaid(payment.id);
+      onNotice(
+        result.expired
+          ? "Esta solicitação expirou. Se você pagou, fale com a Movah no WhatsApp oficial com o código e o comprovante."
+          : result.already_confirmed
+            ? "Esta compra já foi confirmada pela Movah."
+            : result.already_reported
+              ? "Você já tinha avisado que pagou. A Movah vai conferir na conta e confirmar."
+              : "Aviso enviado! A Movah foi notificada e vai conferir o Pix na conta.",
+      );
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function cancelRequest(payment: Payment) {
+    if (!window.confirm(
+      `Cancelar a solicitação ${payment.request_code ?? ""}?\n\n` +
+      (payment.buyer_paid_reported_at
+        ? "Você avisou que já pagou: se o Pix caiu, não cancele — fale com a Movah no WhatsApp oficial para combinar a devolução.\n\n"
+        : "") +
+      (payment.order_id
+        ? "A reserva de estoque do pedido é liberada. "
+        : "") +
+      "Você pode fazer uma nova solicitação quando quiser.",
+    )) return;
+    setBusyId(payment.id);
+    try {
+      const result = await cancelMyManualPixRequest(payment.id);
+      onNotice(
+        result.expired
+          ? "Esta solicitação já tinha expirado."
+          : result.already_closed
+            ? "Esta solicitação já estava encerrada."
+            : "Solicitação cancelada. A Movah foi avisada.",
+      );
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startAddressCorrection(order: Order) {
+    const address = order.shipping_address ?? {};
+    const get = (key: string) => (typeof address[key] === "string" ? address[key] as string : "");
+    setAddressDraft({
+      recipient_name: get("recipient_name"),
+      phone: get("phone"),
+      postal_code: get("postal_code"),
+      address_line: get("address_line"),
+      address_number: get("address_number"),
+      complement: get("complement"),
+      neighborhood: get("neighborhood"),
+      city: get("city"),
+      state: get("state"),
+    });
+    setEditingAddressOrderId(order.id);
+  }
+
+  async function saveAddressCorrection(order: Order) {
+    if (!addressDraft) return;
+    const addressError = validateShippingAddress(addressDraft);
+    if (addressError) {
+      onError(addressError);
+      return;
+    }
+    setBusyId(order.id);
+    try {
+      const result = await updateMyOrderShippingAddress(order.id, addressDraft);
+      onNotice(
+        result.unchanged
+          ? "O endereço continua o mesmo."
+          : "Endereço corrigido! A Movah foi avisada e vê a correção no Admin.",
+      );
+      setEditingAddressOrderId(null);
+      setAddressDraft(null);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
   }
 
   if (loading) return <Loading text="Carregando suas compras..." />;
@@ -2332,7 +2746,9 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
         <p className="muted">
           Solicitações de programas e pedidos da loja com Pix manual pelo WhatsApp.
           Pendente significa que a Movah ainda não confirmou o Pix na conta.
+          Depois de pagar, toque em “Já paguei” para a Movah conferir.
         </p>
+        {hasPending && <PixTrustBlock settings={settings} />}
         <div className="tabs" role="tablist" aria-label="Filtrar compras">
           {([
             ["all", "Todas"],
@@ -2357,13 +2773,19 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
         </Empty>
       ) : visiblePayments.map((payment) => {
         const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+        const status = effectivePaymentStatus(payment);
+        const pending = status === "pending";
+        const busy = busyId === payment.id || (order ? busyId === order.id : false);
         return (
           <article className="card panel" key={payment.id}>
             <div className="row" style={{ flexWrap: "wrap" }}>
               <strong className="purchase-code">{payment.request_code ?? payment.provider_payment_id}</strong>
-              <span className={`badge ${payment.status === "approved" ? "green" : ""}`}>
-                {purchaseStatusLabel(payment)}
+              <span className={`badge ${status === "approved" ? "green" : ""}`}>
+                {purchaseStatusLabel(payment, me.id)}
               </span>
+              {pending && payment.buyer_paid_reported_at && (
+                <span className="badge green">Já paguei avisado</span>
+              )}
               <span className="muted small">{formatDate(payment.created_at)}</span>
               <span className="grow" />
               <strong className="price" style={{ fontSize: "1.1rem" }}>
@@ -2377,36 +2799,186 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onShop }: {
                   ? <>Pedido da loja: <strong>{(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ") || "itens do pedido"}</strong></>
                   : "Compra na Movah"}
             </p>
-            <p className="muted small" style={{ marginTop: 0 }}>
-              {payment.status === "pending" && payment.pix_expires_at
-                ? `Conclua a conversa e o Pix até ${formatDate(payment.pix_expires_at)} (prazo de 48 horas).`
-                : payment.status === "approved" && payment.confirmed_at
+
+            {payment.program && (
+              <p className="muted small" style={{ marginTop: 0 }}>
+                {payment.program.duration_days
+                  ? <>Conteúdo de {payment.program.duration_days} dias de treino. </>
+                  : null}
+                Acesso:{" "}
+                {status === "approved"
+                  ? payment.program_access_expires_at
+                    ? <>liberado até {formatDate(payment.program_access_expires_at)}.</>
+                    : <strong>sem prazo definido (vitalício)</strong>
+                  : "sem prazo definido (vitalício) depois que a Movah confirmar o Pix."}
+              </p>
+            )}
+
+            {order && (
+              <div className="list" style={{ gap: ".3rem" }}>
+                {(order.items ?? []).map((item) => (
+                  <div className="row muted small" key={item.id}>
+                    <span className="grow">
+                      {item.quantity}× {item.product_name}
+                      {item.variant_name ? ` (${item.variant_name})` : ""}
+                      {" — "}{formatMoney(item.unit_price_cents, order.currency)} cada
+                    </span>
+                    <strong>{formatMoney(item.unit_price_cents * item.quantity, order.currency)}</strong>
+                  </div>
+                ))}
+                <div className="row muted small">
+                  <span className="grow">Subtotal dos produtos</span>
+                  <span>{formatMoney(order.subtotal_cents, order.currency)}</span>
+                </div>
+                <div className="row muted small">
+                  <span className="grow">{orderShippingLabel(order)}</span>
+                  <span>
+                    {(order.shipping_mode ?? "to_arrange") === "to_arrange"
+                      ? "a combinar"
+                      : formatMoney(order.shipping_cents, order.currency)}
+                  </span>
+                </div>
+                {order.discount_cents > 0 && (
+                  <div className="row muted small">
+                    <span className="grow">Desconto</span>
+                    <span>-{formatMoney(order.discount_cents, order.currency)}</span>
+                  </div>
+                )}
+                <div className="row">
+                  <span className="grow muted">
+                    {(order.shipping_mode ?? "to_arrange") === "to_arrange"
+                      ? "Total dos produtos (frete fechado na conversa, antes do Pix)"
+                      : "Total"}
+                  </span>
+                  <strong>{formatMoney(order.total_cents, order.currency)}</strong>
+                </div>
+                {(order.preparation_estimate_text || order.delivery_estimate_text) && (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    {order.preparation_estimate_text ? <>Preparação: {order.preparation_estimate_text}. </> : null}
+                    {order.delivery_estimate_text ? <>Entrega: {order.delivery_estimate_text}.</> : null}
+                  </p>
+                )}
+                {shippingAddressLines(order.shipping_address).length > 0 && (
+                  <div className="muted small">
+                    <strong>Entrega:</strong>{" "}
+                    {shippingAddressLines(order.shipping_address).join(" · ")}
+                    {(order.address_correction_count ?? 0) > 0 && (
+                      <> (corrigido {order.address_correction_count}×
+                      {order.shipping_address_updated_at
+                        ? `, última em ${formatDate(order.shipping_address_updated_at)}`
+                        : ""})</>
+                    )}
+                  </div>
+                )}
+                {status === "approved" && (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    Operação do pedido: {{
+                      not_started: "aguardando preparação",
+                      preparing: "preparando",
+                      shipped: "enviado",
+                      delivered: "entregue",
+                      cancelled: "cancelada",
+                    }[order.fulfillment_status]}.
+                    {order.tracking_code
+                      ? <> Código de rastreio: <strong>{order.tracking_code}</strong></>
+                      : " O código de rastreio aparece aqui quando a Movah postar o pedido."}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <p className="muted small">
+              {pending && payment.pix_expires_at
+                ? payment.buyer_paid_reported_at
+                  ? `Você avisou que pagou em ${formatDate(payment.buyer_paid_reported_at)}. A Movah confere na conta e confirma; prazo da solicitação até ${formatDate(payment.pix_expires_at)}.`
+                  : `Conclua a conversa e o Pix até ${formatDate(payment.pix_expires_at)} (prazo de 48 horas). Depois de pagar, toque em “Já paguei”.`
+                : status === "approved" && payment.confirmed_at
                   ? `Confirmado pela Movah em ${formatDate(payment.confirmed_at)}.`
-                  : payment.cancellation_reason
-                    ? payment.cancellation_reason
-                    : "Pix manual pelo WhatsApp."}
-              {order && payment.status === "approved"
-                ? ` Operação do pedido: ${{
-                    not_started: "aguardando preparação",
-                    preparing: "preparando",
-                    shipped: "enviado",
-                    delivered: "entregue",
-                    cancelled: "cancelada",
-                  }[order.fulfillment_status]}.`
-                : ""}
+                  : status === "expired"
+                    ? "Expirou sem confirmação do Pix. Você pode fazer uma nova solicitação quando quiser; se já tinha pago, fale com a Movah no WhatsApp oficial com o código e o comprovante."
+                    : payment.cancellation_reason
+                      ? payment.cancellation_reason
+                      : "Pix manual pelo WhatsApp."}
             </p>
-            {payment.status === "pending" && (
-              salesActive ? (
-                <button className="btn whatsapp-btn small" onClick={() => resumeWhatsapp(payment)}>
-                  Continuar no WhatsApp
-                </button>
-              ) : (
-                <div className="notice">As vendas pelo WhatsApp ainda não foram ativadas pela Movah.</div>
-              )
+
+            {pending && (
+              <div className="list">
+                <PixTrustBlock
+                  settings={settings}
+                  amountCents={payment.amount_cents}
+                  currency={payment.currency}
+                  expiresAt={payment.pix_expires_at}
+                />
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  {salesActive ? (
+                    <button className="btn whatsapp-btn small" disabled={busy} onClick={() => resumeWhatsapp(payment)}>
+                      Continuar no WhatsApp
+                    </button>
+                  ) : (
+                    <div className="notice">As vendas pelo WhatsApp ainda não foram ativadas pela Movah.</div>
+                  )}
+                  {!payment.buyer_paid_reported_at && (
+                    <button className="btn small" disabled={busy} onClick={() => void reportPaid(payment)}>
+                      <Icon name="checkCircle" size={18} />{busy ? "Avisando..." : "Já paguei"}
+                    </button>
+                  )}
+                  <button className="btn danger small" disabled={busy} onClick={() => void cancelRequest(payment)}>
+                    Cancelar solicitação
+                  </button>
+                  {order && editingAddressOrderId !== order.id && (
+                    <button className="btn secondary small" disabled={busy} onClick={() => startAddressCorrection(order)}>
+                      Corrigir endereço
+                    </button>
+                  )}
+                </div>
+                {order && editingAddressOrderId === order.id && addressDraft && (
+                  <form
+                    className="form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void saveAddressCorrection(order);
+                    }}
+                  >
+                    <h3 style={{ margin: 0 }}>Corrigir endereço de entrega</h3>
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Vale enquanto o pedido aguarda o Pix. A Movah é avisada e vê
+                      a correção no Admin.
+                    </p>
+                    <AddressFields
+                      address={addressDraft}
+                      idPrefix={`purchase-address-${order.id}`}
+                      onChange={setAddressDraft}
+                    />
+                    <div className="row" style={{ flexWrap: "wrap" }}>
+                      <button className="btn small" disabled={busy}>
+                        {busy ? "Salvando..." : "Salvar endereço corrigido"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary small"
+                        disabled={busy}
+                        onClick={() => { setEditingAddressOrderId(null); setAddressDraft(null); }}
+                      >
+                        Voltar
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {status === "approved" && payment.program_id && (
+              <button className="btn small" onClick={() => onOpenProgram(payment.program_id!)}>
+                <Icon name="dumbbell" size={18} />Abrir programa
+              </button>
             )}
           </article>
         );
       })}
+
+      <section className="card panel">
+        <ConsumerRightsBlock settings={settings} />
+      </section>
     </div>
   );
 }
@@ -3177,7 +3749,7 @@ function NotificationsView({
       ) : (
         <section className="list">
           {notifications.map((notification) => {
-            const adminSection = notification.type === "admin_sale"
+            const adminSection = ["admin_sale", "admin_pix_reported", "admin_buyer_cancelled", "admin_address_corrected"].includes(notification.type)
               ? "orders"
               : notification.type === "admin_report"
                 ? "reports"
@@ -3210,7 +3782,7 @@ function NotificationsView({
             >
               {adminSection ? (
                 <span className="admin-notification-icon" aria-hidden="true">
-                  <Icon name={notification.type === "admin_sale" ? "cart" : notification.type === "admin_report" ? "flag" : "shield"} />
+                  <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : "cart"} />
                 </span>
               ) : (
                 <Avatar profile={notification.actor} />

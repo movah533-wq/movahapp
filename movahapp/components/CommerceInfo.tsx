@@ -1,0 +1,289 @@
+"use client";
+
+/**
+ * Blocos de confiança na compra (Lote 2), usados na loja, nos
+ * programas, no carrinho e em Minhas compras:
+ * - número oficial de vendas + nome esperado do recebedor do Pix
+ *   com aviso anti-golpe, prazo e o que acontece depois de pagar;
+ * - frete e prazos de preparação/entrega configurados no Admin;
+ * - arrependimento de 7 dias e troca/devolução (CDC), coerente
+ *   com os Termos de Uso;
+ * - formulário de endereço com máscaras e UF válida.
+ */
+
+import { SellerIdentityBlock } from "@/components/LegalDocument";
+import { Icon } from "@/components/icons";
+import {
+  BRAZIL_UFS,
+  formatCep,
+  formatPhone,
+  formatWhatsappNumber,
+  isWhatsappSalesActive,
+  shippingRuleLabel,
+} from "@/lib/commerce";
+import { legalIdentityFromSettings } from "@/lib/legal";
+import { formatDate, formatMoney } from "@/lib/supabase";
+import type { PlatformSettings, ShippingAddress } from "@/lib/types";
+
+export function PixTrustBlock({
+  settings,
+  amountCents,
+  currency = "BRL",
+  expiresAt,
+}: {
+  settings: PlatformSettings | null;
+  amountCents?: number;
+  currency?: string;
+  expiresAt?: string | null;
+}) {
+  if (!isWhatsappSalesActive(settings) || !settings) return null;
+  const recipient = settings.pix_recipient_name?.trim();
+  return (
+    <div className="notice pix-trust" role="note" aria-label="Compra segura pelo Pix">
+      <p style={{ marginTop: 0 }}>
+        <Icon name="shield" size={18} /> <strong>Confira antes de pagar (anti-golpe):</strong>
+      </p>
+      <ul className="pix-trust-list">
+        <li>
+          WhatsApp oficial de vendas da Movah:{" "}
+          <strong>{formatWhatsappNumber(settings.sales_whatsapp_number)}</strong>
+          {settings.sales_whatsapp_display_name
+            ? <> ({settings.sales_whatsapp_display_name})</>
+            : null}
+          .
+        </li>
+        {recipient ? (
+          <li>
+            No Pix, o nome do recebedor precisa ser{" "}
+            <strong>{recipient}</strong>. Confira esse nome na tela do seu banco
+            antes de confirmar.
+          </li>
+        ) : (
+          <li>
+            Confira na conversa oficial o nome do recebedor do Pix e compare com
+            a tela do seu banco antes de confirmar.
+          </li>
+        )}
+        <li>
+          <strong>
+            Só pague para este número{recipient ? " e este nome" : ""}. A Movah
+            nunca pede Pix por outro número.
+          </strong>{" "}
+          Se alguém chamar de outro número se passando pela Movah, não pague e
+          avise a gente pelo número oficial.
+        </li>
+        {amountCents !== undefined && (
+          <li>
+            Valor desta compra: <strong>{formatMoney(amountCents, currency)}</strong>.
+          </li>
+        )}
+        <li>
+          {expiresAt
+            ? <>Prazo desta solicitação: pague e avise até <strong>{formatDate(expiresAt)}</strong> (48 horas). Depois disso ela expira e você pode fazer outra.</>
+            : "Você tem 48 horas para concluir a conversa e o Pix; depois disso a solicitação expira e você pode fazer outra."}
+        </li>
+        <li>
+          Depois de pagar, toque em <strong>“Já paguei”</strong> em Minhas
+          compras e guarde o comprovante. A Movah confere o dinheiro na conta e
+          só então confirma: programa é liberado ou pedido entra em preparação.
+          Nada é liberado só pelo comprovante.
+        </li>
+      </ul>
+      {settings.pix_instructions && <p>{settings.pix_instructions}</p>}
+    </div>
+  );
+}
+
+export function ShippingInfoBlock({ settings }: { settings: PlatformSettings | null }) {
+  const preparation = settings?.preparation_estimate_text?.trim();
+  const delivery = settings?.delivery_estimate_text?.trim();
+  return (
+    <div className="commerce-info">
+      <p style={{ margin: 0 }}>
+        <Icon name="shop" size={18} /> <strong>Entrega:</strong>{" "}
+        {shippingRuleLabel(settings)}.
+        {(settings?.shipping_mode ?? "to_arrange") === "to_arrange" && (
+          <> O valor do frete é fechado com você na conversa <strong>antes</strong> de
+          você pagar o Pix — você só paga sabendo o total final.</>
+        )}
+      </p>
+      {preparation && <p style={{ margin: 0 }}>Preparação: {preparation}.</p>}
+      {delivery && <p style={{ margin: 0 }}>Prazo de entrega: {delivery}.</p>}
+      {!preparation && !delivery && (
+        <p className="muted small" style={{ margin: 0 }}>
+          O prazo de preparação e entrega é confirmado na conversa de vendas
+          antes do pagamento.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ConsumerRightsBlock({
+  settings,
+  showSeller = true,
+}: {
+  settings: PlatformSettings | null;
+  showSeller?: boolean;
+}) {
+  return (
+    <section className="commerce-info" aria-label="Seus direitos na compra">
+      <h3 style={{ margin: 0 }}>
+        <Icon name="receipt" size={18} /> Arrependimento, troca e devolução
+      </h3>
+      <ul className="pix-trust-list">
+        <li>
+          <strong>Arrependimento em 7 dias:</strong> como a compra é feita fora
+          do estabelecimento (pelo aplicativo/WhatsApp), você pode desistir em
+          até 7 dias corridos do recebimento do produto ou da contratação do
+          programa, conforme o Código de Defesa do Consumidor. É só falar com a
+          Movah no WhatsApp oficial de vendas
+          {settings?.sales_whatsapp_number
+            ? <> ({formatWhatsappNumber(settings.sales_whatsapp_number)})</>
+            : null}{" "}
+          ou pelo contato do vendedor abaixo.
+        </li>
+        <li>
+          O valor pago é devolvido pelo mesmo meio (Pix). Produto físico precisa
+          ser devolvido sem uso indevido; combinamos a devolução na conversa.
+        </li>
+        <li>
+          <strong>Produto com defeito:</strong> vale a garantia do CDC — fale com
+          a Movah assim que notar o problema para troca, conserto ou devolução
+          do valor, conforme o caso.
+        </li>
+        <li>
+          Enquanto a solicitação aguarda Pix, você mesmo pode{" "}
+          <strong>cancelar em Minhas compras</strong>, sem custo.
+        </li>
+      </ul>
+      {showSeller && (
+        <SellerIdentityBlock
+          identity={legalIdentityFromSettings(settings)}
+          showPendingNotice={false}
+        />
+      )}
+      <p className="muted small legal-links" style={{ margin: 0 }}>
+        <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>
+        <a href="/privacidade" target="_blank" rel="noreferrer">Privacidade</a>
+      </p>
+    </section>
+  );
+}
+
+export function AddressFields({
+  address,
+  onChange,
+  idPrefix,
+}: {
+  address: ShippingAddress;
+  onChange: (address: ShippingAddress) => void;
+  idPrefix: string;
+}) {
+  const set = (patch: Partial<ShippingAddress>) => onChange({ ...address, ...patch });
+  return (
+    <>
+      <div className="form-row">
+        <label htmlFor={`${idPrefix}-name`}>Nome de quem recebe
+          <input
+            id={`${idPrefix}-name`}
+            required
+            maxLength={160}
+            autoComplete="name"
+            value={address.recipient_name}
+            onChange={(e) => set({ recipient_name: e.target.value })}
+          />
+        </label>
+        <label htmlFor={`${idPrefix}-phone`}>Telefone/WhatsApp
+          <input
+            id={`${idPrefix}-phone`}
+            required
+            maxLength={20}
+            inputMode="tel"
+            autoComplete="tel"
+            value={address.phone}
+            onChange={(e) => set({ phone: formatPhone(e.target.value) })}
+            placeholder="(11) 99999-9999"
+          />
+        </label>
+      </div>
+      <div className="form-row">
+        <label htmlFor={`${idPrefix}-cep`}>CEP
+          <input
+            id={`${idPrefix}-cep`}
+            required
+            maxLength={9}
+            inputMode="numeric"
+            autoComplete="postal-code"
+            value={address.postal_code}
+            onChange={(e) => set({ postal_code: formatCep(e.target.value) })}
+            placeholder="01310-100"
+          />
+        </label>
+        <label htmlFor={`${idPrefix}-line`}>Rua/avenida
+          <input
+            id={`${idPrefix}-line`}
+            required
+            maxLength={160}
+            autoComplete="street-address"
+            value={address.address_line}
+            onChange={(e) => set({ address_line: e.target.value })}
+          />
+        </label>
+      </div>
+      <div className="form-row">
+        <label htmlFor={`${idPrefix}-number`}>Número
+          <input
+            id={`${idPrefix}-number`}
+            required
+            maxLength={160}
+            value={address.address_number}
+            onChange={(e) => set({ address_number: e.target.value })}
+          />
+        </label>
+        <label htmlFor={`${idPrefix}-complement`}>Complemento (opcional)
+          <input
+            id={`${idPrefix}-complement`}
+            maxLength={160}
+            value={address.complement ?? ""}
+            onChange={(e) => set({ complement: e.target.value })}
+          />
+        </label>
+      </div>
+      <div className="form-row">
+        <label htmlFor={`${idPrefix}-neighborhood`}>Bairro
+          <input
+            id={`${idPrefix}-neighborhood`}
+            required
+            maxLength={160}
+            value={address.neighborhood}
+            onChange={(e) => set({ neighborhood: e.target.value })}
+          />
+        </label>
+        <label htmlFor={`${idPrefix}-city`}>Cidade
+          <input
+            id={`${idPrefix}-city`}
+            required
+            maxLength={160}
+            autoComplete="address-level2"
+            value={address.city}
+            onChange={(e) => set({ city: e.target.value })}
+          />
+        </label>
+      </div>
+      <label htmlFor={`${idPrefix}-state`}>Estado (UF)
+        <select
+          id={`${idPrefix}-state`}
+          required
+          value={address.state}
+          onChange={(e) => set({ state: e.target.value })}
+        >
+          <option value="">Escolha a UF</option>
+          {BRAZIL_UFS.map((uf) => (
+            <option key={uf} value={uf}>{uf}</option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}

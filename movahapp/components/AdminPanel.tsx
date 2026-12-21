@@ -11,9 +11,14 @@ import { logAdminAction } from "@/lib/admin";
 import {
   ORDER_BUYER_COLUMNS,
   PAYMENT_BUYER_COLUMNS,
+  effectivePaymentStatus,
+  formatWhatsappNumber,
+  isPaymentPending,
   isWhatsappSalesActive,
   loadPlatformSettings,
+  orderShippingLabel,
   purchaseStatusLabel,
+  shippingAddressLines,
 } from "@/lib/commerce";
 import { legalIdentityFromSettings, missingLegalIdentityFields } from "@/lib/legal";
 import type {
@@ -183,7 +188,7 @@ export default function AdminPanel({
           ? supabase.from("order_items").select("*").in("order_id", orderRows.map((order) => order.id)).order("created_at")
           : Promise.resolve({ data: [], error: null }),
         paymentRows.some((payment) => payment.program_id)
-          ? supabase.from("training_programs").select("id,title")
+          ? supabase.from("training_programs").select("id,title,duration_days")
             .in("id", [...new Set(paymentRows.map((payment) => payment.program_id).filter(Boolean) as string[])])
           : Promise.resolve({ data: [], error: null }),
       ]);
@@ -442,6 +447,30 @@ export default function AdminPanel({
     <div className="list admin-panel-content">
       {loading && tab !== "dashboard" && tab !== "users" && tab !== "audit" && (
         <Loading text="Carregando área administrativa..." />
+      )}
+
+      {isAdmin && tab === "dashboard" && !loading && isWhatsappSalesActive(salesSettings) && !salesSettings?.pix_recipient_name && (
+        <div className="notice" role="alert">
+          <strong>Nome do recebedor do Pix não configurado:</strong>{" "}
+          o comprador precisa ver, antes de pagar, o nome que aparece no Pix
+          (aviso anti-golpe). Cadastre em Pedidos e Pix.{" "}
+          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => setTab("orders")}>
+            Configurar recebedor do Pix
+          </button>
+        </div>
+      )}
+
+      {isAdmin && tab === "dashboard" && !loading && payments.some((payment) => isPaymentPending(payment) && payment.buyer_paid_reported_at) && (
+        <div className="notice" role="alert">
+          <strong>
+            {payments.filter((payment) => isPaymentPending(payment) && payment.buyer_paid_reported_at).length}{" "}
+            comprador(es) avisaram que já pagaram.
+          </strong>{" "}
+          Confira o Pix na sua conta e confirme em Pedidos e Pix.{" "}
+          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => setTab("orders")}>
+            Conferir e confirmar
+          </button>
+        </div>
       )}
 
       {isAdmin && tab === "dashboard" && !loading && missingLegalIdentityFields(legalIdentityFromSettings(salesSettings)).length > 0 && (
@@ -772,7 +801,10 @@ function AdminMobileDashboard({
   }, []);
 
   const manual = payments.filter((p) => p.provider === "manual_whatsapp");
-  const pending = manual.filter((p) => p.status === "pending");
+  const pending = manual
+    .filter((p) => isPaymentPending(p))
+    .sort((a, b) => Number(Boolean(b.buyer_paid_reported_at)) - Number(Boolean(a.buyer_paid_reported_at)));
+  const reportedPaid = pending.filter((p) => p.buyer_paid_reported_at);
   const pendingCents = pending.reduce((sum, p) => sum + p.amount_cents, 0);
   const revenueCents = manual
     .filter((p) => p.status === "approved")
@@ -796,7 +828,10 @@ function AdminMobileDashboard({
         <button type="button" className="card admin-mobile-stat alert" onClick={() => onNavigate("orders")}>
           <span>Aguardando Pix</span>
           <strong>{pending.length}</strong>
-          <small>{formatMoney(pendingCents)}</small>
+          <small>
+            {formatMoney(pendingCents)}
+            {reportedPaid.length ? ` · ${reportedPaid.length} já pagou` : ""}
+          </small>
         </button>
         <div className="card admin-mobile-stat">
           <span>Receita confirmada</span>
@@ -808,9 +843,19 @@ function AdminMobileDashboard({
         </button>
       </section>
 
-      {(oldPending.length > 0 || openReports.length > 0 || !salesActive) && (
+      {(oldPending.length > 0 || openReports.length > 0 || !salesActive || reportedPaid.length > 0 || (salesActive && !settings?.pix_recipient_name)) && (
         <section className="card panel admin-mobile-alerts" aria-label="Alertas">
           <h2>Alertas</h2>
+          {reportedPaid.length > 0 && (
+            <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("orders")}>
+              💸 {reportedPaid.length} comprador(es) avisaram que já pagaram — conferir na conta e confirmar.
+            </button>
+          )}
+          {salesActive && !settings?.pix_recipient_name && (
+            <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("orders")}>
+              🛡️ Nome do recebedor do Pix não configurado — cadastrar em Pedidos e Pix (anti-golpe).
+            </button>
+          )}
           {oldPending.length > 0 && (
             <button type="button" className="admin-mobile-alert" onClick={() => onNavigate("orders")}>
               ⏰ {oldPending.length} Pix aguardando há mais de 24h — conferir e confirmar ou cancelar.
@@ -855,6 +900,9 @@ function AdminMobileDashboard({
                   {payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado"}
                   {payment.program ? ` · ${payment.program.title}` : " · Pedido da loja"}
                   {" · "}{timeAgo(payment.created_at)}
+                  {payment.buyer_paid_reported_at
+                    ? " · 💸 comprador avisou que já pagou"
+                    : ""}
                 </div>
               </div>
               <strong className="admin-mobile-amount">{formatMoney(payment.amount_cents, payment.currency)}</strong>
@@ -1600,6 +1648,14 @@ function AdminOrders({
     displayName: settings?.sales_whatsapp_display_name ?? "Movah",
     instructions: settings?.pix_instructions ?? "",
     enabled: settings?.sales_whatsapp_enabled ?? false,
+    pixRecipientName: settings?.pix_recipient_name ?? "",
+    shippingMode: settings?.shipping_mode ?? "to_arrange",
+    shippingFixed: settings?.shipping_fixed_cents
+      ? String(settings.shipping_fixed_cents / 100).replace(".", ",")
+      : "",
+    preparationEstimate: settings?.preparation_estimate_text ?? "",
+    deliveryEstimate: settings?.delivery_estimate_text ?? "",
+    maxPendingRequests: String(settings?.max_pending_requests ?? 3),
   });
   const [legalForm, setLegalForm] = useState({
     sellerLegalName: settings?.seller_legal_name ?? "",
@@ -1639,19 +1695,28 @@ function AdminOrders({
   const normalizedQuery = globalQuery.trim().toLowerCase().replace(/^@/, "");
   const matchesQuery = (values: Array<string | null | undefined>) =>
     !normalizedQuery || values.some((value) => value?.toLowerCase().includes(normalizedQuery));
-  const visiblePayments = manualPayments.filter((payment) => {
-    const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
-    if (!matchesQuery([
-      payment.request_code, payment.buyer?.username, payment.buyer?.display_name,
-      payment.program?.title, order?.request_code,
-      ...(order?.items ?? []).map((item) => item.product_name),
-    ])) return false;
-    if (normalizedQuery) return true;
-    if (filter === "pending") return payment.status === "pending";
-    if (filter === "approved") return payment.status === "approved";
-    if (filter === "closed") return ["cancelled", "expired", "rejected", "refunded"].includes(payment.status);
-    return true;
-  });
+  const visiblePayments = manualPayments
+    .filter((payment) => {
+      const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
+      if (!matchesQuery([
+        payment.request_code, payment.buyer?.username, payment.buyer?.display_name,
+        payment.program?.title, order?.request_code,
+        ...(order?.items ?? []).map((item) => item.product_name),
+      ])) return false;
+      if (normalizedQuery) return true;
+      const status = effectivePaymentStatus(payment);
+      if (filter === "pending") return status === "pending";
+      if (filter === "approved") return status === "approved";
+      if (filter === "closed") return ["cancelled", "expired", "rejected", "refunded"].includes(status);
+      return true;
+    })
+    // Quem avisou "já paguei" aparece primeiro para conferir na conta.
+    .sort((a, b) => {
+      const reportedDiff = Number(Boolean(b.buyer_paid_reported_at && isPaymentPending(b)))
+        - Number(Boolean(a.buyer_paid_reported_at && isPaymentPending(a)));
+      if (reportedDiff !== 0) return reportedDiff;
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
   const visibleOrders = orders.filter((order) => matchesQuery([
     order.request_code, order.buyer?.username, order.buyer?.display_name,
     ...(order.items ?? []).map((item) => item.product_name),
@@ -1665,11 +1730,19 @@ function AdminOrders({
     event.preventDefault();
     setBusy(true);
     try {
-      const { error } = await getSupabase().rpc("update_platform_sales_settings", {
+      const { error } = await getSupabase().rpc("update_platform_commerce_settings", {
         next_whatsapp_number: settingsForm.number,
         next_display_name: settingsForm.displayName,
         next_pix_instructions: settingsForm.instructions,
         next_enabled: settingsForm.enabled,
+        next_pix_recipient_name: settingsForm.pixRecipientName,
+        next_shipping_mode: settingsForm.shippingMode,
+        next_shipping_fixed_cents: Math.round(
+          Number(settingsForm.shippingFixed.replace(".", "").replace(",", ".") || 0) * 100,
+        ),
+        next_preparation_estimate_text: settingsForm.preparationEstimate,
+        next_delivery_estimate_text: settingsForm.deliveryEstimate,
+        next_max_pending_requests: Number(settingsForm.maxPendingRequests) || 3,
       });
       if (error) throw error;
       onNotice(
@@ -1845,15 +1918,7 @@ function AdminOrders({
     : undefined;
 
   function shippingLines(order: Order): string[] {
-    const address = order.shipping_address ?? {};
-    const get = (key: string) => typeof address[key] === "string" ? address[key] as string : "";
-    if (!get("recipient_name") && !get("address_line")) return [];
-    return [
-      get("recipient_name"),
-      get("phone"),
-      `${get("address_line")}, ${get("address_number")}${get("complement") ? ` — ${get("complement")}` : ""}`,
-      `${get("neighborhood")} · ${get("city")}/${get("state")} · CEP ${get("postal_code")}`,
-    ].filter(Boolean);
+    return shippingAddressLines(order.shipping_address ?? {});
   }
 
   const orderModal = selected ? (
@@ -1870,9 +1935,12 @@ function AdminOrders({
               </span>
             </div>
 
-            {selected.status === "pending_payment" && selectedPayment?.status === "pending" && (
+            {selected.status === "pending_payment" && selectedPayment && isPaymentPending(selectedPayment) && (
               <div className="notice">
-                Aguardando conversa/Pix no WhatsApp. Confirme somente após conferir
+                {selectedPayment.buyer_paid_reported_at
+                  ? <>💸 <strong>Comprador avisou que já pagou</strong> em {formatDate(selectedPayment.buyer_paid_reported_at)}. </>
+                  : "Aguardando conversa/Pix no WhatsApp. "}
+                Confirme somente após conferir
                 o Pix de {formatMoney(selected.total_cents, selected.currency)} na sua conta.
                 <div className="row" style={{ marginTop: ".75rem", flexWrap: "wrap" }}>
                   <button className="btn small" disabled={busy} onClick={() => void confirmManualPix(selectedPayment)}>
@@ -1902,9 +1970,15 @@ function AdminOrders({
               </div>
               <p className="muted small">
                 Subtotal {formatMoney(selected.subtotal_cents, selected.currency)}
-                {" · "}Frete {formatMoney(selected.shipping_cents, selected.currency)} (a combinar no WhatsApp)
+                {" · "}{orderShippingLabel(selected)}
                 {" · "}Desconto {formatMoney(selected.discount_cents, selected.currency)}
                 {" · "}<strong>Total {formatMoney(selected.total_cents, selected.currency)}</strong>
+                {selected.preparation_estimate_text
+                  ? <>{" · "}Preparação: {selected.preparation_estimate_text}</>
+                  : null}
+                {selected.delivery_estimate_text
+                  ? <>{" · "}Entrega: {selected.delivery_estimate_text}</>
+                  : null}
               </p>
             </section>
 
@@ -1916,6 +1990,23 @@ function AdminOrders({
                 </div>
               ) : (
                 <p className="muted">Endereço não registrado neste pedido.</p>
+              )}
+              {(selected.address_correction_count ?? 0) > 0 && (
+                <div className="notice" style={{ marginTop: ".75rem" }}>
+                  <strong>
+                    Comprador corrigiu o endereço {selected.address_correction_count}×
+                    {selected.shipping_address_updated_at
+                      ? ` (última em ${formatDate(selected.shipping_address_updated_at)})`
+                      : ""}.
+                  </strong>{" "}
+                  Confira o endereço atual acima antes de enviar.
+                  {(selected.shipping_address_history ?? []).map((entry, index) => (
+                    <div className="muted small" key={`${entry.corrected_at}-${index}`}>
+                      Antes ({formatDate(entry.corrected_at)}):{" "}
+                      {shippingAddressLines(entry.previous_address).join(" · ")}
+                    </div>
+                  ))}
+                </div>
               )}
             </section>
 
@@ -2056,6 +2147,73 @@ function AdminOrders({
               />
             </label>
           </div>
+          <label>Nome do recebedor do Pix (como aparece para quem paga)
+            <input
+              maxLength={160}
+              value={settingsForm.pixRecipientName}
+              onChange={(e) => setSettingsForm({ ...settingsForm, pixRecipientName: e.target.value })}
+              placeholder="Ex.: nome completo ou razão social da conta que recebe"
+            />
+            <span className="muted small">
+              O comprador vê este nome e o número oficial{" "}
+              {settings?.sales_whatsapp_number
+                ? `(${formatWhatsappNumber(settings.sales_whatsapp_number)}) `
+                : ""}
+              antes de pagar, com aviso anti-golpe. Sem este nome, o dashboard alerta.
+            </span>
+          </label>
+          <div className="form-row">
+            <label>Regra de frete da loja
+              <select
+                value={settingsForm.shippingMode}
+                onChange={(e) => setSettingsForm({ ...settingsForm, shippingMode: e.target.value as typeof settingsForm.shippingMode })}
+              >
+                <option value="to_arrange">A combinar na conversa (antes do Pix)</option>
+                <option value="fixed">Valor fixo</option>
+                <option value="free">Frete grátis</option>
+              </select>
+            </label>
+            <label>Valor do frete fixo (R$)
+              <input
+                inputMode="decimal"
+                disabled={settingsForm.shippingMode !== "fixed"}
+                value={settingsForm.shippingFixed}
+                onChange={(e) => setSettingsForm({ ...settingsForm, shippingFixed: e.target.value })}
+                placeholder="Ex.: 19,90"
+              />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>Prazo de preparação (texto para o comprador)
+              <input
+                maxLength={200}
+                value={settingsForm.preparationEstimate}
+                onChange={(e) => setSettingsForm({ ...settingsForm, preparationEstimate: e.target.value })}
+                placeholder="Ex.: até 2 dias úteis após a confirmação do Pix"
+              />
+            </label>
+            <label>Prazo de entrega (texto para o comprador)
+              <input
+                maxLength={200}
+                value={settingsForm.deliveryEstimate}
+                onChange={(e) => setSettingsForm({ ...settingsForm, deliveryEstimate: e.target.value })}
+                placeholder="Ex.: 3 a 7 dias úteis após a postagem"
+              />
+            </label>
+          </div>
+          <label>Limite de solicitações aguardando Pix por pessoa
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={settingsForm.maxPendingRequests}
+              onChange={(e) => setSettingsForm({ ...settingsForm, maxPendingRequests: e.target.value })}
+            />
+            <span className="muted small">
+              Somando programas e loja. Quem atingir o limite precisa concluir,
+              cancelar em Minhas compras ou aguardar expirar.
+            </span>
+          </label>
           <label>Instruções Pix opcionais (aparecem para o comprador)
             <textarea
               rows={3}
@@ -2160,7 +2318,7 @@ function AdminOrders({
         </div>
         <div className="tabs" style={{ marginTop: "1rem" }} role="tablist" aria-label="Filtrar solicitações Pix manual">
           {([
-            ["pending", `Aguardando (${manualPayments.filter((p) => p.status === "pending").length})`],
+            ["pending", `Aguardando (${manualPayments.filter((p) => isPaymentPending(p)).length})`],
             ["approved", "Confirmados"],
             ["closed", "Cancelados/expirados"],
             ["all", "Todos"],
@@ -2175,19 +2333,31 @@ function AdminOrders({
           {visiblePayments.map((payment) => {
             const order = payment.order_id ? orderById.get(payment.order_id) : undefined;
             return (
-              <div className="list-item" key={payment.id} style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
+              <div
+                className={`list-item${isPaymentPending(payment) && payment.buyer_paid_reported_at ? " reported-paid" : ""}`}
+                key={payment.id}
+                style={{ alignItems: "flex-start", flexWrap: "wrap" }}
+              >
                 <div className="grow">
                   <strong className="purchase-code">{payment.request_code}</strong>
-                  <span className={`badge ${payment.status === "approved" ? "green" : ""}`} style={{ marginLeft: ".5rem" }}>
+                  <span className={`badge ${effectivePaymentStatus(payment) === "approved" ? "green" : ""}`} style={{ marginLeft: ".5rem" }}>
                     {purchaseStatusLabel(payment)}
                   </span>
+                  {isPaymentPending(payment) && payment.buyer_paid_reported_at && (
+                    <span className="badge green" style={{ marginLeft: ".5rem" }}>
+                      💸 Comprador avisou que já pagou — conferir na conta
+                    </span>
+                  )}
                   <div className="muted small">
                     {payment.buyer ? `@${payment.buyer.username}` : "Comprador excluído/anonimizado"}
                     {payment.program ? ` · Programa: ${payment.program.title}` : ""}
                     {order ? ` · Loja: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}` : ""}
                     {" · "}{formatDate(payment.created_at)}
-                    {payment.status === "pending" && payment.pix_expires_at
+                    {isPaymentPending(payment) && payment.pix_expires_at
                       ? ` · expira ${formatDate(payment.pix_expires_at)}`
+                      : ""}
+                    {payment.buyer_paid_reported_at
+                      ? ` · avisou que pagou ${formatDate(payment.buyer_paid_reported_at)}`
                       : ""}
                     {payment.confirmed_at ? ` · confirmado ${formatDate(payment.confirmed_at)}` : ""}
                     {payment.cancellation_reason ? ` · ${payment.cancellation_reason}` : ""}
@@ -2200,7 +2370,7 @@ function AdminOrders({
                       Detalhes
                     </button>
                   )}
-                  {payment.status === "pending" && (
+                  {isPaymentPending(payment) && (
                     <>
                       <button className="btn small" disabled={busy} onClick={() => void confirmManualPix(payment)}>
                         Conferi o Pix, confirmar

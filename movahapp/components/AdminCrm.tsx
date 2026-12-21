@@ -2,7 +2,7 @@
 
 import { DragEvent, useEffect, useMemo, useState } from "react";
 import { Empty } from "@/components/ui";
-import { purchaseStatusLabel } from "@/lib/commerce";
+import { effectivePaymentStatus, purchaseStatusLabel } from "@/lib/commerce";
 import { formatDate, formatMoney, timeAgo } from "@/lib/supabase";
 import type {
   FulfillmentStatus,
@@ -83,8 +83,10 @@ interface SalesCard {
 }
 
 function salesColumnFor(payment: Payment, order: Order | null): SalesColumnId {
-  if (payment.status === "pending") return "waiting";
-  if (["cancelled", "expired", "rejected", "refunded", "charged_back"].includes(payment.status)) {
+  // Vencida aparece expirada de verdade, mesmo antes da limpeza do banco.
+  const status = effectivePaymentStatus(payment);
+  if (status === "pending") return "waiting";
+  if (["cancelled", "expired", "rejected", "refunded", "charged_back"].includes(status)) {
     return "closed";
   }
   // approved
@@ -172,6 +174,10 @@ export function AdminSalesKanban({
       })
       .sort((a, b) => {
         if (a.column === "waiting" && b.column === "waiting") {
+          // Quem avisou "já paguei" primeiro, para conferir na conta.
+          const reportedDiff = Number(Boolean(b.payment.buyer_paid_reported_at))
+            - Number(Boolean(a.payment.buyer_paid_reported_at));
+          if (reportedDiff !== 0) return reportedDiff;
           return new Date(a.payment.created_at).getTime() - new Date(b.payment.created_at).getTime();
         }
         return new Date(b.payment.created_at).getTime() - new Date(a.payment.created_at).getTime();
@@ -280,6 +286,7 @@ export function AdminSalesKanban({
   }
 
   const waiting = visibleCards.filter((card) => card.column === "waiting");
+  const reportedPaid = waiting.filter((card) => card.payment.buyer_paid_reported_at);
   const confirmed = visibleCards.filter((card) => ["paid", "preparing", "shipped", "delivered", "access"].includes(card.column));
 
   return (
@@ -297,6 +304,9 @@ export function AdminSalesKanban({
         <div className="admin-crm-summary" aria-label="Resumo do funil filtrado">
           <span><strong>{visibleCards.length}</strong> cards</span>
           <span><strong>{waiting.length}</strong> aguardando</span>
+          {reportedPaid.length > 0 && (
+            <span><strong>{reportedPaid.length}</strong> avisou que já pagou</span>
+          )}
           <span><strong>{confirmed.length}</strong> confirmados</span>
           <span>
             <strong>{formatMoney(confirmed.reduce((sum, card) => sum + card.payment.amount_cents, 0))}</strong> confirmado
@@ -384,7 +394,7 @@ export function AdminSalesKanban({
                   {columnCards.map((card) => (
                     <article
                       key={card.payment.id}
-                      className={`admin-kanban-card${draggingId === card.payment.id ? " dragging" : ""}${card.overdue ? " overdue" : card.waitingLong ? " waiting-long" : ""}`}
+                      className={`admin-kanban-card${draggingId === card.payment.id ? " dragging" : ""}${card.overdue ? " overdue" : card.waitingLong ? " waiting-long" : ""}${card.column === "waiting" && card.payment.buyer_paid_reported_at ? " reported-paid" : ""}`}
                       draggable={!busy && !movingId}
                       onDragStart={(event) => onDragStart(event, card)}
                       onDragEnd={() => { setDraggingId(null); setDropColumn(null); }}
@@ -394,6 +404,11 @@ export function AdminSalesKanban({
                         <strong className="purchase-code">{card.code}</strong>
                         <span className="badge">{card.kind === "program" ? "Programa" : "Loja"}</span>
                       </div>
+                      {card.column === "waiting" && card.payment.buyer_paid_reported_at && (
+                        <div className="admin-kanban-alert reported">
+                          💸 Comprador avisou que já pagou — conferir na conta antes de confirmar.
+                        </div>
+                      )}
                       <strong className="admin-kanban-title">{card.title}</strong>
                       <div className="muted small">
                         {card.buyerLabel}

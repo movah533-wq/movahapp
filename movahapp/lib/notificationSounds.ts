@@ -40,6 +40,10 @@ const PATTERNS: Record<string, Note[]> = {
   admin_sale: [[1318.51, 0, 90], [1567.98, 90, 90], [2093, 180, 220]],
   admin_report: [[392, 0, 130], [392, 170, 130], [311.13, 340, 220]],
   admin_user: [[523.25, 0, 100], [659.25, 110, 100], [783.99, 220, 100], [1046.5, 330, 200]],
+  // "Já paguei" do comprador: caixa registradora ainda mais chamativa.
+  admin_pix_reported: [[1567.98, 0, 90], [2093, 90, 90], [2637.02, 180, 260]],
+  admin_buyer_cancelled: [[659.25, 0, 120], [523.25, 140, 200]],
+  admin_address_corrected: [[783.99, 0, 100], [987.77, 120, 180]],
 };
 const DEFAULT_PATTERN: Note[] = [[587.33, 0, 110], [880, 130, 160]];
 

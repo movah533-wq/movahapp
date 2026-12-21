@@ -205,6 +205,8 @@ export interface ProductVariant {
   sku: string | null;
   price_cents: number | null;
   stock_quantity: number;
+  /** Disponível de verdade: estoque menos reservas aguardando Pix. */
+  available_quantity?: number;
   attributes: Record<string, unknown>;
   is_active: boolean;
 }
@@ -219,6 +221,8 @@ export interface Product {
   compare_at_price_cents: number | null;
   currency: string;
   stock_quantity: number;
+  /** Disponível de verdade: estoque menos reservas aguardando Pix. */
+  available_quantity?: number;
   sku: string | null;
   status: "draft" | "active" | "archived";
   created_by: string | null;
@@ -278,6 +282,17 @@ export interface Order {
   cancelled_at: string | null;
   cancellation_reason: string | null;
   stock_decremented_at: string | null;
+  shipping_mode?: ShippingMode;
+  preparation_estimate_text?: string | null;
+  delivery_estimate_text?: string | null;
+  shipping_address_updated_at?: string | null;
+  address_correction_count?: number;
+  /** Histórico de correções de endereço: só vem nas RPCs do Admin. */
+  shipping_address_history?: Array<{
+    previous_address: Record<string, unknown>;
+    corrected_at: string;
+    corrected_by?: string;
+  }>;
   created_at: string;
   updated_at: string;
   buyer?: Profile | null;
@@ -316,13 +331,21 @@ export interface Payment {
   cancelled_by: string | null;
   cancelled_at: string | null;
   cancellation_reason: string | null;
+  /** Comprador avisou "já paguei" (não confirma nada sozinho). */
+  buyer_paid_reported_at?: string | null;
+  buyer_paid_reported_by?: string | null;
   created_at: string;
   updated_at: string;
   /** Evento bruto interno: só vem nas RPCs do Admin, nunca para o comprador. */
   raw_event?: Record<string, unknown>;
   buyer?: Profile | null;
-  program?: Pick<TrainingProgram, "id" | "title"> | null;
+  program?: Pick<TrainingProgram, "id" | "title" | "duration_days"> | null;
+  /** Acesso ao programa: null = sem prazo definido (vitalício). */
+  program_access_expires_at?: string | null;
+  program_enrolled?: boolean;
 }
+
+export type ShippingMode = "to_arrange" | "fixed" | "free";
 
 export interface ModerationAction {
   id: string;
@@ -378,6 +401,14 @@ export interface PlatformSettings {
   dpo_name?: string | null;
   dpo_contact_email?: string | null;
   legal_identity_updated_at?: string | null;
+  /** Nome esperado do recebedor do Pix (anti-golpe), configurado no Admin. */
+  pix_recipient_name?: string | null;
+  shipping_mode?: ShippingMode;
+  shipping_fixed_cents?: number;
+  preparation_estimate_text?: string | null;
+  delivery_estimate_text?: string | null;
+  max_pending_requests?: number;
+  commerce_settings_updated_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -128,20 +128,48 @@ function Termos({ identity }: { identity: LegalIdentity }) {
           O pagamento hoje é <strong>Pix manual por conversa no WhatsApp de
           vendas da Movah</strong>: o aplicativo gera um código de solicitação
           com prazo de 48 horas, você conversa no WhatsApp, recebe a chave Pix,
-          paga e aguarda a Movah conferir o dinheiro na conta e confirmar.
+          paga, avisa em Minhas compras tocando em “Já paguei” e aguarda a
+          Movah conferir o dinheiro na conta e confirmar.
           Só depois da confirmação o programa é liberado ou o pedido entra em
           operação. Guarde seu comprovante.
         </li>
-        <li>A Movah não é instituição de pagamento e não guarda dados de cartão. Nunca pague para pessoas ou chaves que não sejam as informadas na conversa oficial de vendas.</li>
-        <li>Na loja, o frete é combinado na conversa antes do pagamento. O estoque só é baixado após a confirmação do Pix.</li>
+        <li>
+          Antes de pagar, o aplicativo mostra o <strong>número oficial de
+          vendas</strong> e o <strong>nome esperado do recebedor do Pix</strong>.
+          Só pague para esse número e esse nome: a Movah nunca pede Pix por
+          outro número. A Movah não é instituição de pagamento e não guarda
+          dados de cartão.
+        </li>
+        <li>
+          Enquanto a solicitação aguarda Pix, você pode cancelá-la em Minhas
+          compras e corrigir o endereço de entrega do pedido. Para evitar
+          abuso, há um limite de solicitações aguardando Pix por pessoa
+          (mostrado no aplicativo quando atingido); solicitação vencida expira
+          e libera a reserva de estoque.
+        </li>
+        <li>
+          Na loja, a regra de frete (a combinar, valor fixo ou grátis) e os
+          prazos de preparação/entrega aparecem antes de fechar o pedido. Se o
+          frete for a combinar, o valor é fechado na conversa{" "}
+          <strong>antes</strong> do pagamento — você só paga sabendo o total
+          final. O estoque fica reservado durante o prazo da solicitação e só
+          é baixado após a confirmação do Pix.
+        </li>
+        <li>
+          Programa confirmado dá <strong>acesso sem prazo definido
+          (vitalício)</strong>, sem mensalidade, enquanto sua conta existir e o
+          programa estiver na Movah; a duração em dias exibida no programa é a
+          do conteúdo de treino, não a do acesso.
+        </li>
         <li>
           <strong>Arrependimento (Código de Defesa do Consumidor):</strong> em
           compras feitas fora do estabelecimento, você pode desistir em até 7
           dias corridos do recebimento do produto ou da contratação, pelo
           WhatsApp de vendas ou pelo e-mail de contato. O valor pago é
           devolvido pelo mesmo meio (Pix), observada a devolução do produto
-          físico sem uso indevido. Produto com defeito segue as regras de
-          garantia do CDC.
+          físico sem uso indevido, combinada na conversa. Produto com defeito
+          segue as regras de garantia do CDC (troca, conserto ou devolução do
+          valor, conforme o caso).
         </li>
         <li>
           Programas de treino e suplementos <strong>não prometem
@@ -201,7 +229,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
           ou voltando a visibilidade para privada.
         </li>
         <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
-        <li><strong>Compras:</strong> pedidos, itens, endereço de entrega, código da solicitação e status do Pix manual. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
+        <li><strong>Compras:</strong> pedidos, itens, endereço de entrega (inclusive correções feitas por você enquanto o pedido aguarda Pix), código da solicitação, status do Pix manual e o aviso “já paguei”, quando você o envia. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
         <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
       </ul>
       <p>Não vendemos seus dados pessoais e não usamos seus dados de saúde para propaganda.</p>

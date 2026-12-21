@@ -2,7 +2,7 @@
 
 Rede social de **fitness, saúde e bem-estar** construída com Next.js, TypeScript e Supabase.
 
-O app real da Movah não usa dados simulados: as telas leem e gravam dados reais no Supabase Auth, Postgres, Storage e Realtime. As vendas começam com **Pix manual por WhatsApp**: a Movah cria a solicitação/pedido pendente com código, abre a conversa e só libera acesso/confirma pedido depois que o admin conferir o Pix na conta e confirmar no painel. Provedor automático/webhook fica para depois.
+O app real da Movah não usa dados simulados: as telas leem e gravam dados reais no Supabase Auth, Postgres, Storage e Realtime. A única exceção é a rota opcional `/local` (modo local de teste, claramente rotulada), feita só para o dono ver as telas no próprio computador antes de conectar o Supabase — ver seção própria abaixo. As vendas começam com **Pix manual por WhatsApp**: a Movah cria a solicitação/pedido pendente com código, abre a conversa e só libera acesso/confirma pedido depois que o admin conferir o Pix na conta e confirmar no painel. Provedor automático/webhook fica para depois.
 
 Identidade visual oficial: base preta com degradê roxo → magenta → laranja. A logo aprovada está em `public/movah-logo.webp`; o ícone derivado do símbolo está em `public/movah-icon.png` e `app/icon.png`.
 
@@ -172,6 +172,67 @@ public/movah-logo.webp       Logo oficial aprovada
 public/movah-icon.png        Ícone derivado do símbolo da logo
 ```
 
+## Modo local de teste (sem Supabase)
+
+Para abrir a Movah no seu computador e ver as telas **antes** de conectar o
+Supabase, existe um modo local de teste na rota **`/local`**. Ele não precisa
+de nenhuma variável do Supabase.
+
+> **Atenção:** o modo local usa **dados de exemplo** que ficam só no navegador
+> deste aparelho (localStorage). Nada ali é usuário, venda ou pagamento real, e
+> nenhum WhatsApp de verdade é aberto. A tela mostra um aviso fixo no topo:
+> “Modo local de teste — sem Supabase”.
+
+### Como abrir no seu computador
+
+Pré-requisito: [Node.js](https://nodejs.org) instalado (versão LTS).
+
+```bash
+# 1. Descompacte o código-fonte e entre na pasta do projeto
+cd rede-social
+
+# 2. Instale as dependências (só na primeira vez)
+npm install
+
+# 3. Suba o servidor local
+npm run dev
+```
+
+Depois abra no navegador: **http://localhost:3000/local**
+
+Se abrir só **http://localhost:3000** sem Supabase configurado, a tela inicial
+mostra o botão **“Abrir modo local de teste (sem Supabase)”**.
+
+Para parar o servidor, volte ao terminal e aperte `Ctrl+C`.
+
+### O que dá para testar no modo local
+
+- Feed com stories, curtir, comentar, salvar, compartilhar, denunciar e seguir.
+- Explorar com busca de pessoas, legendas e hashtags.
+- Publicar texto e foto do seu aparelho (a foto fica só neste navegador),
+  inclusive publicação oficial de exemplo.
+- Vídeos curtos em tela cheia (fundos de exemplo, sem internet) com curtidas,
+  comentários e salvos.
+- Perfil, evolução privada com fotos e medidas locais, configurações.
+- Programas com módulos, aulas, prévia gratuita e matrícula gratuita.
+- Loja, carrinho e pedido de teste com código `MOV-…-LOCAL…` em Minhas compras.
+- Mensagens e grupos locais, notificações.
+- Admin local estilo CRM: dashboard, tabela de clientes, Kanban de vendas
+  arrastável, Kanban de denúncias e auditoria das suas ações locais.
+
+Suas alterações ficam salvas neste navegador. Para voltar aos dados de exemplo,
+clique em **“Reiniciar dados locais”** no aviso do topo (ou em Configurações).
+
+### O que continua dependendo do Supabase
+
+Contas reais de outras pessoas, posts/stories/vídeos de verdade, mensagens em
+tempo real, fotos e vídeos no Storage, Pix/WhatsApp de verdade e o Admin real
+com dados da plataforma. Ou seja: **para a Movah valer de verdade, com outras
+pessoas usando, o passo continua sendo conectar o Supabase** — passo a passo
+na seção seguinte.
+
+O modo local é isolado (`app/local/` + `components/LocalMode.tsx`) e pode ser
+removido depois sem tocar no app real.
 
 ## Como colocar para funcionar
 
@@ -408,6 +469,41 @@ Migration `20261226000000_movah_privacidade_direitos.sql` (também em
   notificações e mensagens das próprias conversas), declarando no arquivo o
   que ficou de fora e registrando erros por seção.
 
+### Confiança na compra (Lote 2 — 2026-12-20)
+
+Migration `20261227000000_movah_confianca_compra.sql` (também em
+`~/workspace/movah-confianca-compra.sql` para projeto já existente):
+
+- Antes de pagar, o comprador vê o número oficial de vendas formatado e o
+  nome esperado do recebedor do Pix (campo novo em **Pedidos e Pix**, com
+  alerta no dashboard enquanto não configurado), aviso anti-golpe, prazo de
+  48 horas e o que acontece depois de pagar.
+- Botão **“Já paguei”** em Minhas compras e na página do programa: avisa a
+  Movah (notificação de admin no perfil normal), sem liberar nada; o dono
+  confirma só depois de conferir o Pix na conta. Destaque no Admin, no
+  Kanban e na lista do celular. Idempotente; comprador não confirma o
+  próprio Pix.
+- Comprador cancela a própria solicitação pendente (programa e loja),
+  liberando a reserva de estoque, com aviso ao dono. Limite de solicitações
+  aguardando Pix por pessoa (padrão 3, configurável) imposto no banco.
+  Expiração automática por `pg_cron` a cada 10 minutos quando disponível,
+  mais exibição de expirado pelo relógio em Minhas compras/Admin/Kanban.
+- Frete configurável (a combinar antes do Pix / valor fixo / grátis) e
+  prazos de preparação/entrega configuráveis, congelados no pedido;
+  arrependimento de 7 dias e troca/devolução escritos na loja, no programa,
+  no carrinho e em Minhas compras, coerentes com `/termos`; identidade do
+  vendedor exibida quando configurada; acesso ao programa explicitado como
+  sem prazo definido (vitalício).
+- Carrinho não aceita esgotado nem quantidade acima do estoque disponível
+  (descontadas as reservas), imposto por trigger no banco; produto
+  arquivado no carrinho aparece como indisponível e removível, fora do total.
+- Endereço validado (CEP 8 dígitos, UF válida, obrigatórios) com máscaras,
+  reuso do último endereço, exibição em Minhas compras e correção enquanto
+  pendente com histórico visível no Admin; rastreio do Admin visível ao
+  comprador; botão “Abrir programa” na compra confirmada; preço
+  unitário/frete/total detalhados; detalhe do produto com todas as fotos,
+  preço anterior e variação com preço/estoque.
+
 ## Testes executados nesta entrega
 
 Sem credenciais do Supabase, foram executados:
@@ -432,7 +528,7 @@ Admin/CRM foram validados por código/tipos/build/SQL, mas ainda não contra dad
 
 - Conectar o projeto Supabase real, aplicar as cinco migrations e testar ponta a ponta com usuários reais, incluindo `/admin` no computador e no celular, CRM/Kanban, dashboard, rastreio e permissões.
 - Depois do início manual: escolher e integrar provedor automático de Pix, incluindo webhook e liberação automática.
-- Frete, cálculo de entrega, cupons, avaliações de produtos e logística da loja.
+- Cálculo automático de frete por CEP/transportadora, cupons, avaliações de produtos e logística avançada da loja (regra de frete configurável já existe).
 - Transmissões ao vivo, algoritmo de recomendação, anúncios, loja integrada a parceiros e aplicativos nativos nas lojas.
-- Moderação automatizada, limites anti-spam e políticas legais/termos de uso.
+- Moderação automatizada e limites anti-spam.
 - Otimização e transcodificação de vídeos em larga escala, conforme o volume de usuários.
