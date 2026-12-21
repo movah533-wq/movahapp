@@ -4797,7 +4797,10 @@ button.health-tool-card:active { transform: scale(.99); }
    mensagem + notificação juntas à direita */
 @media (max-width: 1024px) {
   .topbar .brand-logo-button {
-    position: absolute; left: 50%; top: 50%;
+    position: absolute; left: 50%;
+    /* Centro da área útil da barra (abaixo da área segura do topo),
+       na mesma linha dos ícones — sem isso a logo fica mais alta. */
+    top: calc(50% + var(--safe-top) / 2);
     transform: translate(-50%, -50%);
     margin: 0; padding: .3rem .4rem; z-index: 1;
   }
