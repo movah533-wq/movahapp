@@ -198,16 +198,25 @@ export default function StoryViewer({
     onLikeChanged(story.id, !liked, Math.max(0, count + (liked ? -1 : 1)));
     try {
       const supabase = getSupabase();
+      // Idempotente: curtir de novo (clique duplo, estado local atrasado)
+      // não vira erro de chave duplicada; descurtir sem linha também não.
       const { error } = liked
         ? await supabase.from("story_likes").delete().eq("story_id", story.id).eq("user_id", me.id)
-        : await supabase.from("story_likes").insert({ story_id: story.id, user_id: me.id });
+        : await supabase
+            .from("story_likes")
+            .upsert({ story_id: story.id, user_id: me.id }, { onConflict: "story_id,user_id", ignoreDuplicates: true });
       if (error) throw error;
     } catch (err) {
       onLikeChanged(story.id, liked, count);
-      const message = err instanceof Error ? err.message : "";
+      // Erro do Supabase é objeto simples ({ message, code }), não Error:
+      // sem ler .message daqui, qualquer falha virava o aviso genérico.
+      const detail = err as { message?: string; code?: string } | null;
+      const message = detail?.message ?? (err instanceof Error ? err.message : "");
+      const code = detail?.code ?? "";
+      if (typeof console !== "undefined") console.error("story_likes:", code, message);
       onError(
-        /story_likes|schema cache|does not exist/i.test(message)
-          ? "Curtir story ainda precisa do SQL complementar no Supabase (movah-stories-curtidas.sql)."
+        /story_likes|schema cache|does not exist|permission denied/i.test(message) || code === "42501" || code === "PGRST205"
+          ? "Curtir story precisa do SQL de correção no Supabase (movah-stories-curtidas-correcao.sql)."
           : "Não foi possível curtir o story agora. Tente de novo.",
       );
     } finally {

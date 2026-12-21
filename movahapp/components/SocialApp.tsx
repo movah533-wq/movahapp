@@ -137,6 +137,13 @@ export default function SocialApp() {
     const timer = window.setTimeout(() => setNotice(""), 3600);
     return () => window.clearTimeout(timer);
   }, [notice]);
+  // Erro também é toast temporário: aparece sobreposto e some sozinho,
+  // sem bloco fixo empurrando a tela nem ficar preso no topo.
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => setError(""), 5200);
+    return () => window.clearTimeout(timer);
+  }, [error]);
   useEffect(() => {
     const unlock = () => unlockNotificationSounds();
     window.addEventListener("pointerdown", unlock, { once: true });
@@ -454,7 +461,7 @@ export default function SocialApp() {
           </button>
         </header>
 
-        {error && <div className="error" role="alert">{error}</div>}
+        {error && <div className="toast toast-error" role="alert">{error}</div>}
         {notice && <div className="toast" role="status">{notice}</div>}
         {me.is_suspended && <div className="error">Sua conta está suspensa pela moderação. Você pode consultar seu perfil, mas não publicar ou interagir.</div>}
 

@@ -3400,6 +3400,11 @@ html, body { overflow-y: auto; }
   pointer-events: none; animation: toast-in .25s ease both;
 }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+/* Erro no mesmo formato do toast de sucesso, só muda a cor */
+.toast-error {
+  background: rgba(60, 10, 18, .95); color: #ffd7d7;
+  border-color: rgba(255, 107, 107, .45); border-radius: 18px;
+}
 
 /* Ações do vídeo curto: círculo de 50px com desenho de 30px visíveis.
    Atenção: o padding fica DENTRO dos 50px (border-box), então 50 - 2*10 = 30.
@@ -3635,3 +3640,35 @@ html, body { overflow-y: auto; }
 .chat-composer textarea { min-height: 52px; border-radius: 999px; padding: .85rem 1.1rem; font-size: 16px; }
 .chat-send { width: 52px; height: 52px; }
 .chat-send .ui-icon { width: 25px; height: 25px; }
+
+/* Barra superior sem pílula: menu, logo e notificação flutuando sobre o fundo */
+@media (max-width: 1024px) {
+  :root { --mobile-topbar-h: 72px; }
+  .topbar {
+    border: 0; border-radius: 0;
+    background: transparent; backdrop-filter: none; box-shadow: none;
+    padding: .3rem .35rem;
+    pointer-events: none;
+  }
+  .topbar > * { pointer-events: auto; }
+  .topbar .round-icon-btn {
+    width: 54px; height: 54px;
+    border: 0; background: transparent;
+    filter: drop-shadow(0 2px 10px rgba(0,0,0,.65));
+  }
+  .topbar .round-icon-btn:hover { background: transparent; transform: none; }
+  .topbar .round-icon-btn .ui-icon { width: 32px; height: 32px; }
+  .topbar .icon-badge { min-width: 22px; height: 22px; font-size: .74rem; top: 0; right: 0; }
+  .topbar .brand-logo {
+    width: 176px; height: 60px; border-radius: 0;
+    background: transparent;
+    /* fundo preto da logo some sobre o fundo escuro do app */
+    mix-blend-mode: screen;
+    filter: drop-shadow(0 2px 12px rgba(0,0,0,.55));
+  }
+}
+@media (max-width: 430px) {
+  .topbar .brand-logo { width: 158px; height: 54px; }
+  .topbar .round-icon-btn { width: 52px; height: 52px; }
+  .topbar .round-icon-btn .ui-icon { width: 30px; height: 30px; }
+}
