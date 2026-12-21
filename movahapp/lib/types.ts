@@ -572,6 +572,7 @@ export interface ChallengeItem {
   video_cover_url?: string | null;
   image_url?: string | null;
   done?: boolean;
+  recipe_ingredients?: RecipeIngredient[];
 }
 
 export interface ChallengeRankingRow {
@@ -953,4 +954,46 @@ export interface Coupon {
   is_active: boolean;
   redemptions?: number;
   created_at: string;
+}
+
+/** Seção do mercado onde o ingrediente fica. */
+export type MarketSection =
+  | "hortifruti" | "acougue" | "frios" | "mercearia" | "padaria" | "bebidas" | "outros";
+
+/** Ingrediente estruturado de uma receita (desafio ou programa). */
+export interface RecipeIngredient {
+  id: string;
+  challenge_item_id: string | null;
+  lesson_id: string | null;
+  name: string;
+  quantity: number | null;
+  unit: string;
+  section: MarketSection;
+  position: number;
+}
+
+export type ShoppingItemStatus = "pending" | "bought" | "not_found" | "substituted";
+
+export interface ShoppingList {
+  id: string;
+  user_id: string;
+  title: string;
+  source_type: "challenge" | "program";
+  source_id: string;
+  scope_label: string;
+  created_at: string;
+  updated_at: string;
+  items?: ShoppingListItem[];
+}
+
+export interface ShoppingListItem {
+  id: string;
+  list_id: string;
+  name: string;
+  quantity: number | null;
+  unit: string;
+  section: MarketSection;
+  status: ShoppingItemStatus;
+  substitute_name: string;
+  position: number;
 }

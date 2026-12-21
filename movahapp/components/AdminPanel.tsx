@@ -7,6 +7,8 @@ import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, 
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
+import { IngredientEditor, type IngredientDraft } from "@/components/ShoppingList";
+import { loadRecipeIngredients, saveRecipeIngredients } from "@/lib/shoppingList";
 import AdminMoreActions from "@/components/AdminMoreActions";
 import { AdminAdsAndLeads } from "@/components/AdminSales";
 import { Accordion } from "@/components/Accordion";
@@ -64,7 +66,7 @@ function formatMoneyInput(value: string): string {
   return (cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function lessonTypeLabelAdmin(type: string): string {
-  return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo" }[type] ?? "Aula";
+  return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo", recipe: "Receita" }[type] ?? "Aula";
 }
 
 /** Selo colorido e em linguagem simples da situação de programa/produto. */
@@ -3252,6 +3254,7 @@ function AdminProgramContent({
   });
   const [video, setVideo] = useState<File | null>(null);
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [ingredientRows, setIngredientRows] = useState<IngredientDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
@@ -3394,6 +3397,7 @@ function AdminProgramContent({
   function resetLessonForm(moduleId = lesson.module_id) {
     setEditingLesson(null);
     setExistingContent(null);
+    setIngredientRows([]);
     setVideo(null);
     setAttachment(null);
     setLesson({
@@ -3418,6 +3422,12 @@ function AdminProgramContent({
         .maybeSingle();
       if (error) throw error;
       const content = (data ?? null) as LessonContent | null;
+      const ingredients = item.lesson_type === "recipe"
+        ? await loadRecipeIngredients({ lessonIds: [item.id] }).catch(() => [])
+        : [];
+      setIngredientRows(ingredients.map((row) => ({
+        name: row.name, quantity: row.quantity, unit: row.unit, section: row.section,
+      })));
       setEditingLesson(item);
       setExistingContent(content);
       setVideo(null);
@@ -3509,6 +3519,11 @@ function AdminProgramContent({
         attachment_path: attachmentPath,
       });
       if (contentError) throw contentError;
+
+      await saveRecipeIngredients(
+        { lessonId },
+        lesson.lesson_type === "recipe" ? ingredientRows : [],
+      );
 
       await logAdminAction(
         me.id,
@@ -3745,6 +3760,7 @@ function AdminProgramContent({
               <label>Tipo
                 <select value={lesson.lesson_type} onChange={(e) => setLesson({ ...lesson, lesson_type: e.target.value })}>
                   <option value="video">Vídeo</option><option value="workout">Treino</option>
+                  <option value="recipe">Receita</option>
                   <option value="text">Texto</option><option value="live">Ao vivo</option>
                 </select>
               </label>
@@ -3759,7 +3775,10 @@ function AdminProgramContent({
               {editingLesson && existingContent?.attachment_path ? "Substituir material complementar" : "Material complementar"}
               <input type="file" accept="application/pdf,image/*" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
             </label>
-            <label>Texto / ficha de treino<textarea rows={6} value={lesson.body} onChange={(e) => setLesson({ ...lesson, body: e.target.value })} /></label>
+            <label>{lesson.lesson_type === "recipe" ? "Modo de preparo" : "Texto / ficha de treino"}<textarea rows={6} value={lesson.body} onChange={(e) => setLesson({ ...lesson, body: e.target.value })} /></label>
+            {lesson.lesson_type === "recipe" && (
+              <IngredientEditor value={ingredientRows} onChange={setIngredientRows} />
+            )}
             <label className="checkbox">
               <input type="checkbox" checked={lesson.is_preview} onChange={(e) => setLesson({ ...lesson, is_preview: e.target.checked })} />
               Aula de prévia gratuita (qualquer pessoa pode assistir, sem comprar)

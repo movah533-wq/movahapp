@@ -73,6 +73,7 @@ export async function buildMyDataExport(me: Profile): Promise<{
     lessonProgress,
     challengeParticipations,
     challengeCheckins,
+    shoppingLists,
     salesLeads,
     offerPreferences,
     orders,
@@ -110,6 +111,7 @@ export async function buildMyDataExport(me: Profile): Promise<{
     byUser("lesson_progress", "user_id", "lesson_id"),
     byUser("challenge_participants", "user_id", "joined_at"),
     byUser("challenge_checkins", "user_id", "completed_at"),
+    byUser("shopping_lists", "user_id", "updated_at"),
     byUser("sales_leads"),
     byUser("offer_preferences", "user_id", "user_id"),
     section("orders", (from, to) =>
@@ -140,7 +142,8 @@ export async function buildMyDataExport(me: Profile): Promise<{
   const conversationIds = (participations as Array<{ conversation_id: string }>)
     .map((row) => row.conversation_id);
 
-  const [postMedia, orderItems, conversations, messages] = await Promise.all([
+  const shoppingListIds = (shoppingLists as Array<{ id: string }>).map((row) => row.id);
+  const [postMedia, orderItems, conversations, messages, shoppingListItems] = await Promise.all([
     postIds.length
       ? section("post_media", (from, to) =>
           supabase.from("post_media").select("*").in("post_id", postIds).order("created_at", { ascending: true }).range(from, to))
@@ -157,6 +160,11 @@ export async function buildMyDataExport(me: Profile): Promise<{
       ? section("messages", (from, to) =>
           supabase.from("messages").select("*").in("conversation_id", conversationIds)
             .order("created_at", { ascending: true }).range(from, to))
+      : Promise.resolve([] as unknown[]),
+    shoppingListIds.length
+      ? section("shopping_list_items", (from, to) =>
+          supabase.from("shopping_list_items").select("*").in("list_id", shoppingListIds)
+            .order("position", { ascending: true }).range(from, to))
       : Promise.resolve([] as unknown[]),
   ]);
 
@@ -199,6 +207,8 @@ export async function buildMyDataExport(me: Profile): Promise<{
     progresso_nas_aulas: lessonProgress,
     desafios_participacoes: challengeParticipations,
     desafios_checkins: challengeCheckins,
+    listas_de_mercado: shoppingLists,
+    itens_das_listas_de_mercado: shoppingListItems,
     interesses_de_compra: salesLeads,
     preferencia_de_ofertas: offerPreferences,
     pedidos: orders,

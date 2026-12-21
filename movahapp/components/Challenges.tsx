@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Accordion } from "@/components/Accordion";
+import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
+import {
+  formatQuantity,
+  ingredientsFromFreeText,
+  type RecipeForList,
+} from "@/lib/shoppingList";
 import { ConsumerRightsBlock, PixTrustBlock } from "@/components/CommerceInfo";
 import { Icon } from "@/components/icons";
 import { Avatar, Empty, Loading, SignedImage, VideoThumb } from "@/components/ui";
@@ -552,6 +558,44 @@ function ChallengeDetail({
   }
 
   const allItems = days.flatMap((day) => day.items ?? []);
+  const recipeForList = (item: ChallengeItem): RecipeForList => ({
+    id: item.id,
+    title: item.title,
+    ingredients: item.recipe_ingredients?.length
+      ? item.recipe_ingredients
+      : ingredientsFromFreeText(item.ingredients),
+  });
+  const dayRecipes = (day: ChallengeDay) =>
+    (day.items ?? []).filter((item) => item.item_type === "recipe").map(recipeForList);
+  const shoppingScopes: ShoppingScope[] = [];
+  if (isParticipant) {
+    const sortedDays = [...days].sort((a, b) => a.day_number - b.day_number);
+    for (const day of sortedDays) {
+      const recipes = dayRecipes(day);
+      if (recipes.length) {
+        shoppingScopes.push({
+          id: `day-${day.id}`,
+          label: `Dia ${day.day_number} — ${day.title}`,
+          recipes,
+        });
+      }
+    }
+    for (let start = 0; start < sortedDays.length; start += 7) {
+      const week = sortedDays.slice(start, start + 7);
+      const recipes = week.flatMap(dayRecipes);
+      if (recipes.length && week.length > 1) {
+        shoppingScopes.push({
+          id: `week-${start / 7 + 1}`,
+          label: `Semana ${start / 7 + 1} (dias ${week[0].day_number} a ${week[week.length - 1].day_number})`,
+          recipes,
+        });
+      }
+    }
+    const allRecipes = sortedDays.flatMap(dayRecipes);
+    if (allRecipes.length) {
+      shoppingScopes.push({ id: "all", label: "Desafio inteiro", recipes: allRecipes });
+    }
+  }
   const doneCount = allItems.filter((item) => item.done).length;
   const progress = allItems.length ? Math.round((doneCount / allItems.length) * 100) : 0;
   const spotsLabel = challengeSpotsLabel(challenge);
@@ -629,6 +673,15 @@ function ChallengeDetail({
               <button className="btn" onClick={() => void openGroup()} disabled={busy}>
                 <Icon name="users" size={19} />Conversar com a turma
               </button>
+              <ShoppingListLauncher
+                userId={me.id}
+                sourceType="challenge"
+                sourceId={challenge.id}
+                sourceTitle={challenge.title}
+                scopes={shoppingScopes}
+                onNotice={onNotice}
+                onError={onError}
+              />
             </div>
           ) : challenge.price_cents === 0 ? (
             <button className="btn" onClick={() => void joinFree()} disabled={busy || soldOut || me.is_suspended}>
@@ -840,10 +893,23 @@ function ChallengeItemCard({ item, onToggle }: { item: ChallengeItem; onToggle: 
         />
       )}
       {item.body && <p className="caption">{item.body}</p>}
-      {item.item_type === "recipe" && item.ingredients && (
+      {item.item_type === "recipe" && (item.recipe_ingredients?.length || item.ingredients) && (
         <div>
           <strong>Ingredientes</strong>
-          <p className="caption">{item.ingredients}</p>
+          {item.recipe_ingredients?.length ? (
+            <ul className="caption" style={{ margin: ".35rem 0 0", paddingLeft: "1.2rem" }}>
+              {item.recipe_ingredients.map((ingredient) => (
+                <li key={ingredient.id}>
+                  {ingredient.name}
+                  {formatQuantity(ingredient.quantity, ingredient.unit)
+                    ? ` — ${formatQuantity(ingredient.quantity, ingredient.unit)}`
+                    : ""}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="caption">{item.ingredients}</p>
+          )}
         </div>
       )}
       {item.item_type === "recipe" && item.preparation && (

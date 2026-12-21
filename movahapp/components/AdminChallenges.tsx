@@ -10,6 +10,8 @@ import {
   type AudienceFormValue,
 } from "@/components/AudienceFields";
 import { Icon } from "@/components/icons";
+import { IngredientEditor, type IngredientDraft } from "@/components/ShoppingList";
+import { saveRecipeIngredients } from "@/lib/shoppingList";
 import { Empty, Loading, Modal } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
 import { friendlyErrorMessage } from "@/lib/auth";
@@ -284,19 +286,36 @@ export default function AdminChallenges({
         if (dayError) throw dayError;
         const items = [...(day.items ?? [])].sort((a, b) => a.position - b.position);
         if (items.length) {
-          const { error: itemsError } = await supabase.from("challenge_items").insert(items.map((item) => ({
-            day_id: newDay.id,
-            item_type: item.item_type,
-            title: item.title,
-            body: item.body,
-            ingredients: item.ingredients,
-            preparation: item.preparation,
-            video_path: item.video_path,
-            video_cover_path: item.video_cover_path,
-            image_path: item.image_path,
-            position: item.position,
-          })));
+          const { data: newItems, error: itemsError } = await supabase
+            .from("challenge_items")
+            .insert(items.map((item) => ({
+              day_id: newDay.id,
+              item_type: item.item_type,
+              title: item.title,
+              body: item.body,
+              ingredients: item.ingredients,
+              preparation: item.preparation,
+              video_path: item.video_path,
+              video_cover_path: item.video_cover_path,
+              image_path: item.image_path,
+              position: item.position,
+            })))
+            .select("id,position");
           if (itemsError) throw itemsError;
+          // Ingredientes da lista de mercado vão junto na cópia.
+          const newIdByPosition = new Map(
+            ((newItems ?? []) as Array<{ id: string; position: number }>)
+              .map((row) => [row.position, row.id]),
+          );
+          for (const item of items) {
+            const newItemId = newIdByPosition.get(item.position);
+            if (newItemId && item.recipe_ingredients?.length) {
+              await saveRecipeIngredients(
+                { challengeItemId: newItemId },
+                item.recipe_ingredients,
+              );
+            }
+          }
         }
       }
       await logAdminAction(me.id, "create_challenge", "challenge", data.id, {
@@ -632,6 +651,7 @@ function AdminChallengeContent({
   const [itemForm, setItemForm] = useState({
     item_type: "video" as ChallengeItemType, title: "", body: "", ingredients: "", preparation: "",
   });
+  const [ingredientRows, setIngredientRows] = useState<IngredientDraft[]>([]);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoCover, setVideoCover] = useState<File | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -837,6 +857,9 @@ function AdminChallengeContent({
       item_type: item.item_type, title: item.title, body: item.body,
       ingredients: item.ingredients, preparation: item.preparation,
     } : { item_type: "video", title: "", body: "", ingredients: "", preparation: "" });
+    setIngredientRows((item?.recipe_ingredients ?? []).map((row) => ({
+      name: row.name, quantity: row.quantity, unit: row.unit, section: row.section,
+    })));
     window.setTimeout(() => {
       document.getElementById("admin-ux-item-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
@@ -892,6 +915,12 @@ function AdminChallengeContent({
         const { error } = await supabase.from("challenge_items").update(mediaUpdate).eq("id", itemId);
         if (error) throw error;
       }
+      if (itemId) {
+        await saveRecipeIngredients(
+          { challengeItemId: itemId },
+          itemForm.item_type === "recipe" ? ingredientRows : [],
+        );
+      }
       await logAdminAction(me.id, editingItem ? "update_challenge_item" : "create_challenge_item",
         "challenge", challenge.id, { item_id: itemId, type: itemForm.item_type, title: itemForm.title });
       onNotice(withOptimizationNotice(
@@ -901,6 +930,7 @@ function AdminChallengeContent({
         results,
       ));
       setEditingItem(null);
+      setIngredientRows([]);
       setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "" });
       setVideoFile(null);
       setVideoCover(null);
@@ -1109,6 +1139,7 @@ function AdminChallengeContent({
                     <textarea rows={4} value={itemForm.preparation}
                       onChange={(e) => setItemForm({ ...itemForm, preparation: e.target.value })} />
                   </label>
+                  <IngredientEditor value={ingredientRows} onChange={setIngredientRows} />
                 </>
               )}
               {itemForm.item_type === "video" && (

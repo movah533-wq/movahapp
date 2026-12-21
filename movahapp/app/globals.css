@@ -6843,3 +6843,57 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 @media (min-width: 761px) {
   .carousel-arrow { display: grid; }
 }
+
+/* Lista de mercado das receitas: feita pra usar andando no mercado. */
+.ingredient-editor { display: grid; gap: .6rem; border: 1px solid var(--line); border-radius: 12px; padding: .8rem; }
+.ingredient-row { display: grid; grid-template-columns: minmax(0,1fr) 76px 96px 150px auto; gap: .5rem; align-items: end; }
+.ingredient-row label { display: grid; gap: .3rem; font-weight: 700; font-size: .85rem; }
+.ingredient-remove { min-height: 44px; }
+@media (max-width: 700px) {
+  .ingredient-row { grid-template-columns: minmax(0,1fr) 72px auto; }
+  .ingredient-unit, .ingredient-section { grid-column: span 1; }
+}
+.shopping-scope-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; }
+.shopping-scope {
+  display: grid; gap: .25rem; justify-items: start; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 12px; padding: .8rem;
+  background: rgba(255,255,255,.03); color: var(--text); font: inherit; font-weight: 800;
+  min-height: 44px;
+}
+.shopping-scope:hover { border-color: rgba(217,70,239,.6); }
+.shopping-section h3 {
+  margin: 0 0 .5rem; font-size: .95rem; letter-spacing: .05em; text-transform: uppercase; color: #f0abfc;
+}
+.shopping-item {
+  display: grid; gap: .45rem; border: 1px solid var(--line); border-radius: 12px;
+  padding: .6rem .7rem; background: rgba(255,255,255,.025);
+}
+.shopping-item-main {
+  display: flex; align-items: center; gap: .8rem; width: 100%; text-align: left;
+  background: none; border: 0; color: var(--text); font: inherit; cursor: pointer;
+  padding: .35rem 0; min-height: 52px;
+}
+.shopping-check {
+  width: 40px; height: 40px; border-radius: 50%; flex: 0 0 auto;
+  display: grid; place-items: center; color: var(--muted);
+  border: 2px solid var(--line); background: transparent;
+}
+.shopping-item.status-bought .shopping-check {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, #7c3aed, #d946ef, #f97316);
+}
+.shopping-item.status-not_found .shopping-check { color: #fda4af; border-color: rgba(244,63,94,.55); }
+.shopping-item.status-substituted .shopping-check { color: #fcd34d; border-color: rgba(245,158,11,.6); }
+.shopping-item-name { display: block; font-size: 1.12rem; font-weight: 800; line-height: 1.3; }
+.shopping-item.status-bought .shopping-item-name { text-decoration: line-through; opacity: .65; }
+.shopping-item-meta { display: block; font-size: .95rem; }
+.shopping-item-actions { display: flex; flex-wrap: wrap; gap: .45rem; padding-left: 3.3rem; }
+.shopping-item-actions .btn { min-height: 44px; }
+.shopping-action-on { border-color: rgba(244,63,94,.7) !important; color: #fda4af !important; }
+.shopping-substitute { display: flex; gap: .6rem; align-items: end; padding-left: 3.3rem; flex-wrap: wrap; }
+.shopping-substitute label { display: grid; gap: .3rem; font-weight: 700; }
+.shopping-add { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
+.shopping-add label { display: grid; gap: .3rem; font-weight: 700; }
+@media (max-width: 560px) {
+  .shopping-item-actions, .shopping-substitute { padding-left: 0; }
+}

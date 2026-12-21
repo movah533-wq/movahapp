@@ -5,6 +5,8 @@ import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
+import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
+import { formatQuantity, loadRecipeIngredients, type RecipeForList } from "@/lib/shoppingList";
 import { FeedAds, GlobalAdBanner, SideBannerCarousel, StoryAdButton } from "@/components/Ads";
 import { recordSalesInterest } from "@/lib/sales";
 import Onboarding from "@/components/Onboarding";
@@ -104,11 +106,12 @@ import type {
   PlatformSettings,
   ShippingAddress,
   Story,
+  RecipeIngredient,
   TrainingProgram,
 } from "@/lib/types";
 
 function lessonTypeLabel(type: string): string {
-  return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo" }[type] ?? "Aula";
+  return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo", recipe: "Receita" }[type] ?? "Aula";
 }
 function programStatusLabel(status: string): string {
   return { published: "Publicado", draft: "Rascunho", archived: "Arquivado" }[status] ?? status;
@@ -4738,6 +4741,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
   const [couponCode, setCouponCode] = useState("");
+  const [recipeIngredients, setRecipeIngredients] = useState<Record<string, RecipeIngredient[]>>({});
 
   useEffect(() => {
     if (!program.enrolled && !program.is_example) {
@@ -4761,12 +4765,24 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       ]);
       if (lessonError) throw lessonError;
       const completed = new Set((progressRows ?? []).filter((p: { completed_at: string | null }) => p.completed_at).map((p: { lesson_id: string }) => p.lesson_id));
+      const lessonList = (lessonRows ?? []) as ProgramLesson[];
       setModules(((moduleRows ?? []) as ProgramModule[]).map((module) => ({
         ...module,
-        lessons: ((lessonRows ?? []) as ProgramLesson[])
+        lessons: lessonList
           .filter((lesson) => lesson.module_id === module.id)
           .map((lesson) => ({ ...lesson, completed: completed.has(lesson.id) })),
       })));
+      const recipeLessonIds = lessonList
+        .filter((lesson) => lesson.lesson_type === "recipe")
+        .map((lesson) => lesson.id);
+      if (recipeLessonIds.length) {
+        const rows = await loadRecipeIngredients({ lessonIds: recipeLessonIds }).catch(() => []);
+        const grouped: Record<string, RecipeIngredient[]> = {};
+        for (const row of rows) {
+          if (row.lesson_id) (grouped[row.lesson_id] ??= []).push(row);
+        }
+        setRecipeIngredients(grouped);
+      }
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -4933,6 +4949,27 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   }
 
   const hasAccess = enrolled || me.role === "admin";
+  const shoppingScopes: ShoppingScope[] = [];
+  if (hasAccess) {
+    const recipeForList = (lesson: ProgramLesson): RecipeForList => ({
+      id: lesson.id,
+      title: lesson.title,
+      ingredients: recipeIngredients[lesson.id] ?? [],
+    });
+    for (const programModule of modules) {
+      const recipes = (programModule.lessons ?? [])
+        .filter((lesson) => lesson.lesson_type === "recipe")
+        .map(recipeForList)
+        .filter((recipe) => recipe.ingredients.length);
+      if (recipes.length) {
+        shoppingScopes.push({ id: `module-${programModule.id}`, label: programModule.title, recipes });
+      }
+    }
+    const allRecipes = shoppingScopes.flatMap((scope) => scope.recipes);
+    if (allRecipes.length) {
+      shoppingScopes.push({ id: "all", label: "Programa inteiro", recipes: allRecipes });
+    }
+  }
   return (
     <div className="list">
       <button className="btn secondary" onClick={onBack} style={{ justifySelf: "start" }}><Icon name="back" size={19} />Voltar aos programas</button>
@@ -5061,6 +5098,18 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
         </div>
       </section>
 
+      {hasAccess && (
+        <ShoppingListLauncher
+          userId={me.id}
+          sourceType="program"
+          sourceId={program.id}
+          sourceTitle={program.title}
+          scopes={shoppingScopes}
+          onNotice={onNotice}
+          onError={onError}
+        />
+      )}
+
       {loading ? <Loading inline /> : modules.length === 0 ? (
         <Empty title="Conteúdo em preparação"><p>A administração ainda não cadastrou módulos neste programa.</p></Empty>
       ) : modules.map((module) => (
@@ -5110,6 +5159,22 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
           {content?.video_url && <video src={content.video_url} controls playsInline preload="metadata" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
           {!content?.video_url && content?.external_video_url && (
             <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer"><Icon name="play" size={18} />Abrir vídeo da aula</a></p>
+          )}
+          {selectedLesson.lesson_type === "recipe" && (recipeIngredients[selectedLesson.id]?.length ?? 0) > 0 && (
+            <div style={{ marginTop: "1rem" }}>
+              <strong>Ingredientes</strong>
+              <ul className="caption" style={{ margin: ".35rem 0 0", paddingLeft: "1.2rem" }}>
+                {recipeIngredients[selectedLesson.id].map((ingredient) => (
+                  <li key={ingredient.id}>
+                    {ingredient.name}
+                    {formatQuantity(ingredient.quantity, ingredient.unit)
+                      ? ` — ${formatQuantity(ingredient.quantity, ingredient.unit)}`
+                      : ""}
+                  </li>
+                ))}
+              </ul>
+              <p className="muted small">Monte a lista de mercado no botão acima dos módulos.</p>
+            </div>
           )}
           {content?.body && <div className="caption" style={{ marginTop: "1rem" }}>{content.body}</div>}
           {content?.attachment_url && (

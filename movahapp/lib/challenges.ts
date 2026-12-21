@@ -1,3 +1,4 @@
+import { loadRecipeIngredients } from "@/lib/shoppingList";
 import { getSupabase, signedUrls } from "@/lib/supabase";
 import type {
   Challenge,
@@ -63,6 +64,10 @@ export async function loadChallengeContent(
     ((checkinsResult.data ?? []) as Array<{ item_id: string }>).map((row) => row.item_id),
   );
   const items = (itemsResult.data ?? []) as ChallengeItem[];
+  const recipeIds = items.filter((item) => item.item_type === "recipe").map((item) => item.id);
+  const ingredients = recipeIds.length
+    ? await loadRecipeIngredients({ challengeItemIds: recipeIds }).catch(() => [])
+    : [];
   const urls = await signedUrls(
     "program-media",
     [
@@ -79,6 +84,7 @@ export async function loadChallengeContent(
     video_cover_url: resolve(item.video_cover_path),
     image_url: resolve(item.image_path),
     done: done.has(item.id),
+    recipe_ingredients: ingredients.filter((row) => row.challenge_item_id === item.id),
   }));
   return days.map((day) => ({
     ...day,

@@ -15,7 +15,8 @@ export type IconName =
   | "paperclip" | "usersPlus" | "pin" | "home" | "compass" | "reels"
   | "create" | "profile" | "menu" | "settings" | "shop" | "receipt"
   | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle"
-  | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward";
+  | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward"
+  | "list" | "printer" | "swap";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -88,6 +89,9 @@ const PATHS: Record<IconName, ReactNode> = {
   timer: <><circle cx="12" cy="13.5" r="7" /><path d="M12 10v3.5l2.5 1.5M9.5 3.5h5M12 3.5v3" /></>,
   reply: <><path d="M9.5 7 4.5 12l5 5" /><path d="M4.5 12H14a5.5 5.5 0 0 1 5.5 5.5V20" /></>,
   forward: <><path d="m14.5 7 5 5-5 5" /><path d="M19.5 12H10a5.5 5.5 0 0 0-5.5 5.5V20" /></>,
+  list: <><path d="M9 6h11M9 12h11M9 18h11" /><path d="m3.5 6 1 1 2-2.2M3.5 12l1 1 2-2.2M3.5 18l1 1 2-2.2" /></>,
+  printer: <><path d="M7 8V3.5h10V8" /><rect x="4" y="8" width="16" height="8" rx="2" /><path d="M7 13.5h10v7H7Z" /></>,
+  swap: <><path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5" /><path d="M20 16H7m0 0 3.5 3.5M7 16l3.5-3.5" /></>,
 };
 
 export function Icon({
