@@ -367,7 +367,6 @@ function PhoneMockup() {
             <span className="mock-brand">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/movah-icon-v2.png" alt="" />
-              ovah
             </span>
             <span className="mock-topbar-icons">
               <Icon name="message" size={16} />

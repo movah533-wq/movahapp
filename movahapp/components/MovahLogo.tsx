@@ -3,18 +3,24 @@ import { useId } from "react";
 /**
  * Logo oficial da Movah recriada em SVG, sem fundo atrás:
  * letra M em degradê roxo-magenta-laranja dentro de quadrado
- * arredondado preto com borda em degradê e "ovah" branco em
- * minúsculas ao lado — o M do ícone já é a primeira letra, então
- * lê-se "Movah" uma vez só, sem M duplicado. Flutua sobre qualquer
- * fundo do app.
+ * arredondado preto com borda em degradê e "movah" branco em
+ * minúsculas ao lado (o M aparece no ícone e no nome mesmo).
+ * Com `markOnly`, vai só o M — é como ela fica na barra superior
+ * dentro do aplicativo, bem no centro.
  */
-export default function MovahLogo({ className = "brand-logo" }: { className?: string }) {
+export default function MovahLogo({
+  className = "brand-logo",
+  markOnly = false,
+}: {
+  className?: string;
+  markOnly?: boolean;
+}) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const grad = `movah-grad-${uid}`;
   return (
     <svg
       className={className}
-      viewBox="0 0 234 100"
+      viewBox={markOnly ? "0 0 100 100" : "0 0 274 100"}
       role="img"
       aria-label="Movah"
       preserveAspectRatio="xMidYMid meet"
@@ -35,19 +41,21 @@ export default function MovahLogo({ className = "brand-logo" }: { className?: st
         fill={`url(#${grad})`}
       />
       {/* Nome */}
-      <text
-        x="106"
-        y="68"
-        fill="#ffffff"
-        fontSize="56"
-        fontWeight="800"
-        letterSpacing="-2"
-        textLength="120"
-        lengthAdjust="spacingAndGlyphs"
-        style={{ fontFamily: "inherit" }}
-      >
-        ovah
-      </text>
+      {!markOnly && (
+        <text
+          x="106"
+          y="68"
+          fill="#ffffff"
+          fontSize="56"
+          fontWeight="800"
+          letterSpacing="-2"
+          textLength="158"
+          lengthAdjust="spacingAndGlyphs"
+          style={{ fontFamily: "inherit" }}
+        >
+          movah
+        </text>
+      )}
     </svg>
   );
 }

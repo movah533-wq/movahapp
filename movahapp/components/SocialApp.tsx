@@ -1008,7 +1008,7 @@ export default function SocialApp() {
             <NavIcon target="menu" />
           </button>
           <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
-            <MovahLogo className="brand-logo" />
+            <MovahLogo className="brand-logo topbar-mark" markOnly />
           </button>
           <span className="topbar-actions">
             <button

@@ -200,7 +200,7 @@ export function MediaOptimizeProgress({
 
 /**
  * Animação de carregamento da Movah: anel em degradê girando em volta
- * do M (pulsando de leve) e as letras "ovah" acendendo em sequência.
+ * do M, pulsando de leve. Só o M, sem letras.
  * Leve (só CSS) e respeita quem prefere menos movimento.
  */
 export function MovahLoader({ small = false }: { small?: boolean }) {
@@ -224,11 +224,6 @@ export function MovahLoader({ small = false }: { small?: boolean }) {
           />
         </svg>
       </span>
-      {!small && (
-        <span className="movah-loader-word">
-          <span>o</span><span>v</span><span>a</span><span>h</span>
-        </span>
-      )}
     </span>
   );
 }

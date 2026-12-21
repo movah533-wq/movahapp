@@ -1,8 +1,10 @@
 /**
  * Abertura da Movah: o M sozinho, grande no centro, afasta pra trás
- * (encolhe e vai pra esquerda) e as letras "ovah" vêm deslizando
- * pela lateral até formar a logo oficial no meio da tela, com um som
- * curto de revelação gerado em código (sem arquivo externo).
+ * (encolhe e sobe um pouco) e "movah" aparece escrito embaixo dele,
+ * separado, formando a composição final no meio da tela — que fica
+ * parada um tempo bom pra ler antes de sair, com um som curto de
+ * revelação gerado em código (sem arquivo externo). No total são
+ * cerca de 3,3 segundos; tocar na tela pula.
  *
  * A marcação já nasce no HTML e a animação é CSS puro, então ela roda
  * desde o primeiro instante, com o aplicativo carregando atrás — não
@@ -15,7 +17,7 @@ export default function SplashIntro() {
   return (
     <>
       <div className="splash-intro" id="movah-splash" aria-hidden="true">
-        <svg className="splash-logo" viewBox="0 0 234 100" preserveAspectRatio="xMidYMid meet">
+        <svg className="splash-logo" viewBox="0 0 320 300" preserveAspectRatio="xMidYMid meet">
           <defs>
             <linearGradient id="splash-grad" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#7c00ff" />
@@ -29,30 +31,33 @@ export default function SplashIntro() {
               <stop offset="100%" stopColor="#7c00ff" stopOpacity="0" />
             </radialGradient>
           </defs>
-          {/* Letras deslizando pela lateral até juntar no M */}
+          {/* M da logo oficial: quadrado preto arredondado, borda e letra em degradê */}
+          <g className="splash-mark">
+            <g transform="translate(105 42) scale(1.1)">
+              <circle cx="50" cy="50" r="66" fill="url(#splash-glow)" />
+              <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke="url(#splash-grad)" strokeWidth="4" />
+              <path
+                d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
+                fill="url(#splash-grad)"
+              />
+            </g>
+          </g>
+          {/* Nome embaixo do M, separado */}
           <g className="splash-word">
             <text
-              x="106"
-              y="68"
+              x="160"
+              y="228"
+              textAnchor="middle"
               fill="#ffffff"
-              fontSize="56"
+              fontSize="62"
               fontWeight="800"
               letterSpacing="-2"
-              textLength="120"
+              textLength="196"
               lengthAdjust="spacingAndGlyphs"
               style={{ fontFamily: "inherit" }}
             >
-              ovah
+              movah
             </text>
-          </g>
-          {/* M da logo oficial: quadrado preto arredondado, borda e letra em degradê */}
-          <g className="splash-mark">
-            <circle cx="50" cy="50" r="62" fill="url(#splash-glow)" />
-            <rect x="7" y="7" width="86" height="86" rx="24" fill="#050308" stroke="url(#splash-grad)" strokeWidth="4" />
-            <path
-              d="M26 76 L26 28 L39 28 L50 43 L61 28 L74 28 L74 76 L60 63 L60 45 L50 57 L40 45 L40 63 Z"
-              fill="url(#splash-grad)"
-            />
           </g>
         </svg>
       </div>
@@ -90,15 +95,15 @@ export default function SplashIntro() {
       var sweepGain = ctx.createGain();
       sweep.type = "sine";
       sweep.frequency.setValueAtTime(392, start);
-      sweep.frequency.exponentialRampToValueAtTime(1567.98, start + 0.55);
+      sweep.frequency.exponentialRampToValueAtTime(1567.98, start + 1.15);
       sweepGain.gain.setValueAtTime(0, start);
-      sweepGain.gain.linearRampToValueAtTime(0.1, start + 0.18);
-      sweepGain.gain.exponentialRampToValueAtTime(0.001, start + 0.62);
+      sweepGain.gain.linearRampToValueAtTime(0.1, start + 0.4);
+      sweepGain.gain.exponentialRampToValueAtTime(0.001, start + 1.3);
       sweep.connect(sweepGain).connect(master);
       sweep.start(start);
-      sweep.stop(start + 0.7);
+      sweep.stop(start + 1.4);
       // Brilho em cascata quando a logo se forma no meio.
-      var notes = [[523.25, 0.42], [659.25, 0.54], [783.99, 0.66], [1046.5, 0.8]];
+      var notes = [[523.25, 1.05], [659.25, 1.25], [783.99, 1.45], [1046.5, 1.7]];
       notes.forEach(function (note, index) {
         var at = start + note[1];
         var duration = index === notes.length - 1 ? 0.65 : 0.34;
@@ -115,7 +120,7 @@ export default function SplashIntro() {
           osc.stop(at + duration + 0.05);
         });
       });
-      window.setTimeout(function () { ctx.close().catch(function () {}); }, 2200);
+      window.setTimeout(function () { ctx.close().catch(function () {}); }, 3400);
     } catch (e) {}
   }
 
@@ -155,7 +160,7 @@ export default function SplashIntro() {
     window.setTimeout(function () { splash.remove(); }, 320);
   }
   splash.addEventListener("pointerdown", dismiss);
-  window.setTimeout(dismiss, 1900);
+  window.setTimeout(dismiss, 3350);
 })();
 `,
         }}
