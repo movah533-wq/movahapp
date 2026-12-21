@@ -430,7 +430,7 @@ function PhoneMockup() {
             <div className="mock-media">
               <Icon name="dumbbell" size={54} />
               <span className="mock-media-badge">
-                <Icon name="play" size={13} /> Vídeo curto
+                <Icon name="reels" size={15} /> Movah Play
               </span>
             </div>
             <div className="mock-actions">
@@ -465,7 +465,7 @@ const SHOWCASE = [
   },
   {
     icon: "reels" as const,
-    title: "Vídeos curtos",
+    title: "Movah Play",
     text: "Treinos, dicas e bastidores em vídeos rápidos de assistir.",
     motif: "reels",
   },

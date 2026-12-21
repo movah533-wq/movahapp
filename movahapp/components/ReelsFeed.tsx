@@ -19,7 +19,7 @@ interface Props {
   onOpenProfile: (profileId: string) => void;
   onReport: (targetType: string, targetId: string) => void;
   onCreate: () => void;
-  /** Só autorizado/admin publica vídeo curto; sem isso, sem botão. */
+  /** Só autorizado/admin publica vídeo do Movah Play; sem isso, sem botão. */
   canCreate?: boolean;
   onRetry: () => void;
   onOpenCta?: (post: Post) => void;
@@ -206,15 +206,15 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
 
   if (loading && posts.length === 0) {
     return (
-      <section className="reels-state" aria-label="Vídeos curtos">
-        <Loading inline text="Carregando vídeos curtos..." />
+      <section className="reels-state" aria-label="Movah Play">
+        <Loading inline text="Carregando o Movah Play..." />
       </section>
     );
   }
 
   if (tab === "friends" && friendsLoading && posts.length === 0) {
     return (
-      <section className="reels-state" aria-label="Vídeos curtos de amigos">
+      <section className="reels-state" aria-label="Movah Play de amigos">
         <Loading inline text="Carregando vídeos de quem você segue..." />
       </section>
     );
@@ -222,9 +222,9 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
 
   if (!friendsLoading && posts.length === 0 && tab === "friends") {
     return (
-      <section className="reels-state" aria-label="Vídeos curtos de amigos">
+      <section className="reels-state" aria-label="Movah Play de amigos">
         <Empty title={friendsError ? "Não foi possível carregar" : "Nenhum vídeo de quem você segue ainda"}>
-          <p>{friendsError || "Quando alguém que você segue publicar um vídeo curto, ele aparece aqui."}</p>
+          <p>{friendsError || "Quando alguém que você segue publicar um vídeo no Movah Play, ele aparece aqui."}</p>
           <div className="row" style={{ justifyContent: "center" }}>
             {friendsError
               ? <button className="btn secondary" onClick={() => void loadFriends(null)}>Tentar novamente</button>
@@ -237,16 +237,16 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
 
   if (!loading && posts.length === 0) {
     return (
-      <section className="reels-state" aria-label="Vídeos curtos">
-        <Empty title={error ? "Não foi possível carregar os vídeos" : "Nenhum vídeo curto ainda"}>
+      <section className="reels-state" aria-label="Movah Play">
+        <Empty title={error ? "Não foi possível carregar os vídeos" : "Nenhum vídeo no Movah Play ainda"}>
           <p>
             {error
               ? "Confira sua conexão e tente novamente."
-              : canCreate ? "Quando você ou as pessoas que você segue publicarem vídeos curtos, eles aparecerão aqui em tela cheia." : "Vídeos curtos são publicados por pessoas autorizadas pela Movah. Quando houver um, ele aparece aqui em tela cheia."}
+              : canCreate ? "Quando você ou as pessoas que você segue publicarem vídeos no Movah Play, eles aparecerão aqui em tela cheia." : "Os vídeos do Movah Play são publicados por pessoas autorizadas pela Movah. Quando houver um, ele aparece aqui em tela cheia."}
           </p>
           <div className="row" style={{ justifyContent: "center" }}>
             {error && <button className="btn secondary" onClick={onRetry}>Tentar novamente</button>}
-            {canCreate && <button className="btn" onClick={onCreate}>Publicar vídeo curto</button>}
+            {canCreate && <button className="btn" onClick={onCreate}>Publicar no Movah Play</button>}
           </div>
         </Empty>
       </section>
@@ -254,12 +254,12 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   }
 
   return (
-    <section className="reels-shell" aria-label="Vídeos curtos da Movah">
+    <section className="reels-shell" aria-label="Movah Play">
       <div
         className="reels-feed"
         ref={containerRef}
         tabIndex={0}
-        aria-label="Role para ver o próximo vídeo curto. Use as setas para cima e para baixo para navegar."
+        aria-label="Role para ver o próximo vídeo do Movah Play. Use as setas para cima e para baixo para navegar."
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
           if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
@@ -300,14 +300,14 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
       </div>
       <div className="reels-topbar">
         {canCreate ? (
-          <button type="button" className="reels-create" onClick={onCreate} aria-label="Publicar vídeo curto" title="Publicar vídeo curto">
+          <button type="button" className="reels-create" onClick={onCreate} aria-label="Publicar no Movah Play" title="Publicar no Movah Play">
             <Icon name="plus" size={26} />
           </button>
         ) : (
           <span className="reels-topbar-spacer" aria-hidden="true" />
         )}
-        <div className="reels-tabs" role="tablist" aria-label="Filtrar vídeos curtos">
-          <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => switchTab("all")}>Vídeos curtos</button>
+        <div className="reels-tabs" role="tablist" aria-label="Filtrar o Movah Play">
+          <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => switchTab("all")}>Movah Play</button>
           <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => switchTab("friends")}>Amigos</button>
         </div>
         <span className="reels-topbar-spacer" aria-hidden="true" />
@@ -564,7 +564,7 @@ function ReelItem({
           return;
         }
       }
-      onNotice("Vídeo curto excluído.");
+      onNotice("Vídeo do Movah Play excluído.");
       onDeleted?.(post.id);
     });
   }
@@ -574,7 +574,7 @@ function ReelItem({
       className={`reel-item ${active ? "active" : ""}`}
       ref={itemRef}
       data-index={index}
-      aria-label={`Vídeo curto de @${post.author?.username ?? "usuario"}`}
+      aria-label={`Vídeo do Movah Play de @${post.author?.username ?? "usuario"}`}
       aria-hidden={!active}
     >
       {media?.media_type === "video" && videoSrc && !videoError ? (
@@ -605,7 +605,7 @@ function ReelItem({
             const video = event.currentTarget;
             setProgress(video.duration ? (video.currentTime / video.duration) * 100 : 0);
           }}
-          aria-label={post.caption || "Vídeo curto publicado na Movah"}
+          aria-label={post.caption || "Vídeo do Movah Play publicado na Movah"}
         />
       ) : (
         <div className="reel-unavailable">
@@ -805,7 +805,7 @@ function ReelItem({
 
       {confirmingDelete && (
         <ConfirmDialog
-          title="Excluir vídeo curto"
+          title="Excluir vídeo do Movah Play"
           message="Excluir este vídeo definitivamente? Isso não tem volta."
           confirmLabel="Excluir"
           danger

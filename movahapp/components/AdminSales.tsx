@@ -4,6 +4,11 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import AdminMoreActions from "@/components/AdminMoreActions";
+import { Accordion } from "@/components/Accordion";
+import {
+  AudienceFields, audienceFromRow, audienceLabel, audiencePayload,
+  EMPTY_AUDIENCE, validateAudience, type AudienceFormValue,
+} from "@/components/AudienceFields";
 import { Icon } from "@/components/icons";
 import { Avatar, Empty, Loading } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
@@ -129,6 +134,7 @@ function AdminCreatives({
     placements: ["feed"] as AdPlacement[], starts_at: "", ends_at: "",
     max_impressions_per_day: "3", is_active: true,
   });
+  const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
   const formRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
 
@@ -174,6 +180,7 @@ function AdminCreatives({
 
   function startEdit(creative?: AdCreative) {
     setEditing(creative ?? null);
+    setAudience(audienceFromRow(creative));
     setMediaFile(null);
     setVideoCover(null);
     setStep(1);
@@ -261,6 +268,17 @@ function AdminCreatives({
       onError("Escolha pelo menos um lugar onde o anúncio aparece.");
       return;
     }
+    const audienceError = validateAudience(audience);
+    if (audienceError) {
+      setStep(2);
+      onError(audienceError);
+      return;
+    }
+    if (audience.related && audience.related === form.destination) {
+      setStep(2);
+      onError("O item atrelado não pode ser o próprio destino do anúncio. Escolha outro.");
+      return;
+    }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -274,6 +292,7 @@ function AdminCreatives({
         starts_at: form.starts_at ? new Date(form.starts_at).toISOString() : null,
         ends_at: form.ends_at ? new Date(form.ends_at).toISOString() : null,
         max_impressions_per_day: Math.min(20, Math.max(1, Number(form.max_impressions_per_day) || 3)),
+        ...audiencePayload(audience),
         is_active: form.is_active,
         updated_at: new Date().toISOString(),
       };
@@ -338,7 +357,7 @@ function AdminCreatives({
     if (error) { onError(errorMessage(error)); return; }
     onNotice(creative.is_active
       ? `Anúncio "${creative.title}" desligado. Ninguém vê até você ligar de novo.`
-      : `Anúncio "${creative.title}" ligado e aparecendo para todo mundo.`);
+      : `Anúncio "${creative.title}" ligado e aparecendo para o público dele.`);
     await load();
   }
 
@@ -362,6 +381,11 @@ function AdminCreatives({
         starts_at: creative.starts_at,
         ends_at: creative.ends_at,
         max_impressions_per_day: creative.max_impressions_per_day,
+        audience_gender: creative.audience_gender ?? "all",
+        audience_age_min: creative.audience_age_min ?? null,
+        audience_age_max: creative.audience_age_max ?? null,
+        related_type: creative.related_type ?? null,
+        related_id: creative.related_id ?? null,
         is_active: false,
         created_by: me.id,
       }).select("id").single();
@@ -396,11 +420,17 @@ function AdminCreatives({
   return (
     <section className="card panel admin-ux-wizard" ref={formRef}>
       <h2>{editing ? `Editar anúncio — ${editing.title}` : "Anúncios da Movah"}</h2>
-      <p className="muted small">
-        Anúncio oficial que aparece para todo mundo, mesmo quem não segue o perfil da Movah,
-        sempre identificado como oficial/patrocinado. Quem clicar e ainda não comprar aparece
-        na lista de pessoas interessadas, mais abaixo, para você chamar no chat.
-      </p>
+      <Accordion
+        title="Como funciona o anúncio"
+        summary="Anúncio oficial para o público escolhido, sempre identificado como patrocinado."
+      >
+        <p>
+          Anúncio oficial que aparece para o público escolhido, mesmo quem não
+          segue o perfil da Movah, sempre identificado como
+          oficial/patrocinado. Quem clicar e ainda não comprar aparece na
+          lista de pessoas interessadas, mais abaixo, para você chamar no chat.
+        </p>
+      </Accordion>
       <ol className="admin-ux-steps">
         {AD_WIZARD_STEPS.map((label, index) => {
           const number = index + 1;
@@ -515,6 +545,14 @@ function AdminCreatives({
                 <span className="muted small"> — desmarcado, ele fica salvo mas ninguém vê.</span>
               </span>
             </label>
+            <AudienceFields
+              value={audience}
+              onChange={setAudience}
+              relatedOptions={destinations.filter(
+                (option) => `${option.type}:${option.id}` !== form.destination,
+              )}
+              itemLabel="este anúncio"
+            />
           </>
         )}
 
@@ -546,6 +584,7 @@ function AdminCreatives({
                 ? form.placements.map((placement) => PLACEMENT_LABEL[placement].toLowerCase()).join(", ")
                 : "nenhum lugar escolhido ainda"}.</li>
               <li>Quando tocar, abre: {destinationTitle ?? "escolha no passo 1"}.</li>
+              <li>Público: {audienceLabel(audiencePayload(audience))}{audience.related ? ` · atrelado a ${destinations.find((o) => `${o.type}:${o.id}` === audience.related)?.title ?? "outro item"}` : ""}.</li>
               <li>{form.starts_at
                 ? `Começa em ${formatDate(new Date(form.starts_at).toISOString())}.`
                 : "Começa assim que salvar (se estiver ligado)."}</li>
@@ -613,6 +652,7 @@ function AdminCreatives({
                   <div className="muted small">
                     {creative.placements.map((placement) => PLACEMENT_LABEL[placement]).join(", ")}
                     {creative.destination_title ? ` · leva para ${creative.destination_title}` : ""}
+                    {` · público: ${audienceLabel(creative)}`}
                     {creative.ends_at ? ` · até ${formatDate(creative.ends_at)}` : ""}
                   </div>
                 </div>
@@ -742,12 +782,18 @@ export function AdminLeads({
   return (
     <section className="card panel">
       <h2>Pessoas interessadas</h2>
-      <p className="muted small">
-        Quem clicou num anúncio ou abriu a página de um desafio, programa ou produto e
-        ainda não comprou. De cada pessoa você chama no chat da Movah, manda um aviso ou
-        gera um cupom de desconto. Quando a pessoa compra, ela passa para “Comprou” sozinha.
-        Use a seleção abaixo para ver só quem está em cada situação.
-      </p>
+      <Accordion
+        title="Como funciona esta lista"
+        summary="Quem clicou numa oferta e ainda não comprou, pra você chamar no chat."
+      >
+        <p>
+          Quem clicou num anúncio ou abriu a página de um desafio, programa ou
+          produto e ainda não comprou. De cada pessoa você chama no chat da
+          Movah, manda um aviso ou gera um cupom de desconto. Quando a pessoa
+          compra, ela passa para “Comprou” sozinha. Use a seleção abaixo para
+          ver só quem está em cada situação.
+        </p>
+      </Accordion>
       <label className="admin-filter-select" style={{ maxWidth: 340 }}>
         Mostrar
         <select
@@ -839,7 +885,7 @@ function LeadCard({
         onNotice(`Aviso enviado para @${lead.user.username}.`);
         setMessage("");
       } else {
-        onError("Esta pessoa desligou as ofertas da Movah, então o aviso comercial não foi enviado. Você ainda pode chamar no chat.");
+        onError("O aviso não foi enviado agora. Você ainda pode chamar no chat.");
       }
       onChanged();
     } catch (err) {
@@ -870,7 +916,7 @@ function LeadCard({
         `Cupom ${result.coupon.code} criado para @${lead.user.username}` +
         (result.notified
           ? " e enviado por notificação."
-          : ". A notificação não foi enviada (ofertas desligadas ou aviso recente) — mande o código no chat."),
+          : ". A notificação não foi enviada (aviso recente) — mande o código no chat."),
       );
       onChanged();
     } catch (err) {
@@ -892,7 +938,6 @@ function LeadCard({
           <div className="muted small">
             {lead.creative_title ? `Veio do anúncio "${lead.creative_title}" · ` : ""}
             {lead.click_count} {lead.click_count === 1 ? "interesse" : "interesses"} · último {timeAgo(lead.last_seen_at)}
-            {!lead.offers_enabled ? " · ofertas desligadas (não recebe aviso comercial)" : ""}
           </div>
         </div>
         <span className="badge">{STAGES.find((stage) => stage.id === lead.stage)?.label}</span>
@@ -918,7 +963,7 @@ function LeadCard({
           <label>Mandar aviso para a pessoa
             <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)}
               placeholder={`Ex.: Oi! Vi que você se interessou por ${lead.source_title ?? "nosso desafio"}. Quer que eu te explique como funciona?`} />
-            <span className="muted small">Chega como notificação da Movah, se a pessoa aceita ofertas.</span>
+            <span className="muted small">Chega como notificação da Movah no aparelho da pessoa.</span>
           </label>
           <button type="button" className="btn secondary small" disabled={busy} onClick={() => void notify()}>
             <Icon name="bell" size={18} />Enviar aviso

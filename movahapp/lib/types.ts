@@ -11,6 +11,8 @@ export interface Profile {
   website: string | null;
   fitness_goal: string | null;
   is_private: boolean;
+  /** Sexo informado pela pessoa (opcional): só pra mostrar ofertas certas. */
+  gender?: "male" | "female" | "other" | null;
   role: Role;
   is_suspended: boolean;
   /** Permissões concedidas pelo admin (admin tem tudo sem precisar). */
@@ -190,6 +192,11 @@ export interface TrainingProgram {
   created_at: string;
   cover_url?: string | null;
   enrolled?: boolean;
+  audience_gender?: AudienceGender;
+  audience_age_min?: number | null;
+  audience_age_max?: number | null;
+  related_type?: SalesSourceType | null;
+  related_id?: string | null;
 }
 
 export interface ProgramModule {
@@ -261,6 +268,11 @@ export interface Product {
   status: "draft" | "active" | "archived";
   created_by: string | null;
   created_at: string;
+  audience_gender?: AudienceGender;
+  audience_age_min?: number | null;
+  audience_age_max?: number | null;
+  related_type?: SalesSourceType | null;
+  related_id?: string | null;
   category?: ProductCategory | null;
   images?: Array<{ id: string; storage_path: string; alt_text: string; position: number; url?: string | null }>;
   variants?: ProductVariant[];
@@ -511,6 +523,11 @@ export interface Challenge {
   published_at: string | null;
   created_at: string;
   cover_url?: string | null;
+  audience_gender?: AudienceGender;
+  audience_age_min?: number | null;
+  audience_age_max?: number | null;
+  related_type?: SalesSourceType | null;
+  related_id?: string | null;
   participants_count?: number;
   spots_taken?: number;
   days_count?: number;
@@ -821,7 +838,7 @@ export interface AdminGlobalSearchResult {
   created_at: string | null;
 }
 
-/** Quem pode publicar vídeo curto / post fixo (admin sempre pode). */
+/** Quem pode publicar no Movah Play / post fixo (admin sempre pode). */
 export function canPublishReels(profile: Pick<Profile, "role" | "can_publish_reels"> | null | undefined): boolean {
   return Boolean(profile && (profile.role === "admin" || profile.can_publish_reels));
 }
@@ -865,6 +882,28 @@ export interface AdCreative {
   media_url?: string | null;
   cover_url?: string | null;
   impressions_today?: number;
+  audience_gender?: AudienceGender;
+  audience_age_min?: number | null;
+  audience_age_max?: number | null;
+  related_type?: SalesSourceType | null;
+  related_id?: string | null;
+}
+
+/** Público de uma oferta: todo mundo, homens ou mulheres (+ idade opcional). */
+export type AudienceGender = "all" | "male" | "female";
+
+/** Banner da coluna da direita: item real publicado/ativo pra esta pessoa. */
+export interface SideBanner {
+  item_type: SalesSourceType;
+  item_id: string;
+  title: string;
+  subtitle: string | null;
+  cover_path: string | null;
+  cover_bucket: string;
+  price_cents: number;
+  currency: string;
+  cta_label: string;
+  cover_url?: string | null;
 }
 
 export type LeadStage = "new" | "interested" | "talking" | "coupon_sent" | "bought" | "lost";
@@ -883,7 +922,6 @@ export interface SalesLead {
   last_seen_at: string;
   last_notified_at: string | null;
   notes: string;
-  offers_enabled: boolean;
   user: {
     id: string;
     username: string;

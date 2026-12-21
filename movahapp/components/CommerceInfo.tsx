@@ -12,6 +12,7 @@
  */
 
 import { SellerIdentityBlock } from "@/components/LegalDocument";
+import { Accordion } from "@/components/Accordion";
 import { Icon } from "@/components/icons";
 import {
   BRAZIL_UFS,
@@ -91,6 +92,16 @@ export function PixTrustBlock({
             Valor desta compra: <strong>{formatMoney(amountCents, currency)}</strong>.
           </li>
         )}
+      </ul>
+      <Accordion
+        title="Prazo e o que acontece depois de pagar"
+        summary={awaitingReview
+          ? "Você já avisou que pagou: sem expiração enquanto a Movah confere."
+          : expiresAt
+            ? <>Pague e avise até <strong>{formatDate(expiresAt)}</strong> (48 horas).</>
+            : "Você tem 48 horas para concluir a conversa e o Pix."}
+      >
+        <ul className="pix-trust-list">
         <li>
           {awaitingReview
             ? <>Você já avisou que pagou: esta solicitação <strong>não expira</strong> enquanto aguarda a Movah conferir o Pix na conta.</>
@@ -104,8 +115,9 @@ export function PixTrustBlock({
           só então confirma: programa é liberado ou pedido entra em preparação.
           Nada é liberado só pelo comprovante.
         </li>
-      </ul>
-      {settings?.pix_instructions && <p>{settings.pix_instructions}</p>}
+        </ul>
+        {settings?.pix_instructions && <p>{settings.pix_instructions}</p>}
+      </Accordion>
     </div>
   );
 }
@@ -142,11 +154,19 @@ export function ConsumerRightsBlock({
   settings: PlatformSettings | null;
   showSeller?: boolean;
 }) {
+  const identity = legalIdentityFromSettings(settings);
   return (
     <section className="commerce-info" aria-label="Seus direitos na compra">
-      <h3 style={{ margin: 0 }}>
-        <Icon name="receipt" size={18} /> Arrependimento, troca e devolução
-      </h3>
+      <Accordion
+        title={<><Icon name="receipt" size={18} /> Arrependimento, troca e devolução</>}
+        summary={<>
+          Você pode desistir em até <strong>7 dias</strong> e o valor volta
+          pelo Pix. Toque para ver como funciona.
+          {showSeller && identity.sellerLegalName
+            ? <> Vendido por <strong>{identity.sellerLegalName}</strong>.</>
+            : null}
+        </>}
+      >
       <ul className="pix-trust-list">
         <li>
           <strong>Arrependimento em 7 dias:</strong> como a compra é feita fora
@@ -174,15 +194,13 @@ export function ConsumerRightsBlock({
         </li>
       </ul>
       {showSeller && (
-        <SellerIdentityBlock
-          identity={legalIdentityFromSettings(settings)}
-          showPendingNotice
-        />
+        <SellerIdentityBlock identity={identity} showPendingNotice />
       )}
       <p className="muted small legal-links" style={{ margin: 0 }}>
         <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>
         <a href="/privacidade" target="_blank" rel="noreferrer">Privacidade</a>
       </p>
+      </Accordion>
     </section>
   );
 }

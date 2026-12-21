@@ -216,7 +216,7 @@ type PostsQuery = ReturnType<typeof basePostsQuery>;
 
 function basePostsQuery(limit: number) {
   // Post temporário expirado não aparece em feed, explorar, perfil,
-  // busca nem vídeo curto — mesmo antes da limpeza apagar do banco.
+  // busca nem vídeo do Movah Play — mesmo antes da limpeza apagar do banco.
   const now = new Date().toISOString();
   return getSupabase()
     .from("posts")

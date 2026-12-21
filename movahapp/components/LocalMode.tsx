@@ -423,7 +423,7 @@ export default function LocalMode() {
       { view: "feed", label: "Início" },
       { view: "explorar", label: "Explorar" },
       { view: "publicar", label: "Publicar" },
-      { view: "reels", label: "Vídeos curtos" },
+      { view: "reels", label: "Movah Play" },
       { view: "mensagens", label: "Mensagens" },
       { view: "notificacoes", label: "Notificações", badge: unread },
     ]},
@@ -580,7 +580,7 @@ export default function LocalMode() {
         <button aria-label="Início" title="Início" className={view === "feed" ? "active" : ""} onClick={() => go("feed")}><Icon name="home" /></button>
         <button aria-label="Explorar" title="Explorar" className={view === "explorar" ? "active" : ""} onClick={() => go("explorar")}><Icon name="compass" /></button>
         <button aria-label="Publicar" title="Publicar" className="local-publish-btn" onClick={() => go("publicar")}><Icon name="create" /></button>
-        <button aria-label="Vídeos curtos" title="Vídeos curtos" className={view === "reels" ? "active" : ""} onClick={() => go("reels")}><Icon name="reels" /></button>
+        <button aria-label="Movah Play" title="Movah Play" className={view === "reels" ? "active" : ""} onClick={() => go("reels")}><Icon name="reels" /></button>
         <button aria-label="Perfil" title="Perfil" className={view === "perfil" ? "active" : ""} onClick={() => go("perfil")}><Icon name="profile" /></button>
       </nav>
 
@@ -964,7 +964,7 @@ function EvolutionLocal({ state, update, showToast }: { state: LocalState; updat
   );
 }
 
-/* ------------------------------ vídeos curtos ------------------------------ */
+/* ------------------------------ Movah Play ------------------------------ */
 
 function ReelsLocal({ state, update, userById, go, showToast }: {
   state: LocalState; update: UpdateFn; userById: (id: string) => LocalUser;
@@ -978,7 +978,7 @@ function ReelsLocal({ state, update, userById, go, showToast }: {
   return (
     <div className="local-reels">
       <button className="local-reels-back" onClick={() => go("feed")}>← Voltar</button>
-      <span className="local-reels-tag">Vídeos curtos — fundos de exemplo, sem internet</span>
+      <span className="local-reels-tag">Movah Play — fundos de exemplo, sem internet</span>
       {state.reels.map((reel) => {
         const author = userById(reel.authorId);
         return (

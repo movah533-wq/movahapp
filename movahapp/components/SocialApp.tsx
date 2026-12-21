@@ -5,11 +5,12 @@ import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import { ChallengesCarousel, ChallengesView } from "@/components/Challenges";
-import { FeedAds, GlobalAdBanner, StoryAdButton } from "@/components/Ads";
-import { loadOfferPreference, recordSalesInterest, setOfferPreference } from "@/lib/sales";
+import { FeedAds, GlobalAdBanner, SideBannerCarousel, StoryAdButton } from "@/components/Ads";
+import { recordSalesInterest } from "@/lib/sales";
 import Onboarding from "@/components/Onboarding";
 import { authErrorMessage, captureAppOrigin, clearMovahSessionState, currentSharedNext, friendlyErrorMessage, hardNavigate, isInstalledApp, loginUrlWithNext, signOutDestination, signOutMovah } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
+import { Accordion } from "@/components/Accordion";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
 import { legalIdentityFromSettings } from "@/lib/legal";
@@ -130,7 +131,7 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { target: "feed", label: "Início" },
       { target: "explore", label: "Explorar" },
-      { target: "reels", label: "Vídeos curtos" },
+      { target: "reels", label: "Movah Play" },
       { target: "create", label: "Publicar" },
       { target: "messages", label: "Mensagens" },
       { target: "notifications", label: "Notificações" },
@@ -161,7 +162,7 @@ const BOTTOM_NAV: NavItem[] = [
   { target: "feed", label: "Início" },
   { target: "explore", label: "Explorar" },
   { target: "create", label: "Publicar" },
-  { target: "reels", label: "Vídeos curtos" },
+  { target: "reels", label: "Movah Play" },
   { target: "shopping", label: "Shopping" },
 ];
 
@@ -199,6 +200,46 @@ const VIEW_HASH: Record<View, string> = {
   settings: "#/configuracoes",
   health: "#/saude",
 };
+
+const VIEW_LABEL: Record<View, string> = {
+  feed: "Início",
+  explore: "Explorar",
+  reels: "Movah Play",
+  create: "Publicar",
+  shopping: "Shopping",
+  challenges: "Desafios",
+  programs: "Programas",
+  shop: "Loja",
+  cart: "Carrinho",
+  purchases: "Minhas compras",
+  messages: "Mensagens",
+  notifications: "Notificações",
+  profile: "Perfil",
+  settings: "Configurações",
+  health: "Saúde",
+};
+
+/** Sem tela anterior no histórico (abriu direto aqui): volta pra tela-mãe. */
+const VIEW_FALLBACK: Partial<Record<View, View>> = {
+  shopping: "feed",
+  challenges: "shopping",
+  programs: "shopping",
+  shop: "shopping",
+  cart: "shopping",
+  purchases: "shopping",
+  profile: "feed",
+  settings: "profile",
+  health: "feed",
+  messages: "feed",
+  notifications: "feed",
+};
+
+interface NavEntry {
+  id: string;
+  view: View;
+  profileId?: string;
+  label: string;
+}
 
 function viewFromHash(hash: string): View | null {
   const entry = Object.entries(VIEW_HASH).find(([, value]) => value === hash);
@@ -339,6 +380,20 @@ export default function SocialApp() {
   const postsLoadSeqRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const historyReadyRef = useRef(false);
+  // Pilha interna de telas (espelho do histórico do aparelho):
+  // a flechinha de voltar usa ela pra saber pra onde volta e
+  // mostrar o nome da tela anterior.
+  const navEntriesRef = useRef<NavEntry[]>([]);
+  const navIndexRef = useRef(-1);
+  const [navState, setNavState] = useState<{ entries: NavEntry[]; index: number }>({
+    entries: [],
+    index: -1,
+  });
+  function updateNav(entries: NavEntry[], index: number) {
+    navEntriesRef.current = entries;
+    navIndexRef.current = index;
+    setNavState({ entries, index });
+  }
   const scrollByViewRef = useRef<Record<string, number>>({});
   const [cartCount, setCartCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -833,7 +888,7 @@ export default function SocialApp() {
     };
   }, [menuOpen]);
 
-  function pushHistory(next: View, profileId?: string) {
+  function pushHistory(next: View, profileId?: string, label?: string) {
     if (typeof window === "undefined") return;
     scrollByViewRef.current[view] = window.scrollY;
     // Sem profileId explícito, perfil é o próprio: não deixar o id de
@@ -845,8 +900,19 @@ export default function SocialApp() {
     } catch {
       // Histórico continua valendo sem o armazenamento da sessão.
     }
+    const entry: NavEntry = {
+      id: crypto.randomUUID(),
+      view: next,
+      profileId: effectiveProfileId,
+      label: label ?? VIEW_LABEL[next],
+    };
+    const entries = [
+      ...navEntriesRef.current.slice(0, navIndexRef.current + 1),
+      entry,
+    ];
+    updateNav(entries, entries.length - 1);
     window.history.pushState(
-      { movahView: next, profileId: effectiveProfileId },
+      { movahView: next, profileId: effectiveProfileId, movahEntryId: entry.id },
       "",
       // Navegar nunca carrega parâmetro de destino antigo junto.
       urlWithoutDestinationParams(VIEW_HASH[next]),
@@ -884,6 +950,56 @@ export default function SocialApp() {
     }
   }
 
+  /** Flechinha de voltar: tela anterior de verdade, onde a pessoa estava. */
+  function goBack() {
+    if (navIndexRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    const fallback = VIEW_FALLBACK[view] ?? "feed";
+    const entry: NavEntry = {
+      id: crypto.randomUUID(),
+      view: fallback,
+      profileId: fallback === "profile" ? me?.id : undefined,
+      label: VIEW_LABEL[fallback],
+    };
+    updateNav([entry], 0);
+    if (fallback === "profile" && me) {
+      setProfileInitialTab("posts");
+      setProfileViewKey((key) => key + 1);
+      setSelectedProfileId(me.id);
+    }
+    window.history.replaceState(
+      { movahView: fallback, profileId: entry.profileId, movahEntryId: entry.id },
+      "",
+      urlWithoutDestinationParams(VIEW_HASH[fallback]),
+    );
+    void changeView(fallback, false).then(() => {
+      requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+    });
+  }
+
+  const previousEntry = navState.index > 0
+    ? navState.entries[navState.index - 1]
+    : null;
+  const backLabel = previousEntry
+    ? `Voltar para ${previousEntry.label}`
+    : `Voltar para ${VIEW_LABEL[VIEW_FALLBACK[view] ?? "feed"]}`;
+  const backBar = (
+    <div className="back-bar">
+      <button
+        type="button"
+        className="back-bar-btn"
+        onClick={goBack}
+        aria-label={backLabel}
+        title={backLabel}
+      >
+        <Icon name="back" size={22} />
+        <span>{backLabel}</span>
+      </button>
+    </div>
+  );
+
   /** Abre direto aquela conversa (notificação de mensagem, perfil). */
   function openSalesDestination(type: "challenge" | "program" | "product", id: string) {
     if (type === "challenge") {
@@ -919,8 +1035,15 @@ export default function SocialApp() {
     if (!me || historyReadyRef.current) return;
     historyReadyRef.current = true;
     const current = viewFromHash(window.location.hash) ?? view;
+    const entry: NavEntry = {
+      id: crypto.randomUUID(),
+      view: current,
+      profileId: selectedProfileId || me.id,
+      label: VIEW_LABEL[current],
+    };
+    updateNav([entry], 0);
     window.history.replaceState(
-      { movahView: current, profileId: selectedProfileId || me.id },
+      { movahView: current, profileId: entry.profileId, movahEntryId: entry.id },
       "",
       urlWithoutDestinationParams(VIEW_HASH[current]),
     );
@@ -930,14 +1053,36 @@ export default function SocialApp() {
   useEffect(() => {
     if (!me) return;
     const onPopState = (event: PopStateEvent) => {
-      const state = event.state as { movahView?: View; profileId?: string; movahChatOpen?: boolean } | null;
+      const state = event.state as {
+        movahView?: View; profileId?: string; movahChatOpen?: boolean;
+        movahFollowScreen?: boolean; movahEntryId?: string;
+      } | null;
       const target = state?.movahView ?? viewFromHash(window.location.hash) ?? "feed";
+      // Conversa/seguindo abertos têm entrada própria sem id da pilha:
+      // avançar pra elas não apaga o caminho de volta.
+      if (!state?.movahChatOpen && !state?.movahFollowScreen) {
+        const found = state?.movahEntryId
+          ? navEntriesRef.current.findIndex((entry) => entry.id === state.movahEntryId)
+          : -1;
+        if (found >= 0) {
+          updateNav(navEntriesRef.current, found);
+        } else {
+          updateNav([{
+            id: state?.movahEntryId ?? crypto.randomUUID(),
+            view: target,
+            profileId: state?.profileId,
+            label: VIEW_LABEL[target],
+          }], 0);
+        }
+      }
       // Entrada antiga do histórico pode ainda ter ?conversa= etc.:
       // limpa pra atualização nessa entrada não reaplicar o destino.
       clearDestinationParams(VIEW_HASH[target]);
       setMenuOpen(false);
       setStoryAuthorId(null);
       if (target === "profile" && state?.profileId) {
+        const entry = navEntriesRef.current[navIndexRef.current];
+        setProfileInitialTab(entry?.label === "Evolução" ? "evolution" : "posts");
         setSelectedProfileId(state.profileId);
         setProfileViewKey((key) => key + 1);
       }
@@ -980,7 +1125,7 @@ export default function SocialApp() {
     }
     if (target === "evolution") {
       if (!me) return;
-      if (historyReadyRef.current) pushHistory("profile", me.id);
+      if (historyReadyRef.current) pushHistory("profile", me.id, "Evolução");
       setProfileInitialTab("evolution");
       setProfileViewKey((key) => key + 1);
       setSelectedProfileId(me.id);
@@ -1340,7 +1485,7 @@ export default function SocialApp() {
               <StoriesBar stories={stories} me={me} onOpen={openStory} onOpenDestination={openSalesDestination} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
             <ChallengesCarousel onOpen={(challengeId) => openSalesDestination("challenge", challengeId)} />
-            <GlobalAdBanner onOpenDestination={openSalesDestination} onNotice={showNotice} onError={showError} />
+            <GlobalAdBanner onOpenDestination={openSalesDestination} />
             {sharedPostOpen && (
               <div className="shared-post-banner" role="status">
                 <span>Você está vendo uma publicação compartilhada.</span>
@@ -1385,7 +1530,7 @@ export default function SocialApp() {
             {posts.map((post, postIndex) => (
               <>
               {postIndex === 2 && (
-                <FeedAds key="feed-ad" onOpenDestination={openSalesDestination} onNotice={showNotice} onError={showError} />
+                <FeedAds key="feed-ad" onOpenDestination={openSalesDestination} />
               )}
               <PostCard
                 key={post.id}
@@ -1413,7 +1558,7 @@ export default function SocialApp() {
               </>
             ))}
             {posts.length > 0 && posts.length <= 2 && (
-              <FeedAds onOpenDestination={openSalesDestination} onNotice={showNotice} onError={showError} />
+              <FeedAds onOpenDestination={openSalesDestination} />
             )}
             {postsHasMore && (
               <div ref={loadMoreSentinelRef} className="load-more-row">
@@ -1480,6 +1625,7 @@ export default function SocialApp() {
             onError={showError}
           />
         )}
+        {view === "profile" && backBar}
         {view === "profile" && (
           <ProfileView
             key={`${selectedProfileId}-${profileViewKey}`}
@@ -1514,6 +1660,7 @@ export default function SocialApp() {
             }}
           />
         )}
+        {view === "shopping" && backBar}
         {view === "shopping" && (
           <section className="shopping-hub" aria-label="Shopping Movah">
             <h2>Shopping</h2>
@@ -1553,18 +1700,23 @@ export default function SocialApp() {
             onNotice={showNotice}
             onError={showError}
             onOpenConversation={openConversationById}
+            backBar={backBar}
           />
         )}
-        {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={showNotice} onError={showError} />}
+        {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={showNotice} onError={showError} backBar={backBar} />}
+        {view === "shop" && backBar}
         {view === "shop" && (
           <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} />
         )}
+        {view === "cart" && backBar}
         {view === "cart" && (
           <CartView me={me} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} onShop={() => void changeView("shop")} onPurchases={() => void changeView("purchases")} />
         )}
+        {view === "purchases" && backBar}
         {view === "purchases" && (
           <PurchasesView me={me} onNotice={showNotice} onError={showError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onOpenChallenge={(challengeId) => openSalesDestination("challenge", challengeId)} onShop={() => void changeView("shop")} />
         )}
+        {view === "messages" && backBar}
         {(view === "messages" || messagesMounted) && (
           <div hidden={view !== "messages"}>
           <MessagesView
@@ -1581,6 +1733,7 @@ export default function SocialApp() {
           />
           </div>
         )}
+        {view === "notifications" && backBar}
         {view === "notifications" && (
           <NotificationsView
             me={me}
@@ -1635,15 +1788,22 @@ export default function SocialApp() {
             onOpenEvolution={() => navigate("evolution")}
             onOpenPrograms={() => { setCtaProgramId(null); void changeView("programs"); }}
             onOpenShop={() => { setCtaProductId(null); void changeView("shop"); }}
+            backBar={backBar}
           />
         )}
+        {view === "settings" && backBar}
         {view === "settings" && (
           <SettingsView me={me} onProfileUpdated={setMe} onNotice={showNotice} onError={showError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} />
         )}
       </main>
 
       <aside className="rightbar">
-        {view !== "explore" && suggestionsBlock("suggestions-desktop")}
+        {view !== "explore" && (
+          <SideBannerCarousel
+            onOpenDestination={openSalesDestination}
+            fallback={suggestionsBlock("suggestions-desktop")}
+          />
+        )}
         <section className="card panel">
           <h2>Sua evolução</h2>
           <p className="muted">Registre fotos, peso e medidas em uma linha do tempo privada por padrão. Você escolhe o que compartilhar.</p>
@@ -2056,7 +2216,7 @@ function ExploreView({
         className="grid-item explore-tile"
         key={post.id}
         aria-label={post.post_type === "reel"
-          ? `Abrir vídeo curto de @${post.author?.username ?? "usuário"}`
+          ? `Abrir no Movah Play o vídeo de @${post.author?.username ?? "usuário"}`
           : `Abrir publicação de @${post.author?.username ?? "usuário"}`}
         onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
       >
@@ -2243,8 +2403,8 @@ function ExploreView({
       )}
 
       {!searching && visibleReels.length > 0 && (
-        <section aria-label="Vídeos curtos">
-          <h2 className="explore-section-title">Vídeos curtos</h2>
+        <section aria-label="Movah Play">
+          <h2 className="explore-section-title">Movah Play</h2>
           <div className="explore-reels-rail">
             {visibleReels.map((post) => {
               const media = post.media?.[0];
@@ -2253,7 +2413,7 @@ function ExploreView({
                   type="button"
                   className="explore-reel-tile"
                   key={post.id}
-                  aria-label={`Abrir vídeo curto de @${post.author?.username ?? "usuário"}`}
+                  aria-label={`Abrir no Movah Play o vídeo de @${post.author?.username ?? "usuário"}`}
                   onClick={() => onOpenReel(post)}
                 >
                   {media?.url && <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />}
@@ -2723,7 +2883,7 @@ function CreateView({
     event.preventDefault();
     if (submitRef.current) return;
     if (!files.length) { onError("Selecione pelo menos uma foto ou vídeo."); return; }
-    if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("Vídeo curto precisa ser um vídeo."); return; }
+    if (mode === "reel" && files.some((f) => !f.type.startsWith("video/"))) { onError("No Movah Play, o arquivo precisa ser um vídeo."); return; }
     if (caption.length > captionLimit) {
       onError(mode === "story"
         ? "O texto do story passa do limite de 300 caracteres. Encurte um pouco."
@@ -2820,7 +2980,7 @@ function CreateView({
         }
         await onDone(withOptimizationNotice(
           mode === "reel"
-            ? "Vídeo curto publicado."
+            ? "Vídeo publicado no Movah Play."
             : expiresAt
               ? "Publicação criada. Ela some em 24 horas."
               : "Publicação fixa criada.",
@@ -2850,7 +3010,7 @@ function CreateView({
       <button type="button" role="tab" aria-selected={mode === "feed"} className={mode === "feed" ? "active" : ""} onClick={() => changeMode("feed")}>Publicação</button>
       <button type="button" role="tab" aria-selected={mode === "story"} className={mode === "story" ? "active" : ""} onClick={() => changeMode("story")}>Story</button>
       {mayPublishReel && (
-        <button type="button" role="tab" aria-selected={mode === "reel"} className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Vídeo curto</button>
+        <button type="button" role="tab" aria-selected={mode === "reel"} className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Movah Play</button>
       )}
     </div>
   );
@@ -2944,7 +3104,7 @@ function CreateView({
             >
 <Icon name="back" />
             </button>
-            <strong>{mode === "story" ? "Novo story" : mode === "reel" ? "Novo vídeo curto" : "Nova publicação"}</strong>
+            <strong>{mode === "story" ? "Novo story" : mode === "reel" ? "Novo vídeo no Movah Play" : "Nova publicação"}</strong>
             <button type="submit" className="create-publish-link" disabled={busy}>
               {busy ? <><MovahLoader small /> Publicando…</> : "Publicar"}
             </button>
@@ -3105,7 +3265,7 @@ function CreateView({
               />
             )}
             <button type="submit" className="btn create-publish-btn" disabled={busy}>
-              {optimizing ? <><MovahLoader small /> Preparando…</> : busy ? <><MovahLoader small /> Publicando…</> : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar vídeo curto" : "Publicar"}
+              {optimizing ? <><MovahLoader small /> Preparando…</> : busy ? <><MovahLoader small /> Publicando…</> : mode === "story" ? "Publicar story" : mode === "reel" ? "Publicar no Movah Play" : "Publicar"}
             </button>
           </footer>
         </form>
@@ -3607,7 +3767,7 @@ function ProfileView({
         <Empty title={tab === "saved" ? "Nenhuma publicação salva" : "Nenhuma publicação ainda"}>
           {isMine && tab === "posts" ? (
             <>
-              <p>Publique seu primeiro treino, foto ou vídeo curto para movimentar seu perfil.</p>
+              <p>Publique seu primeiro treino, foto ou vídeo no Movah Play para movimentar seu perfil.</p>
               <button className="btn" onClick={onCreatePost}><Icon name="create" size={19} />Publicar agora</button>
             </>
           ) : (
@@ -3622,7 +3782,7 @@ function ProfileView({
               <button
                 className="grid-item"
                 key={post.id}
-                aria-label={post.post_type === "reel" ? "Abrir vídeo curto" : "Abrir publicação"}
+                aria-label={post.post_type === "reel" ? "Abrir no Movah Play" : "Abrir publicação"}
                 onClick={() => (post.post_type === "reel" ? onOpenReel(post) : setSelectedPost(post))}
               >
                 {media?.url && (media.media_type === "video"
@@ -4464,7 +4624,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
   );
 }
 
-function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile; initialProgramId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void }) {
+function ProgramsView({ me, initialProgramId, onNotice, onError, backBar }: { me: Profile; initialProgramId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void; backBar?: import("react").ReactNode }) {
   const [programs, setPrograms] = useState<TrainingProgram[]>([]);
   const [selected, setSelected] = useState<TrainingProgram | null>(null);
   const [loading, setLoading] = useState(true);
@@ -4510,9 +4670,22 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
 
   return (
     <div className="list">
+      {backBar}
       <section className="card panel">
         <h1>Programas de treinamento</h1>
-        <p className="muted">Programas oficiais publicados somente pela administração da Movah. A compra é pelo WhatsApp com Pix manual: o acesso só é liberado depois que a Movah conferir o Pix na conta e confirmar sua solicitação. O acesso confirmado é <strong>sem prazo definido (vitalício)</strong>, sem mensalidade.</p>
+        <p className="muted">Programas oficiais da Movah, com acesso <strong>sem prazo definido (vitalício)</strong> depois da compra confirmada.</p>
+        <Accordion
+          title="Como funciona a compra e o acesso"
+          summary="Compra pelo WhatsApp com Pix manual; o acesso libera depois que a Movah confere o Pix."
+        >
+          <p>
+            Programas oficiais publicados somente pela administração da Movah.
+            A compra é pelo WhatsApp com Pix manual: o acesso só é liberado
+            depois que a Movah conferir o Pix na conta e confirmar sua
+            solicitação. O acesso confirmado é <strong>sem prazo definido
+            (vitalício)</strong>, sem mensalidade.
+          </p>
+        </Accordion>
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar programa, objetivo ou nível" />
       </section>
       {loading ? <Loading inline /> : visible.length === 0 ? (
@@ -5081,7 +5254,14 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
       <section className="card panel">
         <h1>Loja Movah</h1>
         <p className="muted">Suplementos, roupas de academia e acessórios vendidos somente pela Movah. Finalização pelo WhatsApp com Pix manual e confirmação pela Movah.</p>
-        <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} />
+        <Accordion
+          title="Quem vende na Movah"
+          summary={legalIdentityFromSettings(shopSettings).sellerLegalName
+            ? <>Vendido por <strong>{legalIdentityFromSettings(shopSettings).sellerLegalName}</strong>. Toque para ver documento, endereço e contato.</>
+            : "Toque para ver a identificação de quem vende."}
+        >
+          <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} />
+        </Accordion>
         {salesInactiveReason(shopSettings) && (
           <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
         )}
@@ -5155,6 +5335,11 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
       {selected && (
         <Modal title={selected.name} onClose={() => setSelected(null)} wide>
           <div className="list">
+            <div className="back-bar">
+              <button type="button" className="back-bar-btn" onClick={() => setSelected(null)} aria-label="Voltar para a loja">
+                <Icon name="back" size={22} /><span>Voltar para a loja</span>
+              </button>
+            </div>
             <div className="cover product-cover" style={{ borderRadius: 16 }}>
               {selectedImages.length ? (() => {
                 // Só a foto selecionada carrega grande; as outras ficam
@@ -8491,6 +8676,7 @@ function SettingsView({
     bio: me.bio,
     website: me.website ?? "",
     fitness_goal: me.fitness_goal ?? "",
+    gender: me.gender ?? "",
     is_private: me.is_private,
   });
   const [settings, setSettings] = useState({
@@ -8500,14 +8686,6 @@ function SettingsView({
     notify_messages: true,
   });
   const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
-  const [offersOn, setOffersOn] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    void loadOfferPreference(me.id).then((value) => {
-      if (!cancelled) setOffersOn(value);
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [me.id]);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
   const [avatar, setAvatar] = useState<File | null>(null);
@@ -8574,6 +8752,7 @@ function SettingsView({
         bio: form.bio,
         website: form.website.trim() || null,
         fitness_goal: form.fitness_goal.trim() || null,
+        gender: form.gender || null,
         is_private: form.is_private,
         avatar_path: avatarPath,
         ...(avatar ? { avatar_external_url: null } : {}),
@@ -8818,6 +8997,15 @@ function SettingsView({
             <label>Site<input type="url" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} placeholder="https://..." /></label>
             <label>Meta fitness<input value={form.fitness_goal} onChange={(e) => setForm({ ...form, fitness_goal: e.target.value })} placeholder="Ex.: ganhar massa muscular" /></label>
           </div>
+          <label>Como você se identifica (opcional)
+            <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
+              <option value="">Prefiro não informar</option>
+              <option value="male">Homem</option>
+              <option value="female">Mulher</option>
+              <option value="other">Outro</option>
+            </select>
+            <span className="muted small">Ajuda a mostrar ofertas certas pra você. Pode deixar em branco.</span>
+          </label>
           <label className="checkbox">
             <input type="checkbox" checked={form.is_private} onChange={(e) => setForm({ ...form, is_private: e.target.checked })} />
             Perfil privado (novos seguidores precisam da sua aprovação)
@@ -8858,22 +9046,6 @@ function SettingsView({
             </button>
             <span className="muted small">O volume máximo é o volume de mídia do aparelho.</span>
           </div>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={offersOn}
-              onChange={(e) => {
-                const value = e.target.checked;
-                setOffersOn(value);
-                void setOfferPreference(value)
-                  .then(() => onNotice(value
-                    ? "Ofertas da Movah ativadas."
-                    : "Pronto: você não recebe mais anúncios nem avisos de oferta da Movah."))
-                  .catch(() => { setOffersOn(!value); onError("Não consegui salvar agora. Tente de novo."); });
-              }}
-            />
-            Receber anúncios e ofertas oficiais da Movah (desafios, programas e loja)
-          </label>
           <PushSetup meId={me.id} onNotice={onNotice} onError={onError} />
           <div className="notice">A linha do tempo de evolução continua privada por padrão. O compartilhamento é definido registro a registro no seu perfil.</div>
           <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar configurações"}</button>
@@ -8922,13 +9094,18 @@ function SettingsView({
 
       <section className="card panel">
         <h2>Seus dados e documentos</h2>
-        <p className="muted">
-          Baixe um arquivo com perfil, publicações, comentários, curtidas,
-          salvos, seguidores, bloqueios, evolução, dados de saúde (se você usa a área Saúde), matrículas, pedidos,
-          pagamentos, notificações e mensagens das suas conversas. O arquivo
-          declara o que ficou de fora e por quê. As fotos e vídeos em si não
-          vão no arquivo.
-        </p>
+        <Accordion
+          title="O que vai no arquivo dos seus dados"
+          summary="Um arquivo com os seus dados da Movah, pra guardar ou levar com você."
+        >
+          <p>
+            Baixe um arquivo com perfil, publicações, comentários, curtidas,
+            salvos, seguidores, bloqueios, evolução, dados de saúde (se você usa a área Saúde), matrículas, pedidos,
+            pagamentos, notificações e mensagens das suas conversas. O arquivo
+            declara o que ficou de fora e por quê. As fotos e vídeos em si não
+            vão no arquivo.
+          </p>
+        </Accordion>
         <p className="notice">
           <strong>Arquivo sensível:</strong> ele junta sua saúde, evolução e
           mensagens num lugar só. Quem tiver o arquivo lê tudo isso — guarde
@@ -8965,11 +9142,16 @@ function SettingsView({
       <section className="card panel">
         <h2>Excluir minha conta</h2>
         <p className="muted">
-          Exclusão definitiva e irreversível: perfil, publicações, evolução,
-          dados de saúde, mensagens e mídias são apagados. Pedidos e pagamentos que a lei
-          obriga guardar ficam só como registro anonimizado de venda, sem
-          identificar você. Exporte seus dados antes, se quiser guardar uma cópia.
+          <strong>Exclusão definitiva e irreversível.</strong> Exporte seus
+          dados antes, se quiser guardar uma cópia.
         </p>
+        <Accordion title="O que acontece com os meus dados">
+          <p>
+            Perfil, publicações, evolução, dados de saúde, mensagens e mídias
+            são apagados. Pedidos e pagamentos que a lei obriga guardar ficam
+            só como registro anonimizado de venda, sem identificar você.
+          </p>
+        </Accordion>
         {!deleteOpen ? (
           <button type="button" className="btn danger" onClick={() => setDeleteOpen(true)} disabled={busy}>
             Quero excluir minha conta

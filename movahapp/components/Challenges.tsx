@@ -129,12 +129,14 @@ export function ChallengesView({
   onNotice,
   onError,
   onOpenConversation,
+  backBar,
 }: {
   me: Profile;
   initialChallengeId?: string | null;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onOpenConversation: (conversationId: string) => void;
+  backBar?: import("react").ReactNode;
 }) {
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [loading, setLoading] = useState(true);
@@ -171,6 +173,7 @@ export function ChallengesView({
 
   return (
     <div className="list">
+      {backBar}
       <section className="card panel">
         <h1>Desafios</h1>
         <p className="muted">

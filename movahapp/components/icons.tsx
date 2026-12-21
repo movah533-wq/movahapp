@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isTopOverlay, openOverlay } from "@/lib/overlay";
 
@@ -101,6 +101,37 @@ export function Icon({
   filled?: boolean;
   className?: string;
 }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  // Movah Play: o M da logo em degradê com um playzinho no canto.
+  if (name === "reels") {
+    const grad = `movah-play-grad-${uid}`;
+    return (
+      <svg
+        className={`ui-icon movah-play-icon ${className}`.trim()}
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <defs>
+          <linearGradient id={grad} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#7c00ff" />
+            <stop offset="38%" stopColor="#c026d3" />
+            <stop offset="68%" stopColor="#ec008c" />
+            <stop offset="100%" stopColor="#ff6a00" />
+          </linearGradient>
+        </defs>
+        <rect x="2.2" y="2.2" width="19.6" height="19.6" rx="5.5" fill="#050308" stroke={`url(#${grad})`} strokeWidth="1.7" />
+        <path
+          d="M6 17.6V6.8h2.7L11 10.1l2.3-3.3H16v10.8l-2.8-2.7v-4.1L11 13.3 8.8 10.8v4.1Z"
+          fill={`url(#${grad})`}
+        />
+        <circle cx="17.4" cy="17.4" r="4.7" fill={`url(#${grad})`} stroke="#050308" strokeWidth="1.4" />
+        <path d="m16.1 15.3 3.4 2.1-3.4 2.1Z" fill="#ffffff" />
+      </svg>
+    );
+  }
   return (
     <svg
       className={`ui-icon ${className}`.trim()}

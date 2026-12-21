@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { Modal, SignedImage, VideoThumb } from "@/components/ui";
-import { loadAds, recordAdEvent, setOfferPreference } from "@/lib/sales";
-import type { AdCreative, AdPlacement, SalesSourceType } from "@/lib/types";
+import { loadAds, loadSideBanners, recordAdEvent, recordSalesInterest } from "@/lib/sales";
+import { formatMoney } from "@/lib/supabase";
+import type { AdCreative, AdPlacement, SalesSourceType, SideBanner } from "@/lib/types";
 
 export type OpenDestination = (type: SalesSourceType, id: string) => void;
 
@@ -78,13 +79,11 @@ function AdCard({
   placement,
   onOpenDestination,
   onDismiss,
-  onOptOut,
 }: {
   ad: AdCreative;
   placement: AdPlacement;
   onOpenDestination: OpenDestination;
   onDismiss: (ad: AdCreative) => void;
-  onOptOut: () => void;
 }) {
   const ref = useImpression(ad.id, placement);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -124,9 +123,6 @@ function AdCard({
           <button type="button" onClick={() => { setMenuOpen(false); onDismiss(ad); }}>
             Não mostrar este anúncio hoje
           </button>
-          <button type="button" onClick={onOptOut}>
-            Não quero receber ofertas da Movah
-          </button>
         </div>
       )}
       <button type="button" className="ad-media-button" onClick={open} aria-label={ad.title}>
@@ -147,12 +143,8 @@ function AdCard({
 /** Anúncios do feed (intercalados com as publicações). */
 export function FeedAds({
   onOpenDestination,
-  onNotice,
-  onError,
 }: {
   onOpenDestination: OpenDestination;
-  onNotice: (m: string) => void;
-  onError: (m: string) => void;
 }) {
   const [ads, setAds] = useAds("feed");
   if (!ads.length) return null;
@@ -166,14 +158,6 @@ export function FeedAds({
         void recordAdEvent(row.id, "feed", "dismiss").catch(() => undefined);
         setAds((rows) => rows.filter((item) => item.id !== row.id));
       }}
-      onOptOut={() => {
-        void setOfferPreference(false)
-          .then(() => {
-            setAds([]);
-            onNotice("Pronto: você não recebe mais ofertas da Movah. Dá pra voltar atrás nas Configurações.");
-          })
-          .catch(() => onError("Não consegui salvar agora. Tente de novo."));
-      }}
     />
   );
 }
@@ -181,12 +165,8 @@ export function FeedAds({
 /** Anúncio global: aparece pra todo mundo, mesmo quem não segue o oficial. */
 export function GlobalAdBanner({
   onOpenDestination,
-  onNotice,
-  onError,
 }: {
   onOpenDestination: OpenDestination;
-  onNotice: (m: string) => void;
-  onError: (m: string) => void;
 }) {
   const [ads, setAds] = useAds("global");
   if (!ads.length) return null;
@@ -199,14 +179,6 @@ export function GlobalAdBanner({
       onDismiss={(row) => {
         void recordAdEvent(row.id, "global", "dismiss").catch(() => undefined);
         setAds((rows) => rows.filter((item) => item.id !== row.id));
-      }}
-      onOptOut={() => {
-        void setOfferPreference(false)
-          .then(() => {
-            setAds([]);
-            onNotice("Pronto: você não recebe mais ofertas da Movah. Dá pra voltar atrás nas Configurações.");
-          })
-          .catch(() => onError("Não consegui salvar agora. Tente de novo."));
       }}
     />
   );
@@ -272,5 +244,139 @@ export function StoryAdButton({
         </Modal>
       )}
     </>
+  );
+}
+
+const BANNER_KIND_LABEL: Record<SalesSourceType, string> = {
+  challenge: "Desafio",
+  program: "Programa",
+  product: "Produto",
+};
+
+/**
+ * Carrossel de banners da coluna da direita (computador).
+ * Só item real publicado/ativo, do público da pessoa, que ela
+ * ainda não tem — girando sozinho, com pontinhos e setas.
+ * Sem banner para ela, quem chama volta às sugestões reais.
+ */
+export function SideBannerCarousel({
+  onOpenDestination,
+  fallback,
+}: {
+  onOpenDestination: OpenDestination;
+  fallback: ReactNode;
+}) {
+  const [banners, setBanners] = useState<SideBanner[] | null>(null);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadSideBanners()
+      .then((rows) => { if (!cancelled) setBanners(rows); })
+      .catch(() => { if (!cancelled) setBanners([]); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const total = banners?.length ?? 0;
+  useEffect(() => {
+    if (paused || total < 2) return;
+    const timer = window.setInterval(
+      () => setIndex((current) => (current + 1) % total),
+      5000,
+    );
+    return () => window.clearInterval(timer);
+  }, [paused, total]);
+
+  if (!banners || banners.length === 0) return <>{fallback}</>;
+  const banner = banners[Math.min(index, banners.length - 1)];
+
+  function open() {
+    void recordSalesInterest(banner.item_type, banner.item_id, null, "click")
+      .catch(() => undefined);
+    onOpenDestination(banner.item_type, banner.item_id);
+  }
+
+  return (
+    <section
+      className="card panel side-banner"
+      aria-label="Ofertas oficiais da Movah"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
+      <div className="ad-head" style={{ padding: 0 }}>
+        <span className="ad-badge">Oficial Movah · Patrocinado</span>
+        <span className="muted small">{BANNER_KIND_LABEL[banner.item_type]}</span>
+      </div>
+      <button
+        type="button"
+        className="side-banner-main"
+        onClick={open}
+        aria-label={`${banner.title} — ${banner.cta_label}`}
+      >
+        {banner.cover_url ? (
+          <SignedImage
+            bucket={banner.cover_bucket}
+            path={banner.cover_path}
+            url={banner.cover_url}
+            alt=""
+            className="side-banner-cover"
+            transformWidth={720}
+            width={720}
+            height={480}
+          />
+        ) : (
+          <span className="ad-media ad-media-fallback side-banner-fallback">MOVAH</span>
+        )}
+        <span className="side-banner-text">
+          <strong>{banner.title}</strong>
+          {banner.subtitle && <span className="muted small">{banner.subtitle}</span>}
+          <span className="side-banner-price">
+            {banner.price_cents === 0
+              ? "Grátis"
+              : formatMoney(banner.price_cents, banner.currency)}
+          </span>
+          <span className="btn small side-banner-cta">
+            {banner.cta_label}
+            <Icon name="chevronRight" size={17} />
+          </span>
+        </span>
+      </button>
+      {total > 1 && (
+        <div className="side-banner-nav">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Banner anterior"
+            onClick={() => setIndex((current) => (current - 1 + total) % total)}
+          >
+            <Icon name="chevronLeft" size={20} />
+          </button>
+          <span className="side-banner-dots" role="tablist" aria-label="Escolher banner">
+            {banners.map((row, dotIndex) => (
+              <button
+                key={`${row.item_type}:${row.item_id}`}
+                type="button"
+                role="tab"
+                aria-selected={dotIndex === index}
+                aria-label={`Banner ${dotIndex + 1}: ${row.title}`}
+                className={dotIndex === index ? "active" : ""}
+                onClick={() => setIndex(dotIndex)}
+              />
+            ))}
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Próximo banner"
+            onClick={() => setIndex((current) => (current + 1) % total)}
+          >
+            <Icon name="chevronRight" size={20} />
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

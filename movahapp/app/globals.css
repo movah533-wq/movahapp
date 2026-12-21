@@ -195,7 +195,7 @@ pre { overflow: auto; background: rgba(0,0,0,.35); padding: 1rem; border-radius:
 .sidebar .brand-logo { width: 100%; height: 84px; }
 .topbar .brand-logo { width: 154px; height: 52px; }
 
-/* Vídeos curtos imersivos */
+/* Movah Play imersivos */
 .reels-shell {
   position: relative;
   width: min(100%, 540px);
@@ -3118,7 +3118,7 @@ input, textarea, select { min-width: 0; }
   .chat-composer textarea { font-size: 16px; min-height: 46px; }
   .chat-send { width: 47px; height: 47px; }
 
-  /* Vídeos curtos */
+  /* Movah Play */
   .reel-info { bottom: 1rem; }
   .reel-actions { bottom: .9rem; }
 }
@@ -3240,7 +3240,7 @@ input, textarea, select { min-width: 0; }
 .carousel-controls .icon-action:hover:not(:disabled) { background: rgba(124,58,237,.65); }
 .comment .action-menu { margin-left: auto; }
 .comment-send { flex: 0 0 auto; align-self: center; color: #f0abfc; }
-/* tamanho dos ícones laterais definido no bloco final das ações do vídeo curto */
+/* tamanho dos ícones laterais definido no bloco final das ações do vídeo do Movah Play */
 .reel-actions .action-menu-trigger { color: #fff; }
 .reel-actions .action-menu { display: block; }
 .reel-comments .comment .action-menu { margin-left: auto; }
@@ -3387,7 +3387,7 @@ html, body { overflow-y: auto; }
   .media-box img, .media-box video { max-height: 60dvh; object-fit: contain; }
 }
 
-/* Vídeo curto no feed: miniatura compacta; tocar abre a tela imersiva */
+/* Movah Play no feed: miniatura compacta; tocar abre a tela imersiva */
 .reel-thumb-box { padding: .8rem; }
 .reel-thumb {
   position: relative; display: block; width: min(270px, 72vw);
@@ -3428,7 +3428,7 @@ html, body { overflow-y: auto; }
   border-color: rgba(255, 107, 107, .45); border-radius: 18px;
 }
 
-/* Ações do vídeo curto: círculo de 50px com desenho de 30px visíveis.
+/* Ações do vídeo do Movah Play: círculo de 50px com desenho de 30px visíveis.
    Atenção: o padding fica DENTRO dos 50px (border-box), então 50 - 2*10 = 30.
    Não criar outra regra de width para .ui-icon aqui: regra mais específica
    encolhendo a caixa sem tirar o padding foi o que deixou o desenho com ~5px. */
@@ -3440,7 +3440,7 @@ html, body { overflow-y: auto; }
 }
 .reel-actions .icon-action { min-width: 56px; min-height: 56px; }
 .reel-actions .icon-action-count { font-size: .85rem; }
-/* Vídeos curtos no celular: ocupar a área entre as barras, sem margem estranha */
+/* Movah Play no celular: ocupar a área entre as barras, sem margem estranha */
 @media (max-width: 760px) {
   .reels-shell {
     width: 100%; margin: 0; border-radius: 24px;
@@ -3525,7 +3525,7 @@ html, body { overflow-y: auto; }
   .story-add-badge { bottom: 28px; }
 }
 
-/* Miniatura do vídeo curto no feed: cartão compacto, sem barras pretas */
+/* Miniatura do vídeo do Movah Play no feed: cartão compacto, sem barras pretas */
 .reel-thumb-box { background: transparent; padding: .55rem 1rem .35rem; }
 .reel-thumb {
   width: min(205px, 58vw); max-height: 380px;
@@ -3558,7 +3558,7 @@ html, body { overflow-y: auto; }
   .story-add-badge { bottom: 30px; }
 }
 
-/* Vídeos curtos ponta a ponta, ações sem círculo, topo com abas reais */
+/* Movah Play ponta a ponta, ações sem círculo, topo com abas reais */
 .reels-topbar {
   position: absolute; z-index: 7; top: .8rem; left: .9rem; right: .9rem;
   display: flex; align-items: center; justify-content: space-between;
@@ -4624,13 +4624,13 @@ button.health-tool-card:active { transform: scale(.99); }
 .carousel-slide img, .carousel-slide video {
   object-fit: contain; background: transparent;
 }
-/* Miniatura de vídeo curto no feed */
+/* Miniatura de vídeo do Movah Play no feed */
 .reel-thumb { background: var(--media-fill); }
 .reel-thumb video { object-fit: contain; background: transparent; }
 /* Story em tela cheia */
 .story-fullscreen, .story-stage { background: var(--media-fill); }
 .story-media { object-fit: contain; background: transparent; }
-/* Vídeos curtos imersivos (fundo em degradê já existe no item) */
+/* Movah Play imersivos (fundo em degradê já existe no item) */
 .reel-video { object-fit: contain; background: transparent; }
 /* Mensagens */
 .bubble > img, .bubble > video, .bubble-media video {
@@ -5784,7 +5784,7 @@ button.health-tool-card:active { transform: scale(.99); }
 .comments-error { display: grid; gap: .5rem; justify-items: start; }
 .comments-error p { margin: 0; }
 
-/* Vídeo curto: legenda com ver mais e edição no lugar. */
+/* Movah Play: legenda com ver mais e edição no lugar. */
 .reel-caption {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden;
@@ -6520,3 +6520,76 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
 .shopping-hub-row { display: flex; gap: .6rem; flex-wrap: wrap; }
 .shopping-hub-row .btn { flex: 1 1 150px; }
 .drawer-profile-link { display: block; margin-top: .2rem; color: #f0abfc; font-weight: 800; font-size: .88rem; }
+
+/* ===== Públicos e banners (coluna da direita) ===== */
+.audience-fields {
+  display: grid; gap: .8rem; border: 1px solid var(--line);
+  border-radius: 14px; padding: .9rem 1rem; background: #12081f;
+  min-width: 0;
+}
+.audience-fields legend { font-weight: 850; padding: 0 .4rem; }
+.side-banner { display: grid; gap: .7rem; overflow: hidden; }
+.side-banner-main {
+  display: grid; gap: .7rem; width: 100%; padding: 0; border: 0;
+  background: none; color: inherit; text-align: left; cursor: pointer;
+  font: inherit; min-width: 0;
+}
+.side-banner-cover, .side-banner-fallback {
+  width: 100%; aspect-ratio: 3 / 2; object-fit: cover;
+  border-radius: 14px; display: block; background: #000;
+}
+.side-banner-fallback { min-height: 0; }
+.side-banner-text { display: grid; gap: .3rem; min-width: 0; }
+.side-banner-text strong { overflow-wrap: anywhere; }
+.side-banner-price { font-weight: 900; font-size: 1.05rem; }
+.side-banner-cta { justify-self: start; margin-top: .2rem; }
+.side-banner-nav {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+}
+.side-banner-dots { display: inline-flex; gap: .45rem; align-items: center; }
+.side-banner-dots button {
+  width: 10px; height: 10px; border-radius: 999px; border: 0; padding: 0;
+  background: #4b3566; cursor: pointer;
+}
+.side-banner-dots button.active {
+  background: linear-gradient(90deg, #c026d3, #ff6a00); width: 22px;
+}
+.movah-play-icon { flex: none; }
+
+/* ===== Voltar claro + texto longo em acordeão ===== */
+.back-bar { display: flex; }
+.back-bar-btn {
+  display: inline-flex; align-items: center; gap: .45rem;
+  min-height: 46px; padding: .55rem 1rem .55rem .7rem;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: #17101f; color: var(--text);
+  font: inherit; font-weight: 850; cursor: pointer;
+  max-width: 100%;
+}
+.back-bar-btn:hover { border-color: #c026d3; }
+.back-bar-btn .ui-icon { flex: none; }
+.back-bar-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accordion {
+  border: 1px solid var(--line); border-radius: 14px;
+  background: #12081f; overflow: hidden; min-width: 0;
+}
+.accordion-head {
+  display: flex; align-items: center; justify-content: space-between; gap: .8rem;
+  width: 100%; min-height: 48px; padding: .7rem 1rem;
+  background: none; border: 0; color: var(--text);
+  font: inherit; font-weight: 850; text-align: left; cursor: pointer;
+}
+.accordion-head:hover { background: #1a0b2e; }
+.accordion-title { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; }
+.accordion-chevron { display: grid; place-items: center; flex: none; transition: transform .18s ease; }
+.accordion-chevron.open { transform: rotate(180deg); }
+.accordion-summary { padding: 0 1rem .8rem; color: var(--muted, #c9b8dd); }
+.accordion-body {
+  display: grid; gap: .7rem; padding: .9rem 1rem 1rem;
+  border-top: 1px solid var(--line); line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.accordion-body p, .accordion-body ul { margin: 0; }
+.accordion-body ul { padding-left: 1.25rem; display: grid; gap: .45rem; }
+.legal-body .accordion { background: #0d0618; }
+.commerce-info .accordion { margin-top: .2rem; }

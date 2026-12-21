@@ -55,6 +55,7 @@ interface HealthViewProps {
   onOpenEvolution: () => void;
   onOpenPrograms: () => void;
   onOpenShop: () => void;
+  backBar?: import("react").ReactNode;
 }
 
 function errorMessage(err: unknown): string {
@@ -73,7 +74,7 @@ function cupsLabel(ml: number): string {
   return `${text} ${cups === 1 ? "copo" : "copos"}`;
 }
 
-export default function HealthView({ me, onNotice, onError, onOpenEvolution, onOpenPrograms, onOpenShop }: HealthViewProps) {
+export default function HealthView({ me, onNotice, onError, onOpenEvolution, onOpenPrograms, onOpenShop, backBar }: HealthViewProps) {
   const [consent, setConsent] = useState<HealthConsentStatus | null>(null);
   const [profile, setProfile] = useState<HealthProfile | null>(null);
   const [waterLogs, setWaterLogs] = useState<WaterLog[]>([]);
@@ -114,24 +115,37 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
     return withWeight.length ? withWeight[withWeight.length - 1] : null;
   }, [evolution]);
 
-  if (loading || consent === null) return <Loading inline text="Carregando sua área Saúde..." />;
+  if (loading || consent === null) {
+    return (
+      <div className="list">
+        {backBar}
+        <Loading inline text="Carregando sua área Saúde..." />
+      </div>
+    );
+  }
 
   if (consent.state === "unavailable") {
     return (
-      <Empty title="Saúde indisponível no momento">
-        <p>As ferramentas de saúde ainda não abriram. Nada foi guardado. Tente de novo daqui a pouco.</p>
-      </Empty>
+      <div className="list">
+        {backBar}
+        <Empty title="Saúde indisponível no momento">
+          <p>As ferramentas de saúde ainda não abriram. Nada foi guardado. Tente de novo daqui a pouco.</p>
+        </Empty>
+      </div>
     );
   }
 
   if (consent.state !== "active") {
     return (
-      <ConsentScreen
+      <>
+        {backBar}
+        <ConsentScreen
         revokedAt={consent.state === "revoked" ? consent.consent.revoked_at : null}
         onAccepted={() => { setLoading(true); void loadAll(); }}
-        onNotice={onNotice}
-        onError={onError}
-      />
+          onNotice={onNotice}
+          onError={onError}
+        />
+      </>
     );
   }
 
@@ -257,6 +271,7 @@ export default function HealthView({ me, onNotice, onError, onOpenEvolution, onO
 
   return (
     <div className="list">
+      {backBar}
       <section className="card panel">
         <h1><Icon name="activity" size={24} /> Saúde</h1>
         <p className="muted">

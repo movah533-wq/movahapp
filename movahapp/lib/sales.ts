@@ -1,5 +1,5 @@
 import { getSupabase, signedUrls } from "@/lib/supabase";
-import type { AdCreative, AdPlacement, SalesSourceType } from "@/lib/types";
+import type { AdCreative, AdPlacement, SalesSourceType, SideBanner } from "@/lib/types";
 
 /** Anúncios oficiais que podem aparecer agora para esta pessoa. */
 export async function loadAds(placement: AdPlacement): Promise<AdCreative[]> {
@@ -46,18 +46,32 @@ export async function recordSalesInterest(
   });
 }
 
-export async function setOfferPreference(enabled: boolean): Promise<void> {
-  const { error } = await getSupabase().rpc("set_offer_preference", {
-    enabled_input: enabled,
-  });
+/**
+ * Banners da coluna da direita (computador): itens reais
+ * publicados/ativos, do público desta pessoa, que ela ainda
+ * não tem, na ordem do interesse dela. Vazio = sem banner
+ * para ela agora (a tela volta às sugestões de pessoas).
+ */
+export async function loadSideBanners(): Promise<SideBanner[]> {
+  const { data, error } = await getSupabase().rpc("get_side_banners");
   if (error) throw error;
-}
-
-export async function loadOfferPreference(meId: string): Promise<boolean> {
-  const { data } = await getSupabase()
-    .from("offer_preferences")
-    .select("offers_enabled")
-    .eq("user_id", meId)
-    .maybeSingle();
-  return (data as { offers_enabled: boolean } | null)?.offers_enabled ?? true;
+  const rows = (data ?? []) as SideBanner[];
+  const byBucket = new Map<string, Array<string | null>>();
+  for (const row of rows) {
+    const list = byBucket.get(row.cover_bucket) ?? [];
+    list.push(row.cover_path);
+    byBucket.set(row.cover_bucket, list);
+  }
+  const urlsByBucket = new Map<string, Map<string, string>>();
+  await Promise.all(
+    [...byBucket.entries()].map(async ([bucket, paths]) => {
+      urlsByBucket.set(bucket, await signedUrls(bucket, paths));
+    }),
+  );
+  return rows.map((row) => ({
+    ...row,
+    cover_url: row.cover_path
+      ? urlsByBucket.get(row.cover_bucket)?.get(row.cover_path) ?? null
+      : null,
+  }));
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import MovahLogo from "@/components/MovahLogo";
+import { Accordion } from "@/components/Accordion";
 import { LEGAL_UPDATED_LABEL, missingLegalIdentityFields, type LegalIdentity } from "@/lib/legal";
 
 export type LegalDoc = "termos" | "privacidade" | "regras";
@@ -80,7 +81,7 @@ export function DpoBlock({ identity }: { identity: LegalIdentity }) {
 function Termos({ identity }: { identity: LegalIdentity }) {
   return (
     <>
-      <h2>1. O que é a Movah</h2>
+            <Accordion title="1. O que é a Movah">
       <p>
         A Movah é uma rede social de fitness, saúde e bem-estar: você publica
         fotos e vídeos, segue pessoas, conversa por mensagens, registra sua
@@ -90,7 +91,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
       </p>
       <SellerIdentityBlock identity={identity} />
 
-      <h2>2. Idade mínima: 18 anos</h2>
+            </Accordion>      <Accordion title="2. Idade mínima: 18 anos">
       <p>
         A Movah é somente para maiores de 18 anos. No cadastro pedimos sua data
         de nascimento (guardada de forma privada, sem aparecer no perfil) e a
@@ -98,7 +99,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         Contas de menores identificadas podem ser encerradas.
       </p>
 
-      <h2>3. Sua conta</h2>
+            </Accordion>      <Accordion title="3. Sua conta">
       <ul>
         <li>Use dados verdadeiros e mantenha sua senha em segredo. Você responde pelo que acontece na sua conta.</li>
         <li>Não crie conta se passando por outra pessoa, nem use a conta de outra pessoa.</li>
@@ -106,7 +107,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         <li>Você pode excluir sua conta a qualquer momento em Configurações (veja o item 9).</li>
       </ul>
 
-      <h2>4. Seu conteúdo</h2>
+            </Accordion>      <Accordion title="4. Seu conteúdo">
       <p>
         O conteúdo que você publica (fotos, vídeos, textos) continua sendo seu.
         Ao publicar, você autoriza a Movah a exibir, armazenar e transmitir esse
@@ -118,12 +119,12 @@ function Termos({ identity }: { identity: LegalIdentity }) {
       <p>
         Publicação comum no feed é <strong>temporária</strong>: fica visível por
         24 horas e depois é apagada automaticamente, junto com a mídia,
-        comentários e curtidas dela. Vídeo curto e publicação fixa no perfil
+        comentários e curtidas dela. Publicar no Movah Play e publicação fixa no perfil
         são recursos para pessoas autorizadas pela administração da Movah.
         Stories também duram 24 horas.
       </p>
 
-      <h2>5. Evolução e mensagens são privadas</h2>
+            </Accordion>      <Accordion title="5. Evolução e mensagens são privadas">
       <p>
         Sua linha de evolução (peso, medidas, notas e fotos) nasce privada:
         só você lê. Você pode compartilhar registro a registro com seguidores
@@ -137,7 +138,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         contas quando necessário.
       </p>
 
-      <h2>6. Regras de convivência</h2>
+            </Accordion>      <Accordion title="6. Regras de convivência">
       <p>
         Vale o que está nas <Link href="/regras">Regras da Comunidade</Link>:
         respeito, nada de assédio, ódio, golpe, spam, conteúdo ilegal ou
@@ -145,7 +146,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         conteúdo removido e a conta suspensa ou encerrada, conforme a gravidade.
       </p>
 
-      <h2>7. Programas, loja e Pix manual pelo WhatsApp</h2>
+            </Accordion>      <Accordion title="7. Programas, loja e Pix manual pelo WhatsApp">
       <ul>
         <li>Programas de treinamento e produtos da loja são vendidos só pela Movah, pelos preços exibidos no aplicativo.</li>
         <li>
@@ -204,14 +205,14 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         </li>
       </ul>
 
-      <h2>8. Suspensão e encerramento pela Movah</h2>
+            </Accordion>      <Accordion title="8. Suspensão e encerramento pela Movah">
       <p>
         Podemos suspender ou encerrar contas que quebrem estes termos ou as
         regras da comunidade, ou por exigência legal. Compras já pagas e não
         entregues são tratadas conforme o CDC (entrega ou devolução do valor).
       </p>
 
-      <h2>9. Excluir sua conta</h2>
+            </Accordion>      <Accordion title="9. Excluir sua conta">
       <p>
         Em Configurações você exclui sua conta de forma definitiva: perfil,
         publicações, evolução, dados de saúde, mensagens e mídias são apagados. Pedidos e
@@ -220,14 +221,14 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         vínculo com você. A exclusão é irreversível.
       </p>
 
-      <h2>10. Disponibilidade e mudanças</h2>
+            </Accordion>      <Accordion title="10. Disponibilidade e mudanças">
       <p>
         Trabalhamos para manter a Movah no ar, mas o serviço pode passar por
         manutenção ou falhas dos provedores. Se estes termos mudarem de forma
         relevante, publicamos a nova versão nesta página e pedimos novo aceite
         no aplicativo. Vale a lei brasileira; disputas de consumo podem ser
         levadas ao foro do seu domicílio, como manda o CDC.
-      </p>
+      </p>      </Accordion>
     </>
   );
 }
@@ -235,14 +236,14 @@ function Termos({ identity }: { identity: LegalIdentity }) {
 function Privacidade({ identity }: { identity: LegalIdentity }) {
   return (
     <>
-      <h2>Quem trata seus dados</h2>
+            <Accordion title="Quem trata seus dados">
       <p>A Movah é a controladora dos dados tratados no aplicativo:</p>
       <SellerIdentityBlock identity={identity} />
       <DpoBlock identity={identity} />
 
-      <h2>Quais dados coletamos e para quê</h2>
+            </Accordion>      <Accordion title="Quais dados coletamos e para quê">
       <ul>
-        <li><strong>Cadastro e conta:</strong> nome, nome de usuário, e-mail, data de nascimento (privada, só para confirmar maioridade) e aceite destes documentos. Base: execução do contrato e obrigação legal.</li>
+        <li><strong>Cadastro e conta:</strong> nome, nome de usuário, e-mail, data de nascimento (privada, para confirmar maioridade e, quando uma oferta é destinada a uma faixa de idade, para saber se ela é para você) e aceite destes documentos. Base: execução do contrato e obrigação legal.</li>
         <li><strong>Perfil e conteúdo:</strong> foto, bio, publicações, comentários, curtidas, seguidores e stories e publicações temporárias do feed (apagados após 24 horas). Base: execução do contrato.</li>
         <li>
           <strong>Evolução corporal (dado de saúde, sensível na LGPD):</strong>{" "}
@@ -265,6 +266,18 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
           manter o que já foi guardado). Você também pode apagar os dados de
           saúde sem excluir a conta, e a exportação dos seus dados inclui a Saúde.
         </li>
+        <li>
+          <strong>Ofertas oficiais da Movah:</strong> desafios, programas e
+          produtos da própria Movah podem aparecer em anúncios e banners
+          identificados como oficiais/patrocinados. Para mostrar ofertas mais
+          certas, usamos somente o sexo que você informar se quiser nas
+          configurações (pode deixar em branco ou apagar depois), a faixa de
+          idade da sua data de nascimento e os seus cliques nessas ofertas
+          dentro da Movah. Nunca usamos evolução, peso, medidas ou dados da
+          área Saúde para propaganda. Fechar um anúncio espaça aquele anúncio;
+          os avisos no aparelho continuam dependendo da permissão que você
+          der no aparelho.
+        </li>
         <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
         <li><strong>Compras:</strong> pedidos, itens, endereço de entrega (inclusive correções feitas por você enquanto o pedido aguarda Pix), código da solicitação, status do Pix manual e o aviso “já paguei”, quando você o envia. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
         <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
@@ -282,7 +295,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
       </ul>
       <p>Não vendemos seus dados pessoais e não usamos seus dados de saúde para propaganda.</p>
 
-      <h2>Com quem compartilhamos (operadores)</h2>
+            </Accordion>      <Accordion title="Com quem compartilhamos (operadores)">
       <ul>
         <li><strong>Supabase</strong> — banco de dados, login e armazenamento de mídias.</li>
         <li><strong>Vercel</strong> — hospedagem do aplicativo.</li>
@@ -296,7 +309,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         compartilhar dados quando a lei ou uma ordem judicial exigir.
       </p>
 
-      <h2>Por quanto tempo guardamos</h2>
+            </Accordion>      <Accordion title="Por quanto tempo guardamos">
       <ul>
         <li>Dados da conta e do conteúdo fixo: enquanto sua conta existir. Publicação temporária do feed e story são apagados automaticamente após 24 horas (conteúdo e mídia).</li>
         <li>Ao excluir a conta: perfil, conteúdo, evolução, dados de saúde, mensagens e mídias são apagados; pedidos/pagamentos ficam anonimizados pelo prazo de obrigação fiscal/contábil (em regra, 5 anos).</li>
@@ -307,7 +320,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         <li>Mensagem apagada só pra você sai da sua tela na hora; mensagem apagada pra todos vira um aviso de “mensagem apagada” na conversa, sem o conteúdo nem a mídia.</li>
       </ul>
 
-      <h2>Seus direitos (LGPD)</h2>
+            </Accordion>      <Accordion title="Seus direitos (LGPD)">
       <p>
         Você pode confirmar se tratamos seus dados, acessar, corrigir, pedir
         anonimização ou eliminação, pedir portabilidade, saber com quem
@@ -319,7 +332,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         Proteção de Dados).
       </p>
 
-      <h2>Segurança e idade mínima</h2>
+            </Accordion>      <Accordion title="Segurança e idade mínima">
       <p>
         Usamos controle de acesso por usuário no banco (cada um só lê o que
         pode), conexão criptografada e acesso administrativo restrito. Nenhum
@@ -328,7 +341,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         menores de forma intencional.
       </p>
 
-      <h2>Cookies e armazenamento no aparelho</h2>
+            </Accordion>      <Accordion title="Cookies e armazenamento no aparelho">
       <p>
         Guardamos no seu aparelho o necessário para manter você logado e suas
         preferências (por exemplo, sons de notificação). Não usamos rastreamento
@@ -336,11 +349,11 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         política será atualizada e o aceite pedido de novo.
       </p>
 
-      <h2>Mudanças nesta política</h2>
+            </Accordion>      <Accordion title="Mudanças nesta política">
       <p>
         Se algo relevante mudar, publicamos a nova versão aqui com a data e
         pedimos novo aceite no aplicativo.
-      </p>
+      </p>      </Accordion>
     </>
   );
 }
@@ -352,20 +365,20 @@ function Regras() {
         A Movah é uma comunidade de treino, saúde e bem-estar. Estas regras
         valem para publicações, comentários, stories, vídeos, mensagens e perfil.
       </p>
-      <h2>Respeito sempre</h2>
+            <Accordion title="Respeito sempre">
       <ul>
         <li>Sem assédio, ameaça, humilhação, discurso de ódio ou discriminação.</li>
         <li>Sem expor dados pessoais de outras pessoas (telefone, endereço, documentos) sem permissão.</li>
         <li>Sem se passar por outra pessoa, pela Movah ou por profissional de saúde que você não é.</li>
       </ul>
-      <h2>Saúde com responsabilidade</h2>
+            </Accordion>      <Accordion title="Saúde com responsabilidade">
       <ul>
         <li>Sem promessa milagrosa, antes/depois enganoso ou garantia de resultado.</li>
         <li>Sem incentivar transtorno alimentar, jejum perigoso, desafio arriscado ou uso de anabolizantes e substâncias ilícitas.</li>
         <li>Sem diagnosticar, prescrever ou vender tratamento. Compartilhar sua experiência é bem-vindo; orientação de saúde é com profissional habilitado.</li>
         <li>Propaganda de suplemento deve ser verdadeira e sem promessa de cura.</li>
       </ul>
-      <h2>Conteúdo proibido</h2>
+            </Accordion>      <Accordion title="Conteúdo proibido">
       <ul>
         <li>Qualquer conteúdo sexual envolvendo menores: tolerância zero, conta encerrada e denúncia às autoridades.</li>
         <li>Pornografia explícita. Foto de treino/evolução com roupa adequada é bem-vinda.</li>
@@ -373,7 +386,7 @@ function Regras() {
         <li>Spam, corrente, robô de engajamento e venda por fora se passando pela loja oficial. Na Movah, só a Movah vende.</li>
         <li>Conteúdo que viola direito autoral ou imagem de terceiros sem autorização.</li>
       </ul>
-      <h2>Denúncia e moderação</h2>
+            </Accordion>      <Accordion title="Denúncia e moderação">
       <p>
         Viu algo errado? Use o botão de denunciar na publicação, comentário,
         story ou perfil. A equipe avalia o conteúdo público denunciado e pode
@@ -382,7 +395,7 @@ function Regras() {
         suas mensagens privadas. Se sua conta for punida e você discordar,
         fale com a Movah pelo canal de contato dos{" "}
         <Link href="/termos">Termos de Uso</Link> para pedir revisão.
-      </p>
+      </p>      </Accordion>
     </>
   );
 }

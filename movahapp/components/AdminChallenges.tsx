@@ -3,6 +3,12 @@
 import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import AdminMoreActions from "@/components/AdminMoreActions";
+import { Accordion } from "@/components/Accordion";
+import {
+  AudienceFields, audienceFromRow, audienceLabel, audiencePayload,
+  EMPTY_AUDIENCE, useRelatedOptions, validateAudience,
+  type AudienceFormValue,
+} from "@/components/AudienceFields";
 import { Icon } from "@/components/icons";
 import { Empty, Loading, Modal } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
@@ -29,7 +35,7 @@ const STATUS_BADGE: Record<Challenge["status"], string> = {
 };
 const STATUS_HELP: Record<Challenge["status"], string> = {
   draft: "Só você vê. Dá para montar os dias com calma e publicar depois.",
-  published: "Aparece no carrossel do feed e na tela Desafios, para todo mundo.",
+  published: "Aparece no carrossel do feed, na tela Desafios e nos banners, para o público escolhido.",
   archived: "Sai da vitrine, mas quem já entrou continua com acesso.",
 };
 const ITEM_LABEL: Record<ChallengeItemType, string> = {
@@ -68,6 +74,10 @@ export default function AdminChallenges({
     title: "", subtitle: "", description: "", duration_days: "21",
     starts_on: "", ends_on: "", price: "0", max_participants: "", status: "draft",
   });
+  const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
+  const relatedOptions = useRelatedOptions(
+    editing ? { type: "challenge", id: editing.id } : null,
+  );
   const formRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
 
@@ -94,6 +104,7 @@ export default function AdminChallenges({
 
   function startEdit(challenge?: Challenge) {
     setEditing(challenge ?? null);
+    setAudience(audienceFromRow(challenge));
     setCover(null);
     setStep(1);
     setForm(challenge ? {
@@ -144,6 +155,12 @@ export default function AdminChallenges({
       onError("Dê um nome ao desafio para continuar (pelo menos 3 letras).");
       return;
     }
+    const audienceError = validateAudience(audience);
+    if (audienceError) {
+      setStep(2);
+      onError(audienceError);
+      return;
+    }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -158,6 +175,7 @@ export default function AdminChallenges({
         currency: "BRL",
         max_participants: form.max_participants ? Number(form.max_participants) : null,
         status,
+        ...audiencePayload(audience),
         published_at: status === "published" ? new Date().toISOString() : editing?.published_at ?? null,
         updated_at: new Date().toISOString(),
       };
@@ -246,6 +264,11 @@ export default function AdminChallenges({
         price_cents: challenge.price_cents,
         currency: challenge.currency,
         max_participants: challenge.max_participants,
+        audience_gender: challenge.audience_gender ?? "all",
+        audience_age_min: challenge.audience_age_min ?? null,
+        audience_age_max: challenge.audience_age_max ?? null,
+        related_type: challenge.related_type ?? null,
+        related_id: challenge.related_id ?? null,
         status: "draft",
         published_at: null,
         created_by: me.id,
@@ -314,12 +337,17 @@ export default function AdminChallenges({
     <div className="list">
       <section className="card panel admin-ux-wizard" ref={formRef}>
         <h2>{editing ? `Editar desafio — ${editing.title}` : "Novo desafio"}</h2>
-        <p className="muted small">
-          Cadastre em 3 passos. Publicado, o desafio aparece no carrossel logo abaixo dos
-          stories no feed e na tela Desafios. Preço zero é grátis (a pessoa entra direto);
-          com preço, a entrada é pelo Pix no WhatsApp e libera depois que você confirmar
-          em Pedidos e Pix.
-        </p>
+        <Accordion
+          title="Como funciona o cadastro"
+          summary="Cadastre em 3 passos; publicado, o desafio aparece no feed e na tela Desafios."
+        >
+          <p>
+            Cadastre em 3 passos. Publicado, o desafio aparece no carrossel
+            logo abaixo dos stories no feed e na tela Desafios. Preço zero é
+            grátis (a pessoa entra direto); com preço, a entrada é pelo Pix no
+            WhatsApp e libera depois que você confirmar em Pedidos e Pix.
+          </p>
+        </Accordion>
         <ol className="admin-ux-steps">
           {WIZARD_STEPS.map((label, index) => {
             const number = index + 1;
@@ -412,6 +440,12 @@ export default function AdminChallenges({
                   <span className="muted small">{STATUS_HELP[status]}</span>
                 </label>
               </div>
+              <AudienceFields
+                value={audience}
+                onChange={setAudience}
+                relatedOptions={relatedOptions}
+                itemLabel="este desafio"
+              />
             </>
           )}
 
@@ -446,6 +480,7 @@ export default function AdminChallenges({
                 <li>{form.starts_on || form.ends_on
                   ? `Datas: ${form.starts_on ? `começa em ${formatDay(form.starts_on)}` : "sem data de início"}${form.ends_on ? `, termina em ${formatDay(form.ends_on)}` : ""}.`
                   : "Datas: sem data marcada, pode entrar a qualquer momento."}</li>
+                <li>Público: {audienceLabel(audiencePayload(audience))}{audience.related ? ` · atrelado a ${relatedOptions.find((o) => `${o.type}:${o.id}` === audience.related)?.title ?? "outro item"}` : ""}.</li>
                 <li>Depois de salvar, monte os dias com videoaulas, receitas e tarefas no botão “Dias e conteúdo”.</li>
               </ul>
             </>
@@ -504,6 +539,7 @@ export default function AdminChallenges({
                   {challenge.price_cents === 0 ? "Grátis" : formatMoney(challenge.price_cents, challenge.currency)}
                   {" · "}{challenge.participants_count ?? 0} participando
                   {" · "}{challenge.days_count ?? 0} dias montados
+                  {" · público: "}{audienceLabel(challenge)}
                 </div>
               </div>
               <button className="btn secondary small" onClick={() => setContentChallenge(challenge)}>

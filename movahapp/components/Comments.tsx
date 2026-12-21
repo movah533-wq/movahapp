@@ -56,7 +56,7 @@ export function RichText({
 }
 
 /**
- * Comentários de uma publicação/vídeo curto.
+ * Comentários de uma publicação/vídeo do Movah Play.
  * - Abre com os mais recentes e pagina os antigos ("ver anteriores"),
  *   sem baixar tudo de uma vez.
  * - Comentar/excluir mexe só na lista local: nada de recarregar tudo.

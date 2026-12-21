@@ -96,7 +96,7 @@ export function CameraCapture({
   facingRef.current = facingMode;
   const mirrorCleanupRef = useRef<(() => void) | null>(null);
 
-  // O pai trocou o tipo de criação (Publicação/Story/Vídeo curto):
+  // O pai trocou o tipo de criação (Publicação/Story/Movah Play):
   // acompanha o modo sem remontar a câmera nem pedir permissão de novo.
   const initialModeRef = useRef(initialMode);
   useEffect(() => {

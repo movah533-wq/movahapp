@@ -9,6 +9,12 @@ import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
 import AdminMoreActions from "@/components/AdminMoreActions";
 import { AdminAdsAndLeads } from "@/components/AdminSales";
+import { Accordion } from "@/components/Accordion";
+import {
+  AudienceFields, audienceFromRow, audienceLabel, audiencePayload,
+  EMPTY_AUDIENCE, useRelatedOptions, validateAudience,
+  type AudienceFormValue,
+} from "@/components/AudienceFields";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
 import { logAdminAction } from "@/lib/admin";
@@ -1259,7 +1265,7 @@ function AdminOfficialPosts({
       return;
     }
     if (form.post_type === "reel" && files.some((file) => !file.type.startsWith("video/"))) {
-      onError("Vídeo curto oficial precisa ser um vídeo.");
+      onError("Vídeo oficial do Movah Play precisa ser um vídeo.");
       return;
     }
     if (form.promotion_starts_at && form.promotion_ends_at
@@ -1383,7 +1389,7 @@ function AdminOfficialPosts({
         <h2>{editing ? "Editar publicação oficial" : "Nova publicação oficial para todos"}</h2>
         <p className="muted">
           Durante o período ativo, ela entra no feed de todos os usuários, mesmo de quem não segue você.
-          Vídeos curtos oficiais também são priorizados na aba de vídeos. Use o CTA para divulgar um programa ou produto real.
+          Vídeos oficiais do Movah Play também são priorizados no Movah Play. Use o CTA para divulgar um programa ou produto real.
         </p>
         <form className="form" onSubmit={save}>
           <label className="admin-filter-select">
@@ -1394,7 +1400,7 @@ function AdminOfficialPosts({
               onChange={(event) => setForm({ ...form, post_type: event.target.value as "feed" | "reel" })}
             >
               <option value="feed">Foto / carrossel</option>
-              <option value="reel">Vídeo curto</option>
+              <option value="reel">Movah Play</option>
             </select>
           </label>
           <label>
@@ -1523,7 +1529,7 @@ function AdminOfficialPosts({
                   <span className="badge official-badge">{post.cta_program || post.cta_product ? "Patrocinado pela Movah" : "Oficial Movah"}</span>
                   <span className="badge">{statusLabels[status]}</span>
                   {post.is_pinned && <span className="badge">Fixada</span>}
-                  <span className="badge">{post.post_type === "reel" ? "Vídeo curto" : "Feed"}</span>
+                  <span className="badge">{post.post_type === "reel" ? "Movah Play" : "Feed"}</span>
                   <span className="muted small">Prioridade {post.promotion_priority} · {timeAgo(post.created_at)}</span>
                 </div>
                 <p className="caption">{post.caption || "Sem legenda."}</p>
@@ -1700,12 +1706,12 @@ function AdminContent({
   return (
     <div className="list">
       <section className="card panel">
-        <p className="muted">Publicações, vídeos curtos, stories e comentários recentes, com autor, edição e exclusão auditadas.</p>
+        <p className="muted">Publicações, vídeos do Movah Play, stories e comentários recentes, com autor, edição e exclusão auditadas.</p>
         <div className="form-row">
           <label className="admin-filter-select">Mostrar<select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
             <option value="all">Tudo</option>
             <option value="feed">Publicações do feed</option>
-            <option value="reel">Vídeos curtos</option>
+            <option value="reel">Movah Play</option>
             <option value="official">Oficiais</option>
             <option value="story">Stories</option>
             <option value="comment">Comentários</option>
@@ -1729,7 +1735,7 @@ function AdminContent({
                 <button className="username" style={{ background: "none", border: 0, color: "inherit", padding: 0 }} onClick={() => onOpenProfile(post.author_id)}>
                   @{post.author?.username ?? "usuario"}
                 </button>
-                <span className="badge">{post.post_type === "reel" ? "Vídeo curto" : "Publicação"}</span>
+                <span className="badge">{post.post_type === "reel" ? "Movah Play" : "Publicação"}</span>
                 {post.is_official && <span className="badge official-badge">Oficial Movah</span>}
                 <span className="muted small">{timeAgo(post.created_at)} · ♥ {post.likes_count ?? 0} · comentários {post.comments_count ?? 0}</span>
               </div>
@@ -2642,13 +2648,18 @@ function AdminOrders({
       {submenu === "lei" && (
       <section className="card panel">
         <h2>Identidade do vendedor e privacidade (lei)</h2>
-        <p className="muted">
-          Quem vende na Movah precisa estar identificado para o consumidor
-          (nome/razão social, documento, contato e endereço) e a LGPD pede um
-          canal do encarregado de dados (DPO). Preencha com os dados reais:
-          eles aparecem nos Termos de Uso, na Política de Privacidade e na loja.
-          Enquanto faltar algo, o dashboard mostra um alerta.
-        </p>
+        <Accordion
+          title="Por que preencher isto"
+          summary="Quem vende precisa estar identificado para o consumidor; estes dados aparecem nos Termos, na Privacidade e na loja."
+        >
+          <p>
+            Quem vende na Movah precisa estar identificado para o consumidor
+            (nome/razão social, documento, contato e endereço) e a LGPD pede um
+            canal do encarregado de dados (DPO). Preencha com os dados reais:
+            eles aparecem nos Termos de Uso, na Política de Privacidade e na loja.
+            Enquanto faltar algo, o dashboard mostra um alerta.
+          </p>
+        </Accordion>
         {missingLegalIdentityFields(legalIdentityFromSettings(settings)).length > 0 && (
           <div className="notice" style={{ marginBottom: "1rem" }} role="alert">
             Ainda falta: {missingLegalIdentityFields(legalIdentityFromSettings(settings)).join(", ")}.
@@ -2864,6 +2875,10 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
   const [form, setForm] = useState({
     title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft",
   });
+  const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
+  const relatedOptions = useRelatedOptions(
+    editing ? { type: "program", id: editing.id } : null,
+  );
   const [contentProgram, setContentProgram] = useState<TrainingProgram | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [step, setStep] = useState(0);
@@ -2877,6 +2892,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
 
   function startNewProgram() {
     setEditing(null);
+    setAudience({ ...EMPTY_AUDIENCE });
     setCover(null);
     setStep(0);
     setForm({ title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft" });
@@ -2885,6 +2901,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
 
   function startEdit(program?: TrainingProgram) {
     setEditing(program ?? null);
+    setAudience(audienceFromRow(program));
     setCover(null);
     setStep(0);
     setShowForm(Boolean(program));
@@ -2919,6 +2936,8 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
       return;
     }
     if (!form.title.trim()) { setStep(0); onError("Dê um título ao programa para continuar."); return; }
+    const audienceError = validateAudience(audience);
+    if (audienceError) { setStep(1); onError(audienceError); return; }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -2932,6 +2951,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         price_cents: Math.round(Number(form.price.replace(",", ".")) * 100),
         currency: "BRL",
         status: form.status,
+        ...audiencePayload(audience),
         published_at: form.status === "published" ? new Date().toISOString() : null,
       };
       let programId = editing?.id;
@@ -3022,6 +3042,11 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         duration_days: program.duration_days,
         price_cents: program.price_cents,
         currency: program.currency,
+        audience_gender: program.audience_gender ?? "all",
+        audience_age_min: program.audience_age_min ?? null,
+        audience_age_max: program.audience_age_max ?? null,
+        related_type: program.related_type ?? null,
+        related_id: program.related_id ?? null,
         status: "draft",
         published_at: null,
         slug: `${slugify(program.title) || "programa"}-${crypto.randomUUID().slice(0, 6)}`,
@@ -3118,6 +3143,12 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
               )}
               <label>Preço via Pix (R$ — deixe 0 para gratuito)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
               <p className="muted small">A pessoa vê: <strong>{adminUxPriceLabel(form.price)}</strong></p>
+              <AudienceFields
+                value={audience}
+                onChange={setAudience}
+                relatedOptions={relatedOptions}
+                itemLabel="este programa"
+              />
             </>
           )}
           {step === 2 && (
@@ -3125,7 +3156,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
               <label>Situação do programa
                 <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
                   <option value="draft">Rascunho — só você vê</option>
-                  <option value="published">Publicado — visível para todos</option>
+                  <option value="published">Publicado — visível na vitrine</option>
                   <option value="archived">Arquivado — fora do ar (quem comprou mantém o acesso)</option>
                 </select>
               </label>
@@ -3182,6 +3213,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
                 <AdminUxStatusBadge status={program.status} />{" "}
                 {program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}
                 {program.duration_days ? ` · ${program.duration_days} dias` : ""}
+                {` · público: ${audienceLabel(program)}`}
               </div>
             </div>
             <button className="btn secondary small" disabled={busy} onClick={() => setContentProgram(program)}>Aulas e módulos</button>
@@ -3774,6 +3806,10 @@ function AdminProducts({
   const [form, setForm] = useState({
     category_id: "", name: "", description: "", price: "0", compare_at: "", stock: "0", sku: "", status: "draft",
   });
+  const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
+  const relatedOptions = useRelatedOptions(
+    editing ? { type: "product", id: editing.id } : null,
+  );
   const [variantProduct, setVariantProduct] = useState<Product | null>(null);
   const [editingVariant, setEditingVariant] = useState<ProductVariant | null>(null);
   const [variant, setVariant] = useState({ name: "", price: "", stock: "0", sku: "", is_active: true });
@@ -3791,6 +3827,7 @@ function AdminProducts({
 
   function startNewProduct() {
     setEditing(null);
+    setAudience({ ...EMPTY_AUDIENCE });
     setImage(null);
     setStep(0);
     setForm({
@@ -3802,6 +3839,7 @@ function AdminProducts({
 
   function startEdit(product?: Product) {
     setEditing(product ?? null);
+    setAudience(audienceFromRow(product));
     setImage(null);
     setStep(0);
     setShowForm(Boolean(product));
@@ -3914,6 +3952,8 @@ function AdminProducts({
       return;
     }
     if (!form.name.trim()) { setStep(0); onError("Dê um nome ao produto para continuar."); return; }
+    const audienceError = validateAudience(audience);
+    if (audienceError) { setStep(1); onError(audienceError); return; }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -3927,6 +3967,7 @@ function AdminProducts({
         stock_quantity: Number(form.stock) || 0,
         sku: form.sku.trim() || null,
         status: form.status,
+        ...audiencePayload(audience),
       };
       let productId = editing?.id;
       if (editing) {
@@ -4019,6 +4060,11 @@ function AdminProducts({
         currency: product.currency,
         stock_quantity: product.stock_quantity,
         sku: null,
+        audience_gender: product.audience_gender ?? "all",
+        audience_age_min: product.audience_age_min ?? null,
+        audience_age_max: product.audience_age_max ?? null,
+        related_type: product.related_type ?? null,
+        related_id: product.related_id ?? null,
         status: "draft",
         slug: `${slugify(product.name) || "produto"}-${crypto.randomUUID().slice(0, 6)}`,
         created_by: me.id,
@@ -4261,6 +4307,12 @@ function AdminProducts({
                 {" "}· estoque {Number(form.stock) || 0}
               </p>
               {(Number(form.stock) || 0) === 0 && <p className="muted small">Com estoque zero, a pessoa vê o produto como esgotado.</p>}
+              <AudienceFields
+                value={audience}
+                onChange={setAudience}
+                relatedOptions={relatedOptions}
+                itemLabel="este produto"
+              />
             </>
           )}
           {step === 2 && (
@@ -4268,7 +4320,7 @@ function AdminProducts({
               <label>Situação na loja
                 <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
                   <option value="draft">Rascunho — só você vê</option>
-                  <option value="active">À venda — aparece na loja para todos</option>
+                  <option value="active">À venda — aparece na loja</option>
                   <option value="archived">Arquivado — fora da loja</option>
                 </select>
               </label>
@@ -4331,6 +4383,7 @@ function AdminProducts({
                 {product.category?.name ? ` · ${product.category.name}` : " · Sem categoria"}
                 {(product.variants?.length ?? 0) > 0 ? ` · ${product.variants?.length} variações` : ""}
                 {(product.images?.length ?? 0) > 0 ? ` · ${product.images?.length} fotos` : ""}
+                {` · público: ${audienceLabel(product)}`}
               </div>
             </div>
             <button className="btn secondary small" disabled={busy} onClick={() => startEdit(product)}>Editar</button>

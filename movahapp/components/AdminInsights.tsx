@@ -245,7 +245,7 @@ export function AdminDashboard({
       <section className="admin-kpi-grid" aria-label="Indicadores principais">
         <Kpi label="Usuários" value={kpis.users_total} hint={`+${kpis.users_new_today} hoje · +${kpis.users_new_7d} em 7 dias · +${kpis.users_new_30d} em 30 dias`} />
         <Kpi label="Suspensos" value={kpis.users_suspended} />
-        <Kpi label="Publicações" value={kpis.posts_total} hint={`${kpis.reels_total} vídeos curtos`} />
+        <Kpi label="Publicações" value={kpis.posts_total} hint={`${kpis.reels_total} vídeos no Movah Play`} />
         <Kpi label="Stories ativos" value={kpis.stories_active} hint={`${kpis.comments_total} comentários no total`} />
         <Kpi label="Programas" value={kpis.programs_published} hint={`${kpis.programs_total} cadastrados · ${kpis.enrollments_active} matrículas ativas`} />
         <Kpi label="Produtos ativos" value={kpis.products_active} hint={`${kpis.products_total} cadastrados`} />
@@ -358,7 +358,7 @@ Funil detalhado indisponível no momento. Os outros números do painel continuam
             {data.rankings.top_content.map((item) => (
               <button key={item.id} type="button" className="admin-rank-row" onClick={() => onNavigate("content")}>
                 <span className="grow">
-                  <strong>{item.post_type === "reel" ? "Vídeo curto" : "Publicação"} · @{item.author_username ?? "usuario"}</strong>
+                  <strong>{item.post_type === "reel" ? "Movah Play" : "Publicação"} · @{item.author_username ?? "usuario"}</strong>
                   <small>{item.caption || "Sem legenda"}</small>
                 </span>
                 <span className="badge">{item.interactions} interações</span>
@@ -755,7 +755,7 @@ export function AdminUserDirectory({
         ...detail.recent_posts.map((post) => ({
           id: `post-${post.id}`,
           at: post.created_at,
-          title: post.post_type === "reel" ? "Vídeo curto publicado" : "Publicação criada",
+          title: post.post_type === "reel" ? "Vídeo do Movah Play publicado" : "Publicação criada",
           detail: post.caption || "Sem legenda",
         })),
         ...detail.recent_comments.map((comment) => ({
@@ -979,7 +979,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                       <span className="badge official-badge">
                         {user.role === "admin"
                           ? "Admin · publica tudo"
-                          : `Autorizado${user.can_publish_reels ? " · vídeo curto" : ""}${user.can_publish_permanent ? " · post fixo" : ""}`}
+                          : `Autorizado${user.can_publish_reels ? " · Movah Play" : ""}${user.can_publish_permanent ? " · post fixo" : ""}`}
                       </span>
                     )}
                   </td>
@@ -1100,7 +1100,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
             <section className="card panel" aria-label="Permissões de publicação">
               <h3>Permissões de publicação</h3>
               <p className="muted small">
-                Sem permissão, a pessoa publica no feed só como temporário (24 horas) e não publica vídeo curto.
+                Sem permissão, a pessoa publica no feed só como temporário (24 horas) e não publica no Movah Play.
                 Quem ganha permissão é avisado por notificação. Fica registrado quem concedeu ou retirou.
               </p>
               {detail.profile.role === "admin" ? (
@@ -1114,7 +1114,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                     aria-pressed={Boolean(detail.profile.can_publish_reels)}
                     onClick={() => void togglePublishPermission(detail.profile, "can_publish_reels")}
                   >
-                    {detail.profile.can_publish_reels ? "✓ Vídeo curto liberado" : "Liberar vídeo curto"}
+                    {detail.profile.can_publish_reels ? "✓ Movah Play liberado" : "Liberar Movah Play"}
                   </button>
                   <button
                     type="button"
@@ -1192,7 +1192,7 @@ Alguns campos comerciais estão indisponíveis no momento e aparecem como “—
                 {detail.recent_posts.length === 0 && <p className="muted small">Nenhuma publicação.</p>}
                 {detail.recent_posts.map((post) => (
                   <div className="admin-detail-row" key={post.id}>
-                    <strong>{post.post_type === "reel" ? "Vídeo curto" : "Post"}{post.is_official ? " oficial" : ""}</strong>
+                    <strong>{post.post_type === "reel" ? "Movah Play" : "Post"}{post.is_official ? " oficial" : ""}</strong>
                     <span>{post.caption || "Sem legenda"}</span>
                     <small>{post.likes_count} curtidas · {post.comments_count} comentários · {post.shares_count} compartilhamentos · {timeAgo(post.created_at)}</small>
                   </div>

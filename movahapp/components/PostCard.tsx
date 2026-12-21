@@ -222,7 +222,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           </button>
           <div className="muted small">
             {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
-            {post.post_type === "reel" ? " · Vídeo curto" : ""}
+            {post.post_type === "reel" ? " · Movah Play" : ""}
             {temporaryPostLabel(post) ? <> · <Icon name="timer" size={13} /> {temporaryPostLabel(post)}</> : ""}
           </div>
           {post.is_official && (
@@ -253,9 +253,9 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
 
       {media && post.post_type === "reel" && onOpenReel ? (
         <div className="media-box reel-thumb-box">
-          <button type="button" className="reel-thumb" onClick={() => onOpenReel(post)} aria-label="Abrir vídeo curto">
+          <button type="button" className="reel-thumb" onClick={() => onOpenReel(post)} aria-label="Abrir no Movah Play">
             {media.url ? <RenewVideo media={media} muted preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
-            <span className="reel-thumb-badge"><Icon name="reels" size={15} /> Vídeo curto</span>
+            <span className="reel-thumb-badge"><Icon name="reels" size={15} /> Movah Play</span>
             <span className="reel-thumb-play"><Icon name="play" size={34} /></span>
           </button>
         </div>
