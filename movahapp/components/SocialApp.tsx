@@ -1939,6 +1939,8 @@ function CreateView({
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const deviceRef = useRef<HTMLInputElement | null>(null);
   const appendRef = useRef(false);
+  const detailsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [visibleViewport, setVisibleViewport] = useState<{ height: number; offsetTop: number } | null>(null);
 
   const maxFiles = mode === "feed" ? 10 : 1;
   const maxSizeMb = mode === "story" ? 100 : 200;
@@ -1957,6 +1959,46 @@ function CreateView({
       inputs.forEach((input) => input.removeEventListener("cancel", onCancel));
     };
   }, []);
+
+  const scrollCreateFieldIntoView = useCallback((field: HTMLElement) => {
+    const container = detailsScrollRef.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    const fieldRect = field.getBoundingClientRect();
+    const centeredTop = container.scrollTop
+      + fieldRect.top
+      - containerRect.top
+      - Math.max(12, (container.clientHeight - fieldRect.height) / 2);
+    container.scrollTo({ top: Math.max(0, centeredTop), behavior: "smooth" });
+  }, []);
+
+  // No celular, o teclado nem sempre encolhe o 100dvh do overlay fixo.
+  // Acompanhar o visualViewport mantém cabeçalho, campo focado e botão
+  // Publicar dentro da área realmente visível, acima do teclado.
+  useEffect(() => {
+    if (step !== "details") return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const update = () => {
+      setVisibleViewport({ height: viewport.height, offsetTop: viewport.offsetTop });
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && detailsScrollRef.current?.contains(active)) {
+          scrollCreateFieldIntoView(active);
+        }
+      });
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, [scrollCreateFieldIntoView, step]);
 
   function changeMode(nextMode: "feed" | "reel" | "story") {
     if (lockMode) return;
@@ -2131,14 +2173,27 @@ function CreateView({
           />
         )
       ) : (
-        <form className="create-details" onSubmit={submit}>
+        <form
+          className="create-details"
+          onSubmit={submit}
+          style={visibleViewport ? {
+            height: `${visibleViewport.height}px`,
+            transform: visibleViewport.offsetTop ? `translateY(${visibleViewport.offsetTop}px)` : undefined,
+          } : undefined}
+          onFocus={(event) => {
+            const field = event.target;
+            if (!(field instanceof HTMLTextAreaElement) && !(field instanceof HTMLInputElement)) return;
+            window.setTimeout(() => scrollCreateFieldIntoView(field), 80);
+            window.setTimeout(() => scrollCreateFieldIntoView(field), 360);
+          }}
+        >
           <header className="create-details-head">
             <button
               type="button"
               className="camera-glass-btn"
               aria-label="Voltar para a câmera"
               disabled={busy}
-              onClick={() => { setFiles([]); setStep("capture"); }}
+              onClick={() => { setVisibleViewport(null); setFiles([]); setStep("capture"); }}
             >
 <Icon name="back" />
             </button>
@@ -2148,7 +2203,7 @@ function CreateView({
             </button>
           </header>
 
-          <div className="create-details-scroll">
+          <div className="create-details-scroll" ref={detailsScrollRef}>
             <div className="create-preview-main">
               {previews[0] && (previews[0].file.type.startsWith("video/")
                 ? <video src={previews[0].url} controls playsInline preload="metadata" />
