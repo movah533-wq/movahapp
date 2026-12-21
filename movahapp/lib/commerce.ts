@@ -1,4 +1,23 @@
 import { formatMoney, getSupabase } from "@/lib/supabase";
+import {
+  PLATFORM_SETTINGS_COLUMNS,
+  PLATFORM_SETTINGS_COLUMNS_LEGACY,
+} from "@/lib/legal";
+
+/**
+ * Colunas que o comprador pode ler. admin_notes (nota interna) e
+ * raw_event (evento bruto) ficam fora: o banco também bloqueia
+ * essas colunas para o cliente (privilégio por coluna).
+ */
+export const ORDER_BUYER_COLUMNS =
+  "id,user_id,status,fulfillment_status,tracking_code,subtotal_cents,shipping_cents," +
+  "discount_cents,total_cents,currency,shipping_address,request_code,purchase_channel," +
+  "expires_at,confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason," +
+  "stock_decremented_at,created_at,updated_at";
+export const PAYMENT_BUYER_COLUMNS =
+  "id,user_id,order_id,program_id,provider,provider_payment_id,payment_method," +
+  "pix_expires_at,status,amount_cents,currency,request_code,purchase_channel," +
+  "confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason,created_at,updated_at";
 import type {
   Order,
   Payment,
@@ -15,14 +34,18 @@ function throwIfError(error: { message: string } | null) {
 
 /** Configuração pública de vendas. Retorna null se a migration ainda não foi aplicada. */
 export async function loadPlatformSettings(): Promise<PlatformSettings | null> {
-  const { data, error } = await getSupabase()
+  const query = (columns: string) => getSupabase()
     .from("platform_settings")
-    .select("id,sales_whatsapp_number,sales_whatsapp_display_name,pix_instructions,sales_whatsapp_enabled,created_at,updated_at")
+    .select(columns)
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
-  if (error) return null;
-  return (data as PlatformSettings | null) ?? null;
+  const { data, error } = await query(PLATFORM_SETTINGS_COLUMNS);
+  if (!error) return (data as PlatformSettings | null) ?? null;
+  // Banco ainda sem as colunas de identidade legal: lê o formato antigo.
+  const legacy = await query(PLATFORM_SETTINGS_COLUMNS_LEGACY);
+  if (legacy.error) return null;
+  return (legacy.data as PlatformSettings | null) ?? null;
 }
 
 export function isWhatsappSalesActive(settings: PlatformSettings | null): boolean {
@@ -138,13 +161,13 @@ export async function loadMyPurchases(meId: string): Promise<MyPurchases> {
   const [paymentResult, orderResult] = await Promise.all([
     supabase
       .from("payments")
-      .select("*")
+      .select(PAYMENT_BUYER_COLUMNS)
       .eq("user_id", meId)
       .order("created_at", { ascending: false })
       .limit(100),
     supabase
       .from("orders")
-      .select("*")
+      .select(ORDER_BUYER_COLUMNS)
       .eq("user_id", meId)
       .order("created_at", { ascending: false })
       .limit(100),
@@ -152,8 +175,8 @@ export async function loadMyPurchases(meId: string): Promise<MyPurchases> {
   throwIfError(paymentResult.error);
   throwIfError(orderResult.error);
 
-  const payments = (paymentResult.data ?? []) as Payment[];
-  const orders = (orderResult.data ?? []) as Order[];
+  const payments = (paymentResult.data ?? []) as unknown as Payment[];
+  const orders = (orderResult.data ?? []) as unknown as Order[];
   const programIds = [...new Set(payments.map((p) => p.program_id).filter(Boolean) as string[])];
 
   const [itemsResult, programsResult] = await Promise.all([

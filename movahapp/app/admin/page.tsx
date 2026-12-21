@@ -5,6 +5,7 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AdminPanel, { type AdminSection } from "@/components/AdminPanel";
+import ConsentGate from "@/components/ConsentGate";
 import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
@@ -289,6 +290,7 @@ export default function AdminPage() {
   }
 
   return (
+    <ConsentGate me={me}>
     <div className="admin-shell">
       <aside className="admin-sidebar" aria-label="Navegação administrativa">
         <div className="admin-brand">
@@ -455,5 +457,6 @@ export default function AdminPage() {
         />
       </main>
     </div>
+    </ConsentGate>
   );
 }

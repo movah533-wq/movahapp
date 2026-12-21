@@ -261,7 +261,8 @@ export interface Order {
   status: OrderStatus;
   fulfillment_status: FulfillmentStatus;
   tracking_code: string | null;
-  admin_notes: string | null;
+  /** Nota interna da Movah: só vem nas RPCs do Admin, nunca para o comprador. */
+  admin_notes?: string | null;
   subtotal_cents: number;
   shipping_cents: number;
   discount_cents: number;
@@ -317,6 +318,8 @@ export interface Payment {
   cancellation_reason: string | null;
   created_at: string;
   updated_at: string;
+  /** Evento bruto interno: só vem nas RPCs do Admin, nunca para o comprador. */
+  raw_event?: Record<string, unknown>;
   buyer?: Profile | null;
   program?: Pick<TrainingProgram, "id" | "title"> | null;
 }
@@ -365,7 +368,29 @@ export interface PlatformSettings {
   sales_whatsapp_display_name: string;
   pix_instructions: string | null;
   sales_whatsapp_enabled: boolean;
-  updated_by: string | null;
+  updated_by?: string | null;
+  /** Identidade do vendedor e encarregado (DPO), configurados no Admin. */
+  seller_legal_name?: string | null;
+  seller_document?: string | null;
+  seller_contact_email?: string | null;
+  seller_contact_phone?: string | null;
+  seller_address?: string | null;
+  dpo_name?: string | null;
+  dpo_contact_email?: string | null;
+  legal_identity_updated_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Aceite de termos/privacidade e declaração de maioridade do próprio usuário. */
+export interface UserLegalConsent {
+  user_id: string;
+  terms_version: string;
+  terms_accepted_at: string;
+  privacy_version: string;
+  privacy_accepted_at: string;
+  birth_date: string | null;
+  adult_declared_at: string | null;
   created_at: string;
   updated_at: string;
 }

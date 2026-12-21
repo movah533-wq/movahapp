@@ -380,6 +380,34 @@ Segurança do fluxo:
   do Storage são limpos; pedidos/pagamentos/programas/produtos/auditoria comerciais
   são preservados anonimizados quando existirem.
 
+### Privacidade, direitos e lei (Lote 1 — 2026-12-20)
+
+Migration `20261226000000_movah_privacidade_direitos.sql` (também em
+`~/workspace/movah-privacidade-direitos.sql` para projeto já existente):
+
+- Evolução privada sem bypass: admin/moderador não lê registro privado de
+  outra pessoa, nem a foto no Storage; denúncia não abre evolução privada.
+- `orders.admin_notes` e `payments.raw_event` bloqueados para o cliente por
+  privilégio de coluna no banco; admin lê por RPCs `admin_list_orders` /
+  `admin_list_payments` e edita notas como antes.
+- Páginas `/termos`, `/privacidade` e `/regras`, linkadas no cadastro, login
+  e Configurações. Identidade do vendedor (nome/razão, documento, contato,
+  endereço) e contato do encarregado/DPO são campos do Admin em
+  **Pedidos e Pix**, exibidos nas páginas e na loja quando preenchidos, com
+  alerta no dashboard enquanto faltarem. Nenhum CNPJ/endereço é inventado.
+- Aceite registrado em `user_legal_consents` (versão + data/hora): cadastro
+  por e-mail grava junto com o perfil; Google e usuários antigos confirmam
+  na tela de primeiro acesso. Idade mínima de 18 anos com data de nascimento
+  privada (nunca no perfil público); menor não conclui o cadastro.
+- Exclusão da própria conta em Configurações (digitar username + senha para
+  quem tem senha), via rota server-side com `service_role`; sem a chave, erro
+  claro sem fingir exclusão. Admin excluir quem comprou anonimiza
+  pedidos/pagamentos em vez de falhar.
+- Exportação de dados completa em Configurações (perfil, conteúdo, curtidas,
+  salvos, seguidores, bloqueios, evolução, matrículas, pedidos, pagamentos,
+  notificações e mensagens das próprias conversas), declarando no arquivo o
+  que ficou de fora e registrando erros por seção.
+
 ## Testes executados nesta entrega
 
 Sem credenciais do Supabase, foram executados:

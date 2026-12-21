@@ -8,7 +8,14 @@ import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
 import { logAdminAction } from "@/lib/admin";
-import { isWhatsappSalesActive, purchaseStatusLabel } from "@/lib/commerce";
+import {
+  ORDER_BUYER_COLUMNS,
+  PAYMENT_BUYER_COLUMNS,
+  isWhatsappSalesActive,
+  loadPlatformSettings,
+  purchaseStatusLabel,
+} from "@/lib/commerce";
+import { legalIdentityFromSettings, missingLegalIdentityFields } from "@/lib/legal";
 import type {
   CommentRow,
   FulfillmentStatus,
@@ -134,15 +141,22 @@ export default function AdminPanel({
         supabase.from("stories").select("*").order("created_at", { ascending: false }).limit(100),
         supabase.from("comments").select("*").order("created_at", { ascending: false }).limit(100),
         isAdmin
-          ? supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(300)
+          ? supabase.rpc("admin_list_orders", { p_limit: 300 }).then(async (rpc) => {
+              if (!rpc.error) return rpc;
+              // Banco ainda sem a RPC: colunas explícitas (sem notas internas).
+              return supabase.from("orders").select(ORDER_BUYER_COLUMNS)
+                .order("created_at", { ascending: false }).limit(300);
+            })
           : Promise.resolve({ data: [], error: null }),
         isAdmin
-          ? supabase.from("payments").select("*").order("created_at", { ascending: false }).limit(300)
+          ? supabase.rpc("admin_list_payments", { p_limit: 300 }).then(async (rpc) => {
+              if (!rpc.error) return rpc;
+              return supabase.from("payments").select(PAYMENT_BUYER_COLUMNS)
+                .order("created_at", { ascending: false }).limit(300);
+            })
           : Promise.resolve({ data: [], error: null }),
         isAdmin
-          ? supabase.from("platform_settings")
-            .select("id,sales_whatsapp_number,sales_whatsapp_display_name,pix_instructions,sales_whatsapp_enabled,created_at,updated_at")
-            .order("created_at").limit(1).maybeSingle()
+          ? loadPlatformSettings().then((data) => ({ data, error: null }))
           : Promise.resolve({ data: null, error: null }),
       ]);
 
@@ -428,6 +442,17 @@ export default function AdminPanel({
     <div className="list admin-panel-content">
       {loading && tab !== "dashboard" && tab !== "users" && tab !== "audit" && (
         <Loading text="Carregando área administrativa..." />
+      )}
+
+      {isAdmin && tab === "dashboard" && !loading && missingLegalIdentityFields(legalIdentityFromSettings(salesSettings)).length > 0 && (
+        <div className="notice" role="alert">
+          <strong>Identidade do vendedor incompleta (lei):</strong>{" "}
+          falta preencher {missingLegalIdentityFields(legalIdentityFromSettings(salesSettings)).join(", ")}.
+          Esses dados aparecem nos Termos, na Privacidade e na loja.{" "}
+          <button type="button" className="btn small" style={{ marginLeft: ".5rem" }} onClick={() => setTab("orders")}>
+            Preencher em Pedidos e Pix
+          </button>
+        </div>
       )}
 
       {isAdmin && tab === "dashboard" && (isMobile ? (
@@ -1576,6 +1601,15 @@ function AdminOrders({
     instructions: settings?.pix_instructions ?? "",
     enabled: settings?.sales_whatsapp_enabled ?? false,
   });
+  const [legalForm, setLegalForm] = useState({
+    sellerLegalName: settings?.seller_legal_name ?? "",
+    sellerDocument: settings?.seller_document ?? "",
+    sellerContactEmail: settings?.seller_contact_email ?? "",
+    sellerContactPhone: settings?.seller_contact_phone ?? "",
+    sellerAddress: settings?.seller_address ?? "",
+    dpoName: settings?.dpo_name ?? "",
+    dpoContactEmail: settings?.dpo_contact_email ?? "",
+  });
   const [fulfillment, setFulfillment] = useState({
     status: "not_started" as FulfillmentStatus,
     tracking_code: "",
@@ -1643,6 +1677,29 @@ function AdminOrders({
           ? "Vendas pelo WhatsApp ativadas. Comprar pelo WhatsApp já aparece para programas e loja."
           : "Configuração salva. Vendas pelo WhatsApp desativadas.",
       );
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveLegalIdentity(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("update_platform_legal_identity", {
+        next_seller_legal_name: legalForm.sellerLegalName,
+        next_seller_document: legalForm.sellerDocument,
+        next_seller_contact_email: legalForm.sellerContactEmail,
+        next_seller_contact_phone: legalForm.sellerContactPhone,
+        next_seller_address: legalForm.sellerAddress,
+        next_dpo_name: legalForm.dpoName,
+        next_dpo_contact_email: legalForm.dpoContactEmail,
+      });
+      if (error) throw error;
+      onNotice("Identidade do vendedor salva. Ela já aparece nos Termos, na Privacidade e na loja.");
       await reload();
     } catch (err) {
       onError(errorMessage(err));
@@ -2023,6 +2080,73 @@ function AdminOrders({
             <span className={`badge ${isWhatsappSalesActive(settings) ? "green" : ""}`}>
               {isWhatsappSalesActive(settings) ? "Vendas ativadas" : "Vendas não ativadas"}
             </span>
+          </div>
+        </form>
+      </section>
+
+      <section className="card panel">
+        <h2>Identidade do vendedor e privacidade (lei)</h2>
+        <p className="muted">
+          Quem vende na Movah precisa estar identificado para o consumidor
+          (nome/razão social, documento, contato e endereço) e a LGPD pede um
+          canal do encarregado de dados (DPO). Preencha com os dados reais:
+          eles aparecem nos Termos de Uso, na Política de Privacidade e na loja.
+          Enquanto faltar algo, o dashboard mostra um alerta.
+        </p>
+        {missingLegalIdentityFields(legalIdentityFromSettings(settings)).length > 0 && (
+          <div className="notice" style={{ marginBottom: "1rem" }} role="alert">
+            Ainda falta: {missingLegalIdentityFields(legalIdentityFromSettings(settings)).join(", ")}.
+          </div>
+        )}
+        <form className="form" onSubmit={saveLegalIdentity}>
+          <div className="form-row">
+            <label>Nome / razão social do vendedor
+              <input value={legalForm.sellerLegalName} maxLength={160}
+                onChange={(e) => setLegalForm({ ...legalForm, sellerLegalName: e.target.value })}
+                placeholder="Ex.: Seu nome completo ou razão social" />
+            </label>
+            <label>Documento (CPF ou CNPJ)
+              <input value={legalForm.sellerDocument} maxLength={40}
+                onChange={(e) => setLegalForm({ ...legalForm, sellerDocument: e.target.value })}
+                placeholder="Ex.: 00.000.000/0001-00" />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>E-mail de contato do vendedor
+              <input type="email" value={legalForm.sellerContactEmail} maxLength={160}
+                onChange={(e) => setLegalForm({ ...legalForm, sellerContactEmail: e.target.value })}
+                placeholder="contato@exemplo.com.br" />
+            </label>
+            <label>Telefone / WhatsApp de contato
+              <input value={legalForm.sellerContactPhone} maxLength={40}
+                onChange={(e) => setLegalForm({ ...legalForm, sellerContactPhone: e.target.value })}
+                placeholder="Ex.: (11) 99999-9999" />
+            </label>
+          </div>
+          <label>Endereço do vendedor
+            <input value={legalForm.sellerAddress} maxLength={300}
+              onChange={(e) => setLegalForm({ ...legalForm, sellerAddress: e.target.value })}
+              placeholder="Rua, número, bairro, cidade/UF, CEP" />
+          </label>
+          <div className="form-row">
+            <label>Nome do encarregado de dados (DPO)
+              <input value={legalForm.dpoName} maxLength={160}
+                onChange={(e) => setLegalForm({ ...legalForm, dpoName: e.target.value })}
+                placeholder="Pode ser você mesmo" />
+            </label>
+            <label>E-mail do encarregado (DPO)
+              <input type="email" value={legalForm.dpoContactEmail} maxLength={160}
+                onChange={(e) => setLegalForm({ ...legalForm, dpoContactEmail: e.target.value })}
+                placeholder="privacidade@exemplo.com.br" />
+            </label>
+          </div>
+          <div className="row">
+            <button className="btn" disabled={busy}>
+              {busy ? "Salvando..." : "Salvar identidade do vendedor"}
+            </button>
+            {settings?.legal_identity_updated_at && (
+              <span className="muted small">Atualizado em {formatDate(settings.legal_identity_updated_at)}</span>
+            )}
           </div>
         </form>
       </section>

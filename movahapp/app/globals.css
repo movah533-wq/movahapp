@@ -4017,3 +4017,18 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
   .admin-mobile-stat strong.money { font-size: 1.25rem; }
   .admin-shell .btn { padding-inline: .85rem; }
 }
+
+/* Documentos legais (/termos, /privacidade, /regras) */
+.legal-wrap { min-height: 100vh; display: grid; justify-items: center; padding: 1.2rem; }
+.legal-card { width: min(820px, 100%); padding: clamp(1.2rem, 4vw, 2.4rem); }
+.legal-card h1 { margin: .6rem 0 .2rem; }
+.legal-nav { display: flex; flex-wrap: wrap; gap: .6rem 1.1rem; margin: 1rem 0 1.4rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.legal-nav a { font-weight: 600; }
+.legal-nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 4px; }
+.legal-body { display: grid; gap: .8rem; line-height: 1.65; }
+.legal-body h2 { margin: 1.1rem 0 0; font-size: 1.15rem; }
+.legal-body p, .legal-body ul { margin: 0; }
+.legal-body ul { padding-left: 1.25rem; display: grid; gap: .45rem; }
+.legal-identity { list-style: none; padding: 0; display: grid; gap: .35rem; }
+.legal-links { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.consent-card { width: min(560px, 100%); }

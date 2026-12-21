@@ -1,6 +1,10 @@
 "use client";
 
 import MovahLogo from "@/components/MovahLogo";
+import ConsentGate from "@/components/ConsentGate";
+import { SellerIdentityBlock } from "@/components/LegalDocument";
+import { buildMyDataExport } from "@/lib/exportData";
+import { legalIdentityFromSettings } from "@/lib/legal";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
@@ -35,6 +39,7 @@ import {
 } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
 import {
+  PAYMENT_BUYER_COLUMNS,
   createProgramWhatsappRequest,
   createShopWhatsappOrder,
   isWhatsappSalesActive,
@@ -422,6 +427,7 @@ export default function SocialApp() {
   );
 
   return (
+    <ConsentGate me={me}>
     <div className="shell">
       <aside className="sidebar">
         <MovahLogo className="brand-logo" />
@@ -660,6 +666,7 @@ export default function SocialApp() {
         />
       )}
     </div>
+    </ConsentGate>
   );
 }
 
@@ -1659,7 +1666,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     async function loadSales() {
       const [salesSettings, pendingResult] = await Promise.all([
         loadPlatformSettings(),
-        getSupabase().from("payments").select("*")
+        getSupabase().from("payments").select(PAYMENT_BUYER_COLUMNS)
           .eq("user_id", me.id)
           .eq("program_id", program.id)
           .eq("provider", "manual_whatsapp")
@@ -1867,6 +1874,14 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
 }
 
 function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { me: Profile; initialProductId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void; onCartChanged: () => Promise<void> }) {
+  const [shopSettings, setShopSettings] = useState<PlatformSettings | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void loadPlatformSettings().then((settings) => {
+      if (!cancelled) setShopSettings(settings);
+    });
+    return () => { cancelled = true; };
+  }, []);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [category, setCategory] = useState("all");
@@ -1959,6 +1974,11 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
       <section className="card panel">
         <h1>Loja Movah</h1>
         <p className="muted">Suplementos, roupas de academia e acessórios vendidos somente pela Movah. Finalização pelo WhatsApp com Pix manual e confirmação pela Movah.</p>
+        <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} showPendingNotice={false} />
+        <p className="muted small legal-links">
+          <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>
+          <a href="/privacidade" target="_blank" rel="noreferrer">Privacidade</a>
+        </p>
         <div className="form-row">
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar produto" />
           <select value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -3340,23 +3360,7 @@ function SettingsView({
   async function exportData() {
     setBusy(true);
     try {
-      const supabase = getSupabase();
-      const [posts, evolution, enrollments, orders, cart] = await Promise.all([
-        supabase.from("posts").select("*").eq("author_id", me.id),
-        supabase.from("evolution_entries").select("*").eq("user_id", me.id),
-        supabase.from("program_enrollments").select("*").eq("user_id", me.id),
-        supabase.from("orders").select("*").eq("user_id", me.id),
-        supabase.from("cart_items").select("*").eq("user_id", me.id),
-      ]);
-      const payload = {
-        exported_at: new Date().toISOString(),
-        profile: me,
-        posts: posts.data ?? [],
-        evolution_entries: evolution.data ?? [],
-        program_enrollments: enrollments.data ?? [],
-        orders: orders.data ?? [],
-        cart_items: cart.data ?? [],
-      };
+      const { payload, errorCount } = await buildMyDataExport(me);
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -3364,10 +3368,69 @@ function SettingsView({
       link.download = `movah-meus-dados-${me.username}.json`;
       link.click();
       URL.revokeObjectURL(url);
-      onNotice("Arquivo com seus dados gerado.");
+      if (errorCount > 0) {
+        onError(`Arquivo gerado, mas ${errorCount} seção(ões) falharam e estão registradas em "erros" dentro do arquivo. Tente de novo em instantes.`);
+      } else {
+        onNotice("Arquivo com seus dados gerado.");
+      }
     } catch (err) {
       onError(errorMessage(err));
     } finally {
+      setBusy(false);
+    }
+  }
+
+  const settingsRouter = useRouter();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteUsername, setDeleteUsername] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteUnderstood, setDeleteUnderstood] = useState(false);
+  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSupabase().auth.getUser().then(({ data }) => {
+      if (cancelled) return;
+      setHasPassword((data.user?.identities ?? []).some((i) => i.provider === "email"));
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function deleteAccount(event: FormEvent) {
+    event.preventDefault();
+    if (deleteUsername.trim().replace(/^@/, "") !== me.username) {
+      onError("Digite exatamente o seu nome de usuário para confirmar a exclusão.");
+      return;
+    }
+    if (!deleteUnderstood) {
+      onError("Confirme que você entendeu que a exclusão é definitiva.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sessão expirada. Entre de novo para excluir a conta.");
+      const response = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          confirmationUsername: deleteUsername.trim(),
+          password: deletePassword,
+        }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        warnings?: string[];
+      };
+      if (!response.ok) {
+        throw new Error(result.error || "Não foi possível excluir sua conta. Nada foi excluído.");
+      }
+      await supabase.auth.signOut().catch(() => undefined);
+      settingsRouter.replace("/login?conta-excluida=1");
+    } catch (err) {
+      onError(errorMessage(err));
       setBusy(false);
     }
   }
@@ -3431,13 +3494,77 @@ function SettingsView({
       </section>
 
       <section className="card panel">
-        <h2>Seus dados</h2>
-        <p className="muted">Baixe um arquivo JSON com seu perfil, publicações, evolução, matrículas, pedidos e carrinho.</p>
+        <h2>Seus dados e documentos</h2>
+        <p className="muted">
+          Baixe um arquivo JSON com perfil, publicações, comentários, curtidas,
+          salvos, seguidores, bloqueios, evolução, matrículas, pedidos,
+          pagamentos, notificações e mensagens das suas conversas. O arquivo
+          declara o que ficou de fora e por quê.
+        </p>
         <div className="row" style={{ flexWrap: "wrap" }}>
           <button className="btn secondary" onClick={exportData} disabled={busy}><Icon name="download" size={18} />Exportar meus dados</button>
           <button className="btn danger" onClick={() => void onSignOut()}><Icon name="logout" size={18} />Sair da conta</button>
         </div>
-        <p className="muted small">A exclusão definitiva da conta exige uma função de backend com service_role para remover também o usuário do Supabase Auth; ela não é simulada aqui.</p>
+        <p className="muted small legal-links" style={{ marginTop: "1rem" }}>
+          <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>
+          <a href="/privacidade" target="_blank" rel="noreferrer">Política de Privacidade</a>
+          <a href="/regras" target="_blank" rel="noreferrer">Regras da Comunidade</a>
+        </p>
+      </section>
+
+      <section className="card panel">
+        <h2>Excluir minha conta</h2>
+        <p className="muted">
+          Exclusão definitiva e irreversível: perfil, publicações, evolução,
+          mensagens e mídias são apagados. Pedidos e pagamentos que a lei
+          obriga guardar ficam só como registro anonimizado de venda, sem
+          identificar você. Exporte seus dados antes, se quiser guardar uma cópia.
+        </p>
+        {!deleteOpen ? (
+          <button type="button" className="btn danger" onClick={() => setDeleteOpen(true)} disabled={busy}>
+            Quero excluir minha conta
+          </button>
+        ) : (
+          <form className="form" onSubmit={deleteAccount}>
+            <label>
+              Digite seu nome de usuário para confirmar (@{me.username})
+              <input
+                required
+                value={deleteUsername}
+                onChange={(e) => setDeleteUsername(e.target.value)}
+                autoComplete="off"
+                placeholder={me.username}
+              />
+            </label>
+            {hasPassword && (
+              <PasswordField
+                label="Sua senha atual"
+                required
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            )}
+            {hasPassword === false && (
+              <p className="muted small">Você entra com Google: a confirmação é pelo nome de usuário acima, na sua sessão ativa.</p>
+            )}
+            <label className="checkbox">
+              <input type="checkbox" checked={deleteUnderstood} onChange={(e) => setDeleteUnderstood(e.target.checked)} />
+              <span>Entendo que a exclusão é definitiva e não dá para recuperar a conta nem o conteúdo.</span>
+            </label>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <button
+                className="btn danger"
+                disabled={busy || deleteUsername.trim().replace(/^@/, "") !== me.username || !deleteUnderstood}
+              >
+                {busy ? "Excluindo..." : "Excluir minha conta definitivamente"}
+              </button>
+              <button type="button" className="btn secondary" disabled={busy} onClick={() => setDeleteOpen(false)}>
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
       </section>
     </div>
   );

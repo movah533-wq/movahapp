@@ -1,0 +1,336 @@
+import Link from "next/link";
+import MovahLogo from "@/components/MovahLogo";
+import { LEGAL_UPDATED_LABEL, type LegalIdentity } from "@/lib/legal";
+
+export type LegalDoc = "termos" | "privacidade" | "regras";
+
+const TITLES: Record<LegalDoc, string> = {
+  termos: "Termos de Uso",
+  privacidade: "Política de Privacidade",
+  regras: "Regras da Comunidade",
+};
+
+/** Identificação do vendedor/controlador, preenchida pelo dono no Admin. */
+export function SellerIdentityBlock({ identity, showPendingNotice = true }: { identity: LegalIdentity; showPendingNotice?: boolean }) {
+  const hasAny = Boolean(
+    identity.sellerLegalName || identity.sellerDocument ||
+    identity.sellerContactEmail || identity.sellerContactPhone || identity.sellerAddress,
+  );
+  if (!hasAny) {
+    if (!showPendingNotice) return null;
+    return (
+      <div className="notice">
+        A identificação completa do responsável pela Movah (nome/razão social,
+        documento e endereço) está sendo atualizada nesta página. Enquanto isso,
+        fale com a Movah pelo WhatsApp de vendas indicado na loja ou pelo
+        suporte dentro do aplicativo. Não faça Pix para terceiros que se passem
+        pela Movah.
+      </div>
+    );
+  }
+  return (
+    <ul className="legal-identity">
+      {identity.sellerLegalName && <li><strong>Responsável:</strong> {identity.sellerLegalName}</li>}
+      {identity.sellerDocument && <li><strong>Documento (CPF/CNPJ):</strong> {identity.sellerDocument}</li>}
+      {identity.sellerAddress && <li><strong>Endereço:</strong> {identity.sellerAddress}</li>}
+      {identity.sellerContactEmail && (
+        <li><strong>E-mail de contato:</strong>{" "}
+          <a href={`mailto:${identity.sellerContactEmail}`}>{identity.sellerContactEmail}</a></li>
+      )}
+      {identity.sellerContactPhone && <li><strong>Telefone/WhatsApp:</strong> {identity.sellerContactPhone}</li>}
+    </ul>
+  );
+}
+
+export function DpoBlock({ identity }: { identity: LegalIdentity }) {
+  if (!identity.dpoContactEmail && !identity.dpoName) {
+    return (
+      <p>
+        Para exercer seus direitos sobre dados pessoais, use primeiro as opções
+        dentro do aplicativo (exportar dados e excluir conta em Configurações)
+        e o canal de contato da Movah indicado acima. O contato direto do
+        encarregado de dados (DPO) será publicado nesta página.
+      </p>
+    );
+  }
+  return (
+    <p>
+      Encarregado de dados (DPO){identity.dpoName ? `: ${identity.dpoName}` : ""}.
+      {identity.dpoContactEmail && (
+        <> Contato: <a href={`mailto:${identity.dpoContactEmail}`}>{identity.dpoContactEmail}</a>.</>
+      )}
+    </p>
+  );
+}
+
+function Termos({ identity }: { identity: LegalIdentity }) {
+  return (
+    <>
+      <h2>1. O que é a Movah</h2>
+      <p>
+        A Movah é uma rede social de fitness, saúde e bem-estar: você publica
+        fotos e vídeos, segue pessoas, conversa por mensagens, registra sua
+        evolução corporal e pode comprar programas de treinamento e produtos
+        fitness vendidos <strong>somente pela própria Movah</strong>. Usuários
+        comuns não vendem produtos nem programas dentro da plataforma.
+      </p>
+      <SellerIdentityBlock identity={identity} />
+
+      <h2>2. Idade mínima: 18 anos</h2>
+      <p>
+        A Movah é somente para maiores de 18 anos. No cadastro pedimos sua data
+        de nascimento (guardada de forma privada, sem aparecer no perfil) e a
+        declaração de maioridade. Se você tem menos de 18 anos, não crie conta.
+        Contas de menores identificadas podem ser encerradas.
+      </p>
+
+      <h2>3. Sua conta</h2>
+      <ul>
+        <li>Use dados verdadeiros e mantenha sua senha em segredo. Você responde pelo que acontece na sua conta.</li>
+        <li>Não crie conta se passando por outra pessoa, nem use a conta de outra pessoa.</li>
+        <li>Você pode entrar com e-mail e senha ou com sua conta Google.</li>
+        <li>Você pode excluir sua conta a qualquer momento em Configurações (veja o item 9).</li>
+      </ul>
+
+      <h2>4. Seu conteúdo</h2>
+      <p>
+        O conteúdo que você publica (fotos, vídeos, textos) continua sendo seu.
+        Ao publicar, você autoriza a Movah a exibir, armazenar e transmitir esse
+        conteúdo apenas para operar o serviço (mostrar no feed, para seguidores
+        e conforme a privacidade que você escolheu). Não vendemos seu conteúdo.
+        Você é responsável pelo que publica e garante que tem direito de
+        publicar (inclusive imagem de outras pessoas que apareçam).
+      </p>
+
+      <h2>5. Evolução e mensagens são privadas</h2>
+      <p>
+        Sua linha de evolução (peso, medidas, notas e fotos) nasce privada:
+        só você lê. Você pode compartilhar registro a registro com seguidores
+        ou publicamente, se quiser. A administração e a moderação{" "}
+        <strong>não leem sua evolução privada nem suas mensagens privadas</strong>,
+        nem mesmo quando há denúncia. Denúncia serve para a equipe avaliar o
+        conteúdo público denunciado, remover o que quebra as regras e suspender
+        contas quando necessário.
+      </p>
+
+      <h2>6. Regras de convivência</h2>
+      <p>
+        Vale o que está nas <Link href="/regras">Regras da Comunidade</Link>:
+        respeito, nada de assédio, ódio, golpe, spam, conteúdo ilegal ou
+        promessa milagrosa de resultado. Quem quebra as regras pode ter o
+        conteúdo removido e a conta suspensa ou encerrada, conforme a gravidade.
+      </p>
+
+      <h2>7. Programas, loja e Pix manual pelo WhatsApp</h2>
+      <ul>
+        <li>Programas de treinamento e produtos da loja são vendidos só pela Movah, pelos preços exibidos no aplicativo.</li>
+        <li>
+          O pagamento hoje é <strong>Pix manual por conversa no WhatsApp de
+          vendas da Movah</strong>: o aplicativo gera um código de solicitação
+          com prazo de 48 horas, você conversa no WhatsApp, recebe a chave Pix,
+          paga e aguarda a Movah conferir o dinheiro na conta e confirmar.
+          Só depois da confirmação o programa é liberado ou o pedido entra em
+          operação. Guarde seu comprovante.
+        </li>
+        <li>A Movah não é instituição de pagamento e não guarda dados de cartão. Nunca pague para pessoas ou chaves que não sejam as informadas na conversa oficial de vendas.</li>
+        <li>Na loja, o frete é combinado na conversa antes do pagamento. O estoque só é baixado após a confirmação do Pix.</li>
+        <li>
+          <strong>Arrependimento (Código de Defesa do Consumidor):</strong> em
+          compras feitas fora do estabelecimento, você pode desistir em até 7
+          dias corridos do recebimento do produto ou da contratação, pelo
+          WhatsApp de vendas ou pelo e-mail de contato. O valor pago é
+          devolvido pelo mesmo meio (Pix), observada a devolução do produto
+          físico sem uso indevido. Produto com defeito segue as regras de
+          garantia do CDC.
+        </li>
+        <li>
+          Programas de treino e suplementos <strong>não prometem
+          resultado</strong> e não substituem acompanhamento médico ou de
+          profissional de educação física/nutrição. Resultados variam de pessoa
+          para pessoa. Pare o exercício se sentir dor e procure um profissional
+          de saúde. Suplemento não é medicamento: leia o rótulo.
+        </li>
+      </ul>
+
+      <h2>8. Suspensão e encerramento pela Movah</h2>
+      <p>
+        Podemos suspender ou encerrar contas que quebrem estes termos ou as
+        regras da comunidade, ou por exigência legal. Compras já pagas e não
+        entregues são tratadas conforme o CDC (entrega ou devolução do valor).
+      </p>
+
+      <h2>9. Excluir sua conta</h2>
+      <p>
+        Em Configurações você exclui sua conta de forma definitiva: perfil,
+        publicações, evolução, mensagens e mídias são apagados. Pedidos e
+        pagamentos que a lei obriga guardar (obrigação fiscal/contábil) ficam
+        apenas como registro anonimizado de venda — sem seu nome, endereço ou
+        vínculo com você. A exclusão é irreversível.
+      </p>
+
+      <h2>10. Disponibilidade e mudanças</h2>
+      <p>
+        Trabalhamos para manter a Movah no ar, mas o serviço pode passar por
+        manutenção ou falhas dos provedores. Se estes termos mudarem de forma
+        relevante, publicamos a nova versão nesta página e pedimos novo aceite
+        no aplicativo. Vale a lei brasileira; disputas de consumo podem ser
+        levadas ao foro do seu domicílio, como manda o CDC.
+      </p>
+    </>
+  );
+}
+
+function Privacidade({ identity }: { identity: LegalIdentity }) {
+  return (
+    <>
+      <h2>Quem trata seus dados</h2>
+      <p>A Movah é a controladora dos dados tratados no aplicativo:</p>
+      <SellerIdentityBlock identity={identity} />
+      <DpoBlock identity={identity} />
+
+      <h2>Quais dados coletamos e para quê</h2>
+      <ul>
+        <li><strong>Cadastro e conta:</strong> nome, nome de usuário, e-mail, data de nascimento (privada, só para confirmar maioridade) e aceite destes documentos. Base: execução do contrato e obrigação legal.</li>
+        <li><strong>Perfil e conteúdo:</strong> foto, bio, publicações, comentários, curtidas, seguidores e stories (stories somem da exibição em 24 horas). Base: execução do contrato.</li>
+        <li>
+          <strong>Evolução corporal (dado de saúde, sensível na LGPD):</strong>{" "}
+          peso, medidas, notas e fotos que você registra. É privada por padrão
+          e a administração não lê registro privado. Só compartilhamos o que
+          você marcar como compartilhado, com quem você escolher. Base: seu
+          consentimento ao registrar/compartilhar, revogável apagando o registro
+          ou voltando a visibilidade para privada.
+        </li>
+        <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
+        <li><strong>Compras:</strong> pedidos, itens, endereço de entrega, código da solicitação e status do Pix manual. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
+        <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
+      </ul>
+      <p>Não vendemos seus dados pessoais e não usamos seus dados de saúde para propaganda.</p>
+
+      <h2>Com quem compartilhamos (operadores)</h2>
+      <ul>
+        <li><strong>Supabase</strong> — banco de dados, login e armazenamento de mídias.</li>
+        <li><strong>Vercel</strong> — hospedagem do aplicativo.</li>
+        <li><strong>Google</strong> — apenas se você entrar com sua conta Google.</li>
+        <li><strong>WhatsApp (Meta)</strong> — a conversa de vendas que você inicia para pagar por Pix.</li>
+      </ul>
+      <p>
+        Esses provedores podem processar dados fora do Brasil, com as
+        salvaguardas previstas na LGPD e nos contratos deles. Também podemos
+        compartilhar dados quando a lei ou uma ordem judicial exigir.
+      </p>
+
+      <h2>Por quanto tempo guardamos</h2>
+      <ul>
+        <li>Dados da conta e do conteúdo: enquanto sua conta existir.</li>
+        <li>Ao excluir a conta: perfil, conteúdo, evolução, mensagens e mídias são apagados; pedidos/pagamentos ficam anonimizados pelo prazo de obrigação fiscal/contábil (em regra, 5 anos).</li>
+        <li>Cópias de segurança dos provedores giram por período limitado e depois são substituídas.</li>
+        <li>Denúncias e registros de moderação podem ficar pelo tempo necessário para segurança da comunidade e defesa de direitos, sem expor sua evolução ou mensagens privadas.</li>
+      </ul>
+
+      <h2>Seus direitos (LGPD)</h2>
+      <p>
+        Você pode confirmar se tratamos seus dados, acessar, corrigir, pedir
+        anonimização ou eliminação, pedir portabilidade, saber com quem
+        compartilhamos e revogar consentimento. No aplicativo você já pode{" "}
+        <strong>exportar seus dados</strong> e <strong>excluir sua conta</strong>{" "}
+        em Configurações. Para os demais pedidos, use o contato do encarregado
+        acima. Você também pode reclamar à ANPD (Autoridade Nacional de
+        Proteção de Dados).
+      </p>
+
+      <h2>Segurança e idade mínima</h2>
+      <p>
+        Usamos controle de acesso por usuário no banco (cada um só lê o que
+        pode), conexão criptografada e acesso administrativo restrito. Nenhum
+        sistema é 100% seguro: use senha forte e não compartilhe sua conta.
+        A Movah é somente para maiores de 18 anos; não coletamos dados de
+        menores de forma intencional.
+      </p>
+
+      <h2>Cookies e armazenamento no aparelho</h2>
+      <p>
+        Guardamos no seu aparelho o necessário para manter você logado e suas
+        preferências (por exemplo, sons de notificação). Não usamos rastreamento
+        publicitário de terceiros no aplicativo hoje. Se isso mudar, esta
+        política será atualizada e o aceite pedido de novo.
+      </p>
+
+      <h2>Mudanças nesta política</h2>
+      <p>
+        Se algo relevante mudar, publicamos a nova versão aqui com a data e
+        pedimos novo aceite no aplicativo.
+      </p>
+    </>
+  );
+}
+
+function Regras() {
+  return (
+    <>
+      <p>
+        A Movah é uma comunidade de treino, saúde e bem-estar. Estas regras
+        valem para publicações, comentários, stories, vídeos, mensagens e perfil.
+      </p>
+      <h2>Respeito sempre</h2>
+      <ul>
+        <li>Sem assédio, ameaça, humilhação, discurso de ódio ou discriminação.</li>
+        <li>Sem expor dados pessoais de outras pessoas (telefone, endereço, documentos) sem permissão.</li>
+        <li>Sem se passar por outra pessoa, pela Movah ou por profissional de saúde que você não é.</li>
+      </ul>
+      <h2>Saúde com responsabilidade</h2>
+      <ul>
+        <li>Sem promessa milagrosa, antes/depois enganoso ou garantia de resultado.</li>
+        <li>Sem incentivar transtorno alimentar, jejum perigoso, desafio arriscado ou uso de anabolizantes e substâncias ilícitas.</li>
+        <li>Sem diagnosticar, prescrever ou vender tratamento. Compartilhar sua experiência é bem-vindo; orientação de saúde é com profissional habilitado.</li>
+        <li>Propaganda de suplemento deve ser verdadeira e sem promessa de cura.</li>
+      </ul>
+      <h2>Conteúdo proibido</h2>
+      <ul>
+        <li>Qualquer conteúdo sexual envolvendo menores: tolerância zero, conta encerrada e denúncia às autoridades.</li>
+        <li>Pornografia explícita. Foto de treino/evolução com roupa adequada é bem-vinda.</li>
+        <li>Violência, apologia a crime, venda de produtos ilícitos e golpe financeiro.</li>
+        <li>Spam, corrente, robô de engajamento e venda por fora se passando pela loja oficial. Na Movah, só a Movah vende.</li>
+        <li>Conteúdo que viola direito autoral ou imagem de terceiros sem autorização.</li>
+      </ul>
+      <h2>Denúncia e moderação</h2>
+      <p>
+        Viu algo errado? Use o botão de denunciar na publicação, comentário,
+        story ou perfil. A equipe avalia o conteúdo público denunciado e pode
+        remover o conteúdo, avisar, suspender ou encerrar a conta, conforme a
+        gravidade e a repetição. A moderação não lê sua evolução privada nem
+        suas mensagens privadas. Se sua conta for punida e você discordar,
+        fale com a Movah pelo canal de contato dos{" "}
+        <Link href="/termos">Termos de Uso</Link> para pedir revisão.
+      </p>
+    </>
+  );
+}
+
+export default function LegalDocument({
+  doc,
+  identity,
+}: {
+  doc: LegalDoc;
+  identity: LegalIdentity;
+}) {
+  return (
+    <main className="legal-wrap">
+      <section className="card panel legal-card">
+        <MovahLogo className="brand-logo" />
+        <h1>{TITLES[doc]}</h1>
+        <p className="muted">Versão de {LEGAL_UPDATED_LABEL} · Movah — fitness, saúde e bem-estar</p>
+        <nav className="legal-nav" aria-label="Documentos legais">
+          <Link href="/termos" aria-current={doc === "termos" ? "page" : undefined}>Termos de Uso</Link>
+          <Link href="/privacidade" aria-current={doc === "privacidade" ? "page" : undefined}>Privacidade</Link>
+          <Link href="/regras" aria-current={doc === "regras" ? "page" : undefined}>Regras da Comunidade</Link>
+          <Link href="/">Voltar para a Movah</Link>
+        </nav>
+        <div className="legal-body">
+          {doc === "termos" && <Termos identity={identity} />}
+          {doc === "privacidade" && <Privacidade identity={identity} />}
+          {doc === "regras" && <Regras />}
+        </div>
+      </section>
+    </main>
+  );
+}
