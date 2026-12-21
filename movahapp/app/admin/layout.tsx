@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "./admin-ux.css";
 
 export const metadata: Metadata = {
   title: "Admin Movah — dashboard, usuários e rastreio",

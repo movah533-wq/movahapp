@@ -23,103 +23,112 @@ const SECTIONS: Array<{
 }> = [
   {
     id: "dashboard",
-    group: "Visão do negócio",
-    label: "Dashboard",
-    description: "Crescimento, vendas Pix, receita, ticket médio, rankings e alertas.",
+    group: "Começo",
+    label: "Visão geral",
+    description: "Como a Movah está indo: pessoas novas, vendas e o que precisa da sua atenção.",
     adminOnly: true,
     icon: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
   },
   {
-    id: "users",
-    group: "Visão do negócio",
-    label: "Usuários",
-    description: "Clientes, compras, matrículas e ações de cada conta.",
-    adminOnly: true,
-    icon: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.2-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 15.4c1.7.7 2.7 2.2 3 4.6" /></>,
-  },
-  {
-    id: "audit",
-    group: "Visão do negócio",
-    label: "Auditoria",
-    description: "Rastreio de cadastros, conteúdo, denúncias, Pix, pedidos, matrículas e ações administrativas.",
-    adminOnly: false,
-    icon: <><path d="M4 5h16M4 12h16M4 19h10" /><circle cx="19" cy="19" r="2" /></>,
-  },
-  {
     id: "crm",
-    group: "Comercial",
-    label: "CRM / Funil",
-    description: "Funil de vendas do WhatsApp: aguardando Pix, confirmado, operação e encerrados.",
+    group: "Vendas",
+    label: "Funil de vendas",
+    description: "Acompanhe cada venda, do primeiro contato até a entrega.",
     adminOnly: true,
     icon: <><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="11" rx="1.5" /><rect x="17" y="4" width="4" height="14" rx="1.5" /></>,
   },
   {
-    id: "official",
-    group: "Comercial",
-    label: "Oficiais",
-    description: "Publicações oficiais para todos, agendamento, prioridade, CTA e encerramento.",
+    id: "orders",
+    group: "Vendas",
+    label: "Pedidos e Pix",
+    description: "Pedidos da loja e dos programas, com a confirmação do pagamento no Pix.",
     adminOnly: true,
-    icon: <><path d="m12 3 2.7 5.5L21 9.4l-4.5 4.3 1 6.3-5.5-3-5.5 3 1-6.3L3 9.4l6.3-.9Z" /></>,
-  },
-  {
-    id: "challenges",
-    group: "Comercial",
-    label: "Desafios",
-    description: "Desafios em grupo: capa, preço, vagas, dias com videoaulas, receitas, tarefas e participantes.",
-    adminOnly: true,
-    icon: <><path d="M12 3c1 3-2 4.5-2 7a4 4 0 0 0 8 0c0-1.5-.8-2.6-1.7-3.8C15.4 8.4 14.6 9.6 13.6 10c.3-2.4-.4-5-1.6-7Z" /><path d="M6.5 14.5A6 6 0 1 0 19 13" /></>,
+    icon: <><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10h18M7 15h4" /></>,
   },
   {
     id: "marketing",
-    group: "Comercial",
-    label: "Anúncios e leads",
-    description: "Criativos oficiais no feed, stories e global, perfil que todo cadastro segue, leads do CRM e cupons.",
+    group: "Vendas",
+    label: "Anúncios, leads e cupons",
+    description: "Anúncios para divulgar, pessoas interessadas em comprar e cupons de desconto.",
     adminOnly: true,
     icon: <><path d="m3 11 14-6v14L3 13v-2Z" /><path d="M7 13v6a2 2 0 0 0 4 0v-4.5" /></>,
   },
   {
+    id: "challenges",
+    group: "O que você vende",
+    label: "Desafios",
+    description: "Desafios em grupo com dias, videoaulas, receitas e tarefas.",
+    adminOnly: true,
+    icon: <><path d="M12 3c1 3-2 4.5-2 7a4 4 0 0 0 8 0c0-1.5-.8-2.6-1.7-3.8C15.4 8.4 14.6 9.6 13.6 10c.3-2.4-.4-5-1.6-7Z" /><path d="M6.5 14.5A6 6 0 1 0 19 13" /></>,
+  },
+  {
     id: "programs",
-    group: "Comercial",
-    label: "Programas",
-    description: "Programas e treinos oficiais, módulos, aulas, prévias, preços e publicação.",
+    group: "O que você vende",
+    label: "Programas e aulas",
+    description: "Programas de treino e suas aulas, com preço e publicação.",
     adminOnly: true,
     icon: <><path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11" /></>,
   },
   {
     id: "products",
-    group: "Comercial",
-    label: "Loja",
-    description: "Produtos, categorias, imagens, variações, preço, SKU e estoque da loja oficial.",
+    group: "O que você vende",
+    label: "Produtos da loja",
+    description: "Produtos vendidos na loja: fotos, preço e quantidade em estoque.",
     adminOnly: true,
     icon: <><path d="M5.5 8h13l-1 12.5h-11Z" /><path d="M9 10V6.5a3 3 0 0 1 6 0V10" /></>,
   },
   {
-    id: "orders",
-    group: "Comercial",
-    label: "Pedidos e Pix",
-    description: "WhatsApp de vendas, solicitações Pix, confirmação na conta, pedidos e operação.",
+    id: "official",
+    group: "Divulgação",
+    label: "Publicações oficiais",
+    description: "Avisos e publicações que aparecem para todo mundo na Movah.",
     adminOnly: true,
-    icon: <><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10h18M7 15h4" /></>,
+    icon: <><path d="m12 3 2.7 5.5L21 9.4l-4.5 4.3 1 6.3-5.5-3-5.5 3 1-6.3L3 9.4l6.3-.9Z" /></>,
+  },
+  {
+    id: "users",
+    group: "Pessoas e comunidade",
+    label: "Usuários",
+    description: "Todas as contas: compras, programas e ações de cada pessoa.",
+    adminOnly: true,
+    icon: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.2-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 15.4c1.7.7 2.7 2.2 3 4.6" /></>,
   },
   {
     id: "content",
-    group: "Comunidade",
+    group: "Pessoas e comunidade",
     label: "Conteúdo",
-    description: "Posts, vídeos curtos, oficiais, stories e comentários com edição e exclusão auditada.",
+    description: "Publicações, vídeos, stories e comentários da comunidade.",
     adminOnly: false,
     icon: <><rect x="3.5" y="5" width="17" height="14" rx="3" /><circle cx="9" cy="10" r="1.6" /><path d="m5 17 4.5-4 3 2.5L16 12l3 3" /></>,
   },
   {
     id: "reports",
-    group: "Comunidade",
+    group: "Pessoas e comunidade",
     label: "Denúncias",
-    description: "Denúncias abertas, em análise, resolvidas e descartadas.",
+    description: "Reclamações de pessoas sobre conteúdo, para você analisar.",
     adminOnly: false,
     icon: <><path d="M5 21V4" /><path d="M5 5h11l-2.5 4L16 13H5" /></>,
+  },
+  {
+    id: "audit",
+    group: "Registros",
+    label: "Histórico e auditoria",
+    description: "Registro do que aconteceu na Movah e das ações da administração.",
+    adminOnly: false,
+    icon: <><path d="M4 5h16M4 12h16M4 19h10" /><circle cx="19" cy="19" r="2" /></>,
   },
 ];
 
 const SECTION_IDS = new Set(SECTIONS.map((section) => section.id));
+
+// Atalhos pras tarefas mais usadas do dono: cada um abre a seção certa
+// já pedindo o cadastro novo (?section=X&novo=1, lido dentro da seção).
+const SHORTCUTS: Array<{ section: AdminSection; label: string }> = [
+  { section: "challenges", label: "+ Novo desafio" },
+  { section: "programs", label: "+ Novo programa" },
+  { section: "products", label: "+ Novo produto" },
+  { section: "marketing", label: "+ Novo anúncio" },
+];
 
 function SectionIcon({ children }: { children: ReactNode }) {
   return (
@@ -156,6 +165,7 @@ export default function AdminPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [shortcutNonce, setShortcutNonce] = useState(0);
   const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -173,7 +183,7 @@ export default function AdminPage() {
     return () => media.removeEventListener("change", update);
   }, []);
   const visibleSections = useMemo(
-    // No celular não há Kanban/CRM: pedidos viram lista em "Pedidos e Pix".
+    // No celular não há funil de vendas: pedidos viram lista em "Pedidos e Pix".
     () => SECTIONS.filter((item) => (isAdmin || !item.adminOnly) && !(isMobile && item.id === "crm")),
     [isAdmin, isMobile],
   );
@@ -184,6 +194,21 @@ export default function AdminPage() {
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("section", next);
+      // Navegação comum não é pedido de cadastro novo.
+      url.searchParams.delete("novo");
+      window.history.replaceState(null, "", url);
+    }
+  }, []);
+
+  // Atalho de criação: vai pra seção e sinaliza abrir o cadastro novo.
+  const openNew = useCallback((next: AdminSection) => {
+    setSection(next);
+    setShortcutNonce((nonce) => nonce + 1);
+    setSearchOpen(false);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("section", next);
+      url.searchParams.set("novo", "1");
       window.history.replaceState(null, "", url);
     }
   }, []);
@@ -240,7 +265,7 @@ export default function AdminPage() {
     return () => { cancelled = true; };
   }, [router]);
 
-  // Celular nunca fica preso no CRM/Kanban (nem pela URL): a seção
+  // Celular nunca fica preso no funil de vendas (nem pela URL): a seção
   // efetiva cai na lista de Pedidos e Pix e a URL acompanha.
   const effectiveSection: AdminSection = isMobile && section === "crm" ? "orders" : section;
   const currentSection = visibleSections.find((item) => item.id === effectiveSection) ?? visibleSections[0];
@@ -271,7 +296,7 @@ export default function AdminPage() {
         } catch (err) {
           setSearchResults([]);
           setSearchError(
-`${errorMessage(err)} A busca global ficou indisponível agora; os filtros das seções continuam funcionando.`,
+`${errorMessage(err)} A busca ficou indisponível agora; você ainda pode procurar dentro de cada seção.`,
           );
           setSearchOpen(true);
         } finally {
@@ -425,9 +450,31 @@ export default function AdminPage() {
         <header className="admin-topbar">
           <div className="admin-title-block">
             <span className="badge official-badge">{isAdmin ? "Página do dono" : "Moderação"}</span>
+            <nav className="admin-ux-breadcrumb" aria-label="Você está aqui">
+              <span>Admin</span>
+              <span aria-hidden="true">›</span>
+              <span>{currentSection?.group}</span>
+              <span aria-hidden="true">›</span>
+              <span aria-current="page">{currentSection?.label ?? "Admin"}</span>
+            </nav>
             <h1>{currentSection?.label ?? "Admin"}</h1>
             <p className="muted">{currentSection?.description}</p>
           </div>
+
+          {isAdmin && (
+            <div className="admin-ux-shortcuts" aria-label="Criar novo">
+              {SHORTCUTS.map((shortcut) => (
+                <button
+                  key={shortcut.section}
+                  type="button"
+                  className="btn secondary small admin-ux-shortcut"
+                  onClick={() => openNew(shortcut.section)}
+                >
+                  {shortcut.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="admin-top-actions">
             <div className="admin-quick-actions" aria-label="Ações rápidas">
@@ -435,7 +482,7 @@ export default function AdminPage() {
                 <>
                   {!isMobile && (
                   <button type="button" className={effectiveSection === "crm" ? "btn small" : "btn secondary small"} onClick={() => changeSection("crm")}>
-                    CRM
+                    Funil de vendas
                   </button>
                   )}
                   <button type="button" className={effectiveSection === "orders" ? "btn small" : "btn secondary small"} onClick={() => changeSection("orders")}>
@@ -448,7 +495,7 @@ export default function AdminPage() {
               </button>
             </div>
             <div className="admin-global-search">
-              <label className="sr-only" htmlFor="admin-global-search">Busca global administrativa</label>
+              <label className="sr-only" htmlFor="admin-global-search">Buscar na administração</label>
               <input
                 id="admin-global-search"
                 value={globalQuery}
@@ -463,14 +510,14 @@ export default function AdminPage() {
                   }
                 }}
                 onFocus={() => setSearchOpen(true)}
-                placeholder={isAdmin ? "Buscar usuário, código Pix, programa, produto..." : "Buscar conteúdo ou denúncia..."}
+                placeholder={isAdmin ? "Buscar pessoa, pedido, programa ou produto..." : "Buscar publicação ou denúncia..."}
                 autoComplete="off"
               />
               {globalQuery && (
                 <button
                   type="button"
                   className="admin-search-clear"
-                  aria-label="Limpar busca global"
+                  aria-label="Limpar busca"
                   onClick={() => {
                     setGlobalQuery("");
                     setSearchResults([]);
@@ -481,7 +528,7 @@ export default function AdminPage() {
                 </button>
               )}
               {searchOpen && globalQuery.trim().length >= 2 && (
-                <div className="admin-search-results" role="listbox" aria-label="Resultados da busca administrativa">
+                <div className="admin-search-results" role="listbox" aria-label="Resultados da busca">
                   {searching && <p className="muted small">Buscando na plataforma...</p>}
                   {!searching && searchError && <p className="error small">{searchError}</p>}
                   {!searching && !searchError && searchResults.length === 0 && (
@@ -535,6 +582,7 @@ export default function AdminPage() {
         )}
 
         <AdminPanel
+          key={shortcutNonce}
           me={me}
           section={effectiveSection}
           onSectionChange={changeSection}

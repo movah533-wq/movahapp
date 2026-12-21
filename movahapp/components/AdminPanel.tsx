@@ -60,6 +60,50 @@ function lessonTypeLabelAdmin(type: string): string {
   return { video: "Vídeo", text: "Texto", workout: "Treino", live: "Ao vivo" }[type] ?? "Aula";
 }
 
+/** Selo colorido e em linguagem simples da situação de programa/produto. */
+function AdminUxStatusBadge({ status, long = false }: { status: string; long?: boolean }) {
+  const info = {
+    draft: { tone: "draft", label: "Rascunho", longLabel: "Rascunho · só você vê" },
+    published: { tone: "published", label: "Publicado", longLabel: "Publicado · visível para todos" },
+    active: { tone: "published", label: "À venda", longLabel: "À venda na loja · visível para todos" },
+    archived: { tone: "archived", label: "Arquivado", longLabel: "Arquivado · fora do ar" },
+  }[status] ?? { tone: "draft", label: status, longLabel: status };
+  return <span className={`admin-ux-badge admin-ux-badge-${info.tone}`}>{long ? info.longLabel : info.label}</span>;
+}
+
+/** Passos visíveis do cadastro guiado; dá para voltar tocando num passo já feito. */
+function AdminUxSteps({ steps, step, onStep }: { steps: string[]; step: number; onStep: (step: number) => void }) {
+  return (
+    <ol className="admin-ux-steps">
+      {steps.map((label, index) => (
+        <li key={label} className={`admin-ux-step${index === step ? " admin-ux-step-active" : ""}${index < step ? " admin-ux-step-done" : ""}`}>
+          <button type="button" disabled={index > step} onClick={() => onStep(index)} aria-current={index === step ? "step" : undefined}>
+            {index + 1}. {label}
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Prévia da foto/capa escolhida no aparelho, antes de salvar. */
+function useAdminUxObjectUrl(file: File | null): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!file) { setUrl(null); return; }
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+  return url;
+}
+
+function adminUxPriceLabel(value: string): string {
+  const amount = Number(value.replace(",", "."));
+  return Number.isFinite(amount) && amount > 0 ? formatMoney(Math.round(amount * 100), "BRL") : "Gratuito";
+}
+
 export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit";
 
 function errorMessage(err: unknown): string {
@@ -2802,15 +2846,29 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
     title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft",
   });
   const [contentProgram, setContentProgram] = useState<TrainingProgram | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [step, setStep] = useState(0);
+  const formRef = useRef<HTMLElement | null>(null);
+  const coverPreviewUrl = useAdminUxObjectUrl(cover);
   const normalizedQuery = globalQuery.trim().toLowerCase();
   const visiblePrograms = programs.filter((program) =>
     !normalizedQuery || [program.title, program.subtitle, program.goal, program.status]
       .some((value) => value?.toLowerCase().includes(normalizedQuery)),
   );
 
+  function startNewProgram() {
+    setEditing(null);
+    setCover(null);
+    setStep(0);
+    setForm({ title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft" });
+    setShowForm(true);
+  }
+
   function startEdit(program?: TrainingProgram) {
     setEditing(program ?? null);
     setCover(null);
+    setStep(0);
+    setShowForm(Boolean(program));
     setForm(program ? {
       title: program.title,
       subtitle: program.subtitle ?? "",
@@ -2823,8 +2881,25 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
     } : { title: "", subtitle: "", description: "", goal: "", level: "todos", duration_days: "", price: "0", status: "draft" });
   }
 
+  // Atalho ?novo=1: abre direto o cadastro de um programa novo.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (new URLSearchParams(window.location.search).get("novo") === "1") startNewProgram();
+  }, []);
+
+  useEffect(() => {
+    if (showForm) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [showForm]);
+
   async function save(event: FormEvent) {
     event.preventDefault();
+    // Enter no meio do passo a passo só avança; salvar é no passo final.
+    if (step < 2) {
+      if (step === 0 && !form.title.trim()) { onError("Dê um título ao programa para continuar."); return; }
+      setStep(step + 1);
+      return;
+    }
+    if (!form.title.trim()) { setStep(0); onError("Dê um título ao programa para continuar."); return; }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -2872,9 +2947,89 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
           cover_updated: Boolean(cover),
         });
       }
-      onNotice(withOptimizationNotice(editing ? "Programa atualizado." : "Programa criado. Adicione módulos e aulas antes de publicar.", results));
+      onNotice(withOptimizationNotice(
+        payload.status === "published"
+          ? "Programa publicado: já aparece para as pessoas."
+          : payload.status === "archived"
+            ? "Programa arquivado: saiu do ar, e quem comprou mantém o acesso."
+            : editing
+              ? "Programa salvo como rascunho: só você vê."
+              : "Programa criado como rascunho: só você vê. Agora adicione módulos e aulas antes de publicar.",
+        results,
+      ));
       startEdit(undefined);
       await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setProgramStatus(program: TrainingProgram, status: "draft" | "archived") {
+    const question = status === "archived"
+      ? `Arquivar "${program.title}"? Ele sai do ar para novas pessoas, e quem já comprou mantém o acesso.`
+      : `Voltar "${program.title}" para rascunho? Ele continua fora do ar, só você vê, até você publicar de novo.`;
+    if (!window.confirm(question)) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("training_programs")
+        .update({ status, published_at: null }).eq("id", program.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "update_program", "program", program.id, { title: program.title, status });
+      onNotice(status === "archived"
+        ? "Programa arquivado: saiu do ar, e quem comprou mantém o acesso."
+        : "Programa voltou para rascunho: só você vê.");
+      if (editing?.id === program.id) startEdit(undefined);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function duplicateProgram(program: TrainingProgram) {
+    if (!window.confirm(`Duplicar "${program.title}"? A cópia nasce como rascunho (só você vê), com as informações e a capa. Os módulos e as aulas não são copiados.`)) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.from("training_programs").insert({
+        title: `${program.title} (cópia)`,
+        subtitle: program.subtitle,
+        description: program.description,
+        goal: program.goal,
+        level: program.level,
+        duration_days: program.duration_days,
+        price_cents: program.price_cents,
+        currency: program.currency,
+        status: "draft",
+        published_at: null,
+        slug: `${slugify(program.title) || "programa"}-${crypto.randomUUID().slice(0, 6)}`,
+        created_by: me.id,
+      }).select("*").single();
+      if (error) throw error;
+      let coverPath: string | null = null;
+      if (program.cover_path) {
+        const fileName = program.cover_path.split("/").pop() || "capa.jpg";
+        const copiedPath = `${data.id}/cover/${fileName}`;
+        const { error: copyError } = await supabase.storage.from("program-media").copy(program.cover_path, copiedPath);
+        if (!copyError) {
+          const { error: coverError } = await supabase.from("training_programs").update({ cover_path: copiedPath }).eq("id", data.id);
+          if (!coverError) coverPath = copiedPath;
+        }
+      }
+      await logAdminAction(me.id, "create_program", "program", data.id, {
+        title: data.title,
+        status: "draft",
+        duplicated_from: program.id,
+        cover_copied: Boolean(coverPath),
+      });
+      onNotice(coverPath || !program.cover_path
+        ? "Programa duplicado como rascunho: só você vê. Ajuste o que quiser e adicione os módulos e aulas."
+        : "Programa duplicado como rascunho, mas sem a capa: escolha uma capa nova no passo 2.");
+      await reload();
+      startEdit({ ...(data as TrainingProgram), cover_path: coverPath, cover_url: coverPath ? program.cover_url : null });
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -2898,46 +3053,126 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
   return (
     <div className="list">
       <section className="card panel">
-        <h2>{editing ? "Editar programa" : "Novo programa oficial"}</h2>
-        <form className="form" onSubmit={save}>
-          <label>Título<input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
-          <label>Subtítulo<input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} /></label>
-          <label>Descrição<textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-          <div className="form-row">
-            <label>Objetivo<input value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })} placeholder="Ex.: emagrecimento" /></label>
-            <label>Nível
-              <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
-                <option value="todos">Todos</option><option value="iniciante">Iniciante</option>
-                <option value="intermediario">Intermediário</option><option value="avancado">Avançado</option>
-              </select>
-            </label>
-            <label>Duração (dias)<input type="number" min={1} value={form.duration_days} onChange={(e) => setForm({ ...form, duration_days: e.target.value })} /></label>
-            <label>Preço via Pix (R$)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <div className="grow">
+            <h2>Programas</h2>
+            <p className="muted small">Seus programas de videoaulas. Rascunho só você vê; publicado aparece para todo mundo.</p>
           </div>
-          <label>Capa<input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></label>
-          <label>Status
-            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              <option value="draft">Rascunho</option><option value="published">Publicado</option><option value="archived">Arquivado</option>
-            </select>
-          </label>
-          <div className="row">
-            <button className="btn" disabled={busy}>{busy ? "Salvando..." : editing ? "Salvar programa" : "Criar programa"}</button>
-            {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
+          <button type="button" className="btn" disabled={busy} onClick={startNewProgram}>+ Novo programa</button>
+        </div>
+      </section>
+
+      {showForm && (
+      <section className="card panel admin-ux-wizard" ref={formRef}>
+        <h2>{editing ? "Editar programa" : "Novo programa"}</h2>
+        <AdminUxSteps steps={["Informações", "Preço e capa", "Revisar e publicar"]} step={step} onStep={setStep} />
+        <form className="form" onSubmit={save}>
+          {step === 0 && (
+            <>
+              <label>Título do programa<input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex.: Treino em casa em 30 dias" /></label>
+              <label>Subtítulo (uma frase curta)<input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="Ex.: Sem equipamentos, no seu ritmo" /></label>
+              <label>Descrição<textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Conte o que a pessoa vai encontrar no programa." /></label>
+              <div className="form-row">
+                <label>Objetivo<input value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })} placeholder="Ex.: emagrecimento" /></label>
+                <label>Nível
+                  <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
+                    <option value="todos">Todos</option><option value="iniciante">Iniciante</option>
+                    <option value="intermediario">Intermediário</option><option value="avancado">Avançado</option>
+                  </select>
+                </label>
+                <label>Duração (dias, opcional)<input type="number" min={1} value={form.duration_days} onChange={(e) => setForm({ ...form, duration_days: e.target.value })} /></label>
+              </div>
+              {!form.title.trim() && <p className="muted small">Dê um título ao programa para continuar.</p>}
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <label>Capa do programa (foto que aparece na vitrine)
+                <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
+              </label>
+              {(coverPreviewUrl || editing?.cover_url) && (
+                <div className="admin-thumb admin-ux-preview-cover">
+                  {coverPreviewUrl
+                    ? // eslint-disable-next-line @next/next/no-img-element
+                      <img src={coverPreviewUrl} alt="Prévia da capa escolhida" />
+                    : <SignedImage bucket="program-media" path={editing?.cover_path} url={editing?.cover_url} alt={form.title || "Capa atual"} transformWidth={540} width={540} height={360} />}
+                </div>
+              )}
+              <label>Preço via Pix (R$ — deixe 0 para gratuito)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+              <p className="muted small">A pessoa vê: <strong>{adminUxPriceLabel(form.price)}</strong></p>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <label>Situação do programa
+                <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                  <option value="draft">Rascunho — só você vê</option>
+                  <option value="published">Publicado — visível para todos</option>
+                  <option value="archived">Arquivado — fora do ar (quem comprou mantém o acesso)</option>
+                </select>
+              </label>
+              <p className="muted small">É assim que a pessoa vê o programa:</p>
+              <article className="admin-ux-preview">
+                <div className="admin-thumb admin-ux-preview-cover">
+                  {coverPreviewUrl
+                    ? // eslint-disable-next-line @next/next/no-img-element
+                      <img src={coverPreviewUrl} alt="" />
+                    : editing?.cover_url
+                      ? <SignedImage bucket="program-media" path={editing.cover_path} url={editing.cover_url} alt="" transformWidth={540} width={540} height={360} />
+                      : <span className="muted small">Sem capa ainda</span>}
+                </div>
+                <AdminUxStatusBadge status={form.status} long />
+                <strong>{form.title.trim() || "Sem título ainda"}</strong>
+                {form.subtitle.trim() && <p className="muted">{form.subtitle.trim()}</p>}
+                <p>
+                  <strong>{adminUxPriceLabel(form.price)}</strong>
+                  {form.duration_days ? <span className="muted"> · {form.duration_days} dias</span> : null}
+                  {form.goal.trim() ? <span className="muted"> · {form.goal.trim()}</span> : null}
+                </p>
+                {form.status === "draft" && <p className="muted small">Como rascunho, ninguém além de você vê este programa. Você pode publicar depois, quando as aulas estiverem prontas.</p>}
+              </article>
+            </>
+          )}
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            {step > 0 && <button type="button" className="btn secondary" disabled={busy} onClick={() => setStep(step - 1)}>← Voltar</button>}
+            {step < 2 && (
+              <button type="button" className="btn" disabled={busy || (step === 0 && !form.title.trim())} onClick={() => setStep(step + 1)}>Continuar →</button>
+            )}
+            {step === 2 && (
+              <button className="btn" disabled={busy}>
+                {busy ? "Salvando..." : form.status === "published" ? "Publicar programa" : form.status === "archived" ? "Salvar arquivado" : "Salvar como rascunho"}
+              </button>
+            )}
+            <button type="button" className="btn secondary" disabled={busy} onClick={() => startEdit(undefined)}>Fechar sem salvar</button>
           </div>
         </form>
       </section>
+      )}
 
       <section className="list">
-        {visiblePrograms.length === 0 && <Empty title="Nenhum programa neste filtro"><p>Crie um programa acima ou limpe a busca global.</p></Empty>}
+        {visiblePrograms.length === 0 && <Empty title="Nenhum programa neste filtro"><p>Toque em “Novo programa” acima ou limpe a busca global.</p></Empty>}
         {visiblePrograms.map((program) => (
           <article className="card list-item" key={program.id}>
+            <div className="admin-thumb small-thumb admin-ux-list-thumb">
+              {program.cover_url
+                ? <SignedImage bucket="program-media" path={program.cover_path} url={program.cover_url} alt={program.title} transformWidth={360} width={360} height={360} />
+                : <span className="muted small">Sem capa</span>}
+            </div>
             <div className="grow">
               <strong>{program.title}</strong>
-              <div className="muted small">{program.status} · {program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}</div>
+              <div className="muted small">
+                <AdminUxStatusBadge status={program.status} />{" "}
+                {program.price_cents === 0 ? "Gratuito" : formatMoney(program.price_cents, program.currency)}
+                {program.duration_days ? ` · ${program.duration_days} dias` : ""}
+              </div>
             </div>
-            <button className="btn secondary small" onClick={() => setContentProgram(program)}>Módulos e aulas</button>
-            <button className="btn secondary small" onClick={() => startEdit(program)}>Editar</button>
-            <button className="btn danger small" onClick={() => void remove(program)}>Excluir</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => setContentProgram(program)}>Aulas e módulos</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => startEdit(program)}>Editar</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => void duplicateProgram(program)}>Duplicar</button>
+            {program.status === "archived"
+              ? <button className="btn secondary small" disabled={busy} onClick={() => void setProgramStatus(program, "draft")}>Voltar a rascunho</button>
+              : <button className="btn secondary small" disabled={busy} onClick={() => void setProgramStatus(program, "archived")}>Arquivar</button>}
+            <button className="btn danger small" disabled={busy} onClick={() => void remove(program)}>Excluir</button>
           </article>
         ))}
       </section>
@@ -2973,6 +3208,9 @@ function AdminProgramContent({
   const [busy, setBusy] = useState(false);
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
+  const [lessonThumbs, setLessonThumbs] = useState<Record<string, { videoUrl: string | null; externalUrl: string | null }>>({});
+  const [dragModuleId, setDragModuleId] = useState<string | null>(null);
+  const [dragLesson, setDragLesson] = useState<{ moduleId: string; lessonId: string } | null>(null);
 
   const load = useCallback(async () => {
     const supabase = getSupabase();
@@ -2992,6 +3230,22 @@ function AdminProgramContent({
     }));
     setModules(rows);
     setLesson((current) => ({ ...current, module_id: current.module_id || rows[0]?.id || "" }));
+    // Capas das aulas (primeiro frame do vídeo) para reconhecer cada aula de olho.
+    const lessonIds = rows.flatMap((module) => (module.lessons ?? []).map((item) => item.id));
+    if (lessonIds.length) {
+      const { data: contentRows } = await supabase
+        .from("program_lesson_contents")
+        .select("lesson_id,video_path,external_video_url")
+        .in("lesson_id", lessonIds);
+      const contents = (contentRows ?? []) as Array<{ lesson_id: string; video_path: string | null; external_video_url: string | null }>;
+      const urls = await signedUrls("program-media", contents.map((item) => item.video_path));
+      setLessonThumbs(Object.fromEntries(contents.map((item) => [item.lesson_id, {
+        videoUrl: item.video_path ? urls.get(item.video_path) ?? null : null,
+        externalUrl: item.external_video_url,
+      }])));
+    } else {
+      setLessonThumbs({});
+    }
   }, [onError, program.id]);
 
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
@@ -3283,9 +3537,80 @@ function AdminProgramContent({
     }
   }
 
+  async function persistOrder(table: "program_modules" | "program_lessons", ordered: Array<{ id: string }>) {
+    const supabase = getSupabase();
+    // Duas voltas com posições temporárias para não bater em posição repetida.
+    const base = 10_000;
+    for (const [index, item] of ordered.entries()) {
+      const { error } = await supabase.from(table).update({ position: base + index }).eq("id", item.id);
+      if (error) throw error;
+    }
+    for (const [index, item] of ordered.entries()) {
+      const { error } = await supabase.from(table).update({ position: index }).eq("id", item.id);
+      if (error) throw error;
+    }
+  }
+
+  async function reorderModules(fromId: string, toId: string) {
+    if (fromId === toId || busy) return;
+    const fromIndex = modules.findIndex((item) => item.id === fromId);
+    const toIndex = modules.findIndex((item) => item.id === toId);
+    if (fromIndex < 0 || toIndex < 0) return;
+    const ordered = [...modules];
+    const [moved] = ordered.splice(fromIndex, 1);
+    ordered.splice(toIndex, 0, moved);
+    setModules(ordered);
+    setBusy(true);
+    try {
+      await persistOrder("program_modules", ordered);
+      await logAdminAction(me.id, "reorder_program_module", "program", program.id, { module_id: fromId, direction: "drag" });
+      onNotice("Ordem dos módulos atualizada.");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reorderLessons(module: ProgramModule, fromId: string, toId: string) {
+    if (fromId === toId || busy) return;
+    const lessons = module.lessons ?? [];
+    const fromIndex = lessons.findIndex((item) => item.id === fromId);
+    const toIndex = lessons.findIndex((item) => item.id === toId);
+    if (fromIndex < 0 || toIndex < 0) return;
+    const ordered = [...lessons];
+    const [moved] = ordered.splice(fromIndex, 1);
+    ordered.splice(toIndex, 0, moved);
+    setModules((current) => current.map((item) => item.id === module.id ? { ...item, lessons: ordered } : item));
+    setBusy(true);
+    try {
+      await persistOrder("program_lessons", ordered);
+      await logAdminAction(me.id, "reorder_program_lesson", "program", program.id, { lesson_id: fromId, module_id: module.id, direction: "drag" });
+      onNotice("Ordem das aulas atualizada.");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <Modal title={`Conteúdo: ${program.title}`} onClose={onClose} wide>
+    <Modal title={`Aulas e módulos: ${program.title}`} onClose={onClose} wide>
       <div className="list">
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <AdminUxStatusBadge status={program.status} long />
+          <span className="muted small">
+            {program.status === "published"
+              ? "Este programa está no ar: as aulas abaixo são o que a pessoa vê."
+              : program.status === "archived"
+                ? "Este programa está arquivado: fora do ar para novas pessoas."
+                : "Este programa ainda é rascunho: monte os módulos e as aulas e publique quando estiver pronto."}
+          </span>
+        </div>
         <section className="card panel">
           <h3>{editingModule ? "Editar módulo" : "Novo módulo"}</h3>
           <form className="form" onSubmit={saveModule}>
@@ -3298,10 +3623,20 @@ function AdminProgramContent({
           </form>
         </section>
 
+        {modules.length > 0 && <p className="muted small">Arraste um módulo ou uma aula para mudar a ordem — ou use as setinhas ↑ ↓.</p>}
         {modules.map((module, moduleIndex) => (
-          <section className="card panel" key={module.id}>
+          <section
+            className={`card panel admin-ux-module${dragModuleId === module.id ? " admin-ux-dragging" : ""}`}
+            key={module.id}
+            draggable={!busy}
+            onDragStart={(e) => { setDragModuleId(module.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", module.id); }}
+            onDragOver={(e) => { if (dragModuleId && dragModuleId !== module.id) e.preventDefault(); }}
+            onDrop={(e) => { e.preventDefault(); if (dragModuleId) void reorderModules(dragModuleId, module.id); setDragModuleId(null); }}
+            onDragEnd={() => setDragModuleId(null)}
+          >
             <div className="row" style={{ flexWrap: "wrap" }}>
-              <h3 className="grow">{module.title}</h3>
+              <span className="muted small" title="Arraste para reordenar" aria-hidden="true">⠿</span>
+              <h3 className="grow">Módulo {moduleIndex + 1} · {module.title}</h3>
               <button className="btn secondary small" disabled={busy || moduleIndex === 0} onClick={() => void moveModule(module, -1)}>↑</button>
               <button className="btn secondary small" disabled={busy || moduleIndex === modules.length - 1} onClick={() => void moveModule(module, 1)}>↓</button>
               <button className="btn secondary small" disabled={busy} onClick={() => startEditModule(module)}>Editar</button>
@@ -3309,12 +3644,31 @@ function AdminProgramContent({
             </div>
             {module.description && <p className="muted">{module.description}</p>}
             <div className="list">
-              {(module.lessons ?? []).map((item, lessonIndex) => (
-                <div className="list-item" key={item.id}>
+              {(module.lessons ?? []).map((item, lessonIndex) => {
+                const thumb = lessonThumbs[item.id];
+                const externalVideo = thumb?.externalUrl && /\.(mp4|webm|mov)(\?|$)/i.test(thumb.externalUrl) ? thumb.externalUrl : null;
+                const thumbSrc = thumb?.videoUrl ?? externalVideo;
+                return (
+                <div
+                  className={`list-item admin-ux-lesson${dragLesson?.lessonId === item.id ? " admin-ux-dragging" : ""}`}
+                  key={item.id}
+                  draggable={!busy}
+                  onDragStart={(e) => { e.stopPropagation(); setDragLesson({ moduleId: module.id, lessonId: item.id }); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", item.id); }}
+                  onDragOver={(e) => { if (dragLesson?.moduleId === module.id && dragLesson.lessonId !== item.id) { e.preventDefault(); e.stopPropagation(); } }}
+                  onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (dragLesson?.moduleId === module.id) void reorderLessons(module, dragLesson.lessonId, item.id); setDragLesson(null); }}
+                  onDragEnd={() => setDragLesson(null)}
+                >
+                  <span className="muted small" title="Arraste para reordenar" aria-hidden="true">⠿</span>
+                  <div className="admin-thumb small-thumb admin-ux-lesson-thumb">
+                    {thumbSrc
+                      ? <VideoThumb src={thumbSrc} />
+                      : <span className="muted small">{lessonTypeLabelAdmin(item.lesson_type)}</span>}
+                  </div>
                   <span className="grow">
-                    <strong>{item.title}</strong>
+                    <strong>Aula {moduleIndex + 1}.{lessonIndex + 1} · {item.title}</strong>
                     <span className="muted small" style={{ display: "block" }}>
                       {lessonTypeLabelAdmin(item.lesson_type)}{item.is_preview ? " · prévia gratuita" : ""}
+                      {item.duration_seconds ? ` · ${Math.round(item.duration_seconds / 60)} min` : ""}
                     </span>
                   </span>
                   <button className="btn secondary small" disabled={busy || lessonIndex === 0} onClick={() => void moveLesson(module, item, -1)}>↑</button>
@@ -3322,7 +3676,8 @@ function AdminProgramContent({
                   <button className="btn secondary small" disabled={busy} onClick={() => void startEditLesson(item)}>Editar</button>
                   <button className="btn danger small" disabled={busy} onClick={() => void deleteLesson(item)}>Excluir</button>
                 </div>
-              ))}
+                );
+              })}
               {(module.lessons ?? []).length === 0 && <p className="muted">Sem aulas neste módulo.</p>}
             </div>
           </section>
@@ -3334,7 +3689,7 @@ function AdminProgramContent({
             <label>Módulo
               <select required value={lesson.module_id} onChange={(e) => setLesson({ ...lesson, module_id: e.target.value })}>
                 <option value="">Selecione</option>
-                {modules.map((module) => <option key={module.id} value={module.id}>{module.title}</option>)}
+                {modules.map((module, index) => <option key={module.id} value={module.id}>Módulo {index + 1} · {module.title}</option>)}
               </select>
             </label>
             <label>Título<input required value={lesson.title} onChange={(e) => setLesson({ ...lesson, title: e.target.value })} /></label>
@@ -3352,7 +3707,7 @@ function AdminProgramContent({
               {editingLesson && existingContent?.video_path ? "Substituir vídeo da aula" : "Vídeo da aula"}
               <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
             </label>
-            <label>Ou URL externa HTTPS do vídeo<input type="url" value={lesson.external_video_url} onChange={(e) => setLesson({ ...lesson, external_video_url: e.target.value })} placeholder="https://..." /></label>
+            <label>Ou link do vídeo (endereço https)<input type="url" value={lesson.external_video_url} onChange={(e) => setLesson({ ...lesson, external_video_url: e.target.value })} placeholder="https://..." /></label>
             <label>
               {editingLesson && existingContent?.attachment_path ? "Substituir material complementar" : "Material complementar"}
               <input type="file" accept="application/pdf,image/*" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
@@ -3360,7 +3715,7 @@ function AdminProgramContent({
             <label>Texto / ficha de treino<textarea rows={6} value={lesson.body} onChange={(e) => setLesson({ ...lesson, body: e.target.value })} /></label>
             <label className="checkbox">
               <input type="checkbox" checked={lesson.is_preview} onChange={(e) => setLesson({ ...lesson, is_preview: e.target.checked })} />
-              Prévia gratuita (visível sem matrícula)
+              Aula de prévia gratuita (qualquer pessoa pode assistir, sem comprar)
             </label>
             {optimizing && (
               <MediaOptimizeProgress
@@ -3403,6 +3758,10 @@ function AdminProducts({
   const [editingVariant, setEditingVariant] = useState<ProductVariant | null>(null);
   const [variant, setVariant] = useState({ name: "", price: "", stock: "0", sku: "", is_active: true });
   const [imageProduct, setImageProduct] = useState<Product | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [step, setStep] = useState(0);
+  const formRef = useRef<HTMLElement | null>(null);
+  const imagePreviewUrl = useAdminUxObjectUrl(image);
   const [imageAltDrafts, setImageAltDrafts] = useState<Record<string, string>>({});
   const normalizedQuery = globalQuery.trim().toLowerCase();
   const visibleProducts = products.filter((product) =>
@@ -3410,9 +3769,22 @@ function AdminProducts({
       .some((value) => value?.toLowerCase().includes(normalizedQuery)),
   );
 
+  function startNewProduct() {
+    setEditing(null);
+    setImage(null);
+    setStep(0);
+    setForm({
+      category_id: categories.find((category) => category.is_active)?.id ?? "",
+      name: "", description: "", price: "0", compare_at: "", stock: "0", sku: "", status: "draft",
+    });
+    setShowForm(true);
+  }
+
   function startEdit(product?: Product) {
     setEditing(product ?? null);
     setImage(null);
+    setStep(0);
+    setShowForm(Boolean(product));
     setForm(product ? {
       category_id: product.category_id ?? "",
       name: product.name,
@@ -3502,8 +3874,26 @@ function AdminProducts({
     }
   }
 
+  // Atalho ?novo=1: abre direto o cadastro de um produto novo.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (new URLSearchParams(window.location.search).get("novo") === "1") startNewProduct();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (showForm) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [showForm]);
+
   async function save(event: FormEvent) {
     event.preventDefault();
+    // Enter no meio do passo a passo só avança; salvar é no passo final.
+    if (step < 2) {
+      if (step === 0 && !form.name.trim()) { onError("Dê um nome ao produto para continuar."); return; }
+      setStep(step + 1);
+      return;
+    }
+    if (!form.name.trim()) { setStep(0); onError("Dê um nome ao produto para continuar."); return; }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -3556,9 +3946,101 @@ function AdminProducts({
           image_added: Boolean(image),
         });
       }
-      onNotice(withOptimizationNotice(editing ? "Produto atualizado." : "Produto criado.", results));
+      onNotice(withOptimizationNotice(
+        payload.status === "active"
+          ? "Produto publicado na loja: já está à venda."
+          : payload.status === "archived"
+            ? "Produto arquivado: saiu da loja."
+            : "Produto salvo como rascunho: só você vê, ainda não está à venda.",
+        results,
+      ));
       startEdit(undefined);
       await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setProductStatus(product: Product, status: "draft" | "archived") {
+    const question = status === "archived"
+      ? `Arquivar "${product.name}"? Ele sai da loja e ninguém mais consegue comprar.`
+      : `Voltar "${product.name}" para rascunho? Ele continua fora da loja, só você vê, até você colocar à venda de novo.`;
+    if (!window.confirm(question)) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("products").update({ status }).eq("id", product.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "update_product", "product", product.id, { name: product.name, status });
+      onNotice(status === "archived"
+        ? "Produto arquivado: saiu da loja."
+        : "Produto voltou para rascunho: só você vê.");
+      if (editing?.id === product.id) startEdit(undefined);
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function duplicateProduct(product: Product) {
+    if (!window.confirm(`Duplicar "${product.name}"? A cópia nasce como rascunho (só você vê), com fotos e variações. O código do produto não é copiado.`)) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.from("products").insert({
+        category_id: product.category_id,
+        name: `${product.name} (cópia)`,
+        description: product.description,
+        price_cents: product.price_cents,
+        compare_at_price_cents: product.compare_at_price_cents,
+        currency: product.currency,
+        stock_quantity: product.stock_quantity,
+        sku: null,
+        status: "draft",
+        slug: `${slugify(product.name) || "produto"}-${crypto.randomUUID().slice(0, 6)}`,
+        created_by: me.id,
+      }).select("*").single();
+      if (error) throw error;
+      const copiedImages: NonNullable<Product["images"]> = [];
+      const sortedImages = [...(product.images ?? [])].sort((a, b) => a.position - b.position);
+      for (const [index, item] of sortedImages.entries()) {
+        const fileName = item.storage_path.split("/").pop() || `foto-${index + 1}.jpg`;
+        const copiedPath = `${data.id}/${index + 1}-${fileName}`;
+        const { error: copyError } = await supabase.storage.from("product-media").copy(item.storage_path, copiedPath);
+        if (copyError) continue;
+        const { data: imageRow, error: imageError } = await supabase.from("product_images").insert({
+          product_id: data.id,
+          storage_path: copiedPath,
+          alt_text: item.alt_text,
+          position: item.position,
+        }).select("*").single();
+        if (!imageError && imageRow) copiedImages.push({ ...imageRow, url: item.url });
+      }
+      const copiedVariants: ProductVariant[] = [];
+      for (const item of product.variants ?? []) {
+        const { data: variantRow, error: variantError } = await supabase.from("product_variants").insert({
+          product_id: data.id,
+          name: item.name,
+          sku: null,
+          price_cents: item.price_cents,
+          stock_quantity: item.stock_quantity,
+          is_active: item.is_active,
+        }).select("*").single();
+        if (!variantError && variantRow) copiedVariants.push(variantRow as ProductVariant);
+      }
+      await logAdminAction(me.id, "create_product", "product", data.id, {
+        name: data.name,
+        status: "draft",
+        duplicated_from: product.id,
+        images_copied: copiedImages.length,
+        variants_copied: copiedVariants.length,
+      });
+      onNotice("Produto duplicado como rascunho: só você vê. Ajuste o que quiser antes de colocar à venda.");
+      await reload();
+      startEdit({ ...(data as Product), category: product.category, images: copiedImages, variants: copiedVariants });
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -3699,6 +4181,153 @@ function AdminProducts({
   return (
     <div className="list">
       <section className="card panel">
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <div className="grow">
+            <h2>Produtos da loja</h2>
+            <p className="muted small">Rascunho só você vê; à venda aparece na loja para todo mundo.</p>
+          </div>
+          <button type="button" className="btn" disabled={busy} onClick={startNewProduct}>+ Novo produto</button>
+        </div>
+      </section>
+
+      {showForm && (
+      <section className="card panel admin-ux-wizard" ref={formRef}>
+        <h2>{editing ? "Editar produto" : "Novo produto"}</h2>
+        <AdminUxSteps steps={["Foto e nome", "Preço e estoque", "Revisar e publicar"]} step={step} onStep={setStep} />
+        <form className="form" onSubmit={save}>
+          {step === 0 && (
+            <>
+              <label>{editing ? "Adicionar foto do produto" : "Foto do produto"}
+                <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files?.[0] ?? null)} />
+              </label>
+              {(imagePreviewUrl || (editing?.images?.length ?? 0) > 0) && (
+                <div className="admin-thumb admin-ux-preview-cover">
+                  {imagePreviewUrl
+                    ? // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imagePreviewUrl} alt="Prévia da foto escolhida" />
+                    : (() => {
+                        const first = [...(editing?.images ?? [])].sort((a, b) => a.position - b.position)[0];
+                        return first?.url
+                          ? <SignedImage bucket="product-media" path={first.storage_path} url={first.url} alt={form.name || "Foto atual"} transformWidth={540} width={540} height={540} />
+                          : <span className="muted small">Foto já cadastrada</span>;
+                      })()}
+                </div>
+              )}
+              <label>Nome do produto<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Ex.: Whey protein 900 g" /></label>
+              <label>Descrição<textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Conte o que é, para quem é e o que vem na embalagem." /></label>
+              <label>Categoria
+                <select value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
+                  <option value="">Sem categoria</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}{category.is_active ? "" : " (escondida da loja)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!form.name.trim() && <p className="muted small">Dê um nome ao produto para continuar.</p>}
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <div className="form-row">
+                <label>Preço via Pix (R$)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+                <label>Preço anterior (R$, opcional — mostra o desconto)<input type="number" min={0} step="0.01" value={form.compare_at} onChange={(e) => setForm({ ...form, compare_at: e.target.value })} /></label>
+                <label>Estoque (quantos você tem)<input type="number" min={0} value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></label>
+                <label>Código do produto (opcional)<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="Seu código interno, se tiver" /></label>
+              </div>
+              <p className="muted small">
+                A pessoa vê: <strong>{adminUxPriceLabel(form.price)}</strong>
+                {form.compare_at ? <> · antes <s>{adminUxPriceLabel(form.compare_at)}</s></> : null}
+                {" "}· estoque {Number(form.stock) || 0}
+              </p>
+              {(Number(form.stock) || 0) === 0 && <p className="muted small">Com estoque zero, a pessoa vê o produto como esgotado.</p>}
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <label>Situação na loja
+                <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                  <option value="draft">Rascunho — só você vê</option>
+                  <option value="active">À venda — aparece na loja para todos</option>
+                  <option value="archived">Arquivado — fora da loja</option>
+                </select>
+              </label>
+              <p className="muted small">É assim que a pessoa vê o produto na loja:</p>
+              <article className="admin-ux-preview">
+                <div className="admin-thumb admin-ux-preview-cover">
+                  {imagePreviewUrl
+                    ? // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imagePreviewUrl} alt="" />
+                    : (() => {
+                        const first = [...(editing?.images ?? [])].sort((a, b) => a.position - b.position)[0];
+                        return first?.url
+                          ? <SignedImage bucket="product-media" path={first.storage_path} url={first.url} alt="" transformWidth={540} width={540} height={540} />
+                          : <span className="muted small">Sem foto ainda</span>;
+                      })()}
+                </div>
+                <AdminUxStatusBadge status={form.status} long />
+                <strong>{form.name.trim() || "Sem nome ainda"}</strong>
+                <p>
+                  <strong>{adminUxPriceLabel(form.price)}</strong>
+                  {form.compare_at ? <span className="muted"> · antes <s>{adminUxPriceLabel(form.compare_at)}</s></span> : null}
+                  <span className="muted"> · estoque {Number(form.stock) || 0}</span>
+                </p>
+                {form.status === "draft" && <p className="muted small">Como rascunho, ninguém além de você vê este produto. Você coloca à venda quando estiver pronto.</p>}
+              </article>
+            </>
+          )}
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            {step > 0 && <button type="button" className="btn secondary" disabled={busy} onClick={() => setStep(step - 1)}>← Voltar</button>}
+            {step < 2 && (
+              <button type="button" className="btn" disabled={busy || (step === 0 && !form.name.trim())} onClick={() => setStep(step + 1)}>Continuar →</button>
+            )}
+            {step === 2 && (
+              <button className="btn" disabled={busy}>
+                {busy ? "Salvando..." : form.status === "active" ? "Publicar na loja" : form.status === "archived" ? "Salvar arquivado" : "Salvar como rascunho"}
+              </button>
+            )}
+            <button type="button" className="btn secondary" disabled={busy} onClick={() => startEdit(undefined)}>Fechar sem salvar</button>
+          </div>
+        </form>
+      </section>
+      )}
+
+      <section className="list">
+        {visibleProducts.length === 0 && <Empty title="Nenhum produto neste filtro"><p>Toque em “Novo produto” acima ou limpe a busca global.</p></Empty>}
+        {visibleProducts.map((product) => {
+          const firstImage = [...(product.images ?? [])].sort((a, b) => a.position - b.position)[0];
+          return (
+          <article className="card list-item" key={product.id}>
+            <div className="admin-thumb small-thumb admin-ux-list-thumb">
+              {firstImage?.url
+                ? <SignedImage bucket="product-media" path={firstImage.storage_path} url={firstImage.url} alt={product.name} transformWidth={360} width={360} height={360} />
+                : <span className="muted small">Sem foto</span>}
+            </div>
+            <div className="grow">
+              <strong>{product.name}</strong>
+              <div className="muted small">
+                <AdminUxStatusBadge status={product.status} />{" "}
+                {formatMoney(product.price_cents, product.currency)} · estoque {product.stock_quantity}
+                {product.category?.name ? ` · ${product.category.name}` : " · Sem categoria"}
+                {(product.variants?.length ?? 0) > 0 ? ` · ${product.variants?.length} variações` : ""}
+                {(product.images?.length ?? 0) > 0 ? ` · ${product.images?.length} fotos` : ""}
+              </div>
+            </div>
+            <button className="btn secondary small" disabled={busy} onClick={() => startEdit(product)}>Editar</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => { setImageProduct(product); setImageAltDrafts(Object.fromEntries((product.images ?? []).map((item) => [item.id, item.alt_text]))); }}>Fotos</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => { setVariantProduct(product); startEditVariant(undefined); }}>Variações</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => void duplicateProduct(product)}>Duplicar</button>
+            {product.status === "archived"
+              ? <button className="btn secondary small" disabled={busy} onClick={() => void setProductStatus(product, "draft")}>Voltar a rascunho</button>
+              : <button className="btn secondary small" disabled={busy} onClick={() => void setProductStatus(product, "archived")}>Arquivar</button>}
+            <button className="btn danger small" disabled={busy} onClick={() => void remove(product)}>Excluir</button>
+          </article>
+          );
+        })}
+      </section>
+
+      <section className="card panel">
         <h2>Categorias da loja</h2>
         <div className="list">
           {categories.map((category) => (
@@ -3706,7 +4335,7 @@ function AdminProducts({
               <div className="grow">
                 <strong>{category.name}</strong>
                 <div className="muted small">
-                  {category.is_active ? "Ativa" : "Inativa"} · posição {category.position}
+                  {category.is_active ? "Aparece na loja" : "Escondida da loja"} · ordem {category.position}
                   {category.description ? ` · ${category.description}` : ""}
                 </div>
               </div>
@@ -3719,7 +4348,7 @@ function AdminProducts({
           <h3>{editingCategory ? "Editar categoria" : "Nova categoria"}</h3>
           <div className="form-row">
             <label>Nome<input required value={categoryForm.name} onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })} /></label>
-            <label>Posição<input type="number" value={categoryForm.position} onChange={(e) => setCategoryForm({ ...categoryForm, position: e.target.value })} /></label>
+            <label>Ordem na loja (número menor aparece antes)<input type="number" value={categoryForm.position} onChange={(e) => setCategoryForm({ ...categoryForm, position: e.target.value })} /></label>
           </div>
           <label>Descrição<textarea rows={2} value={categoryForm.description} onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })} /></label>
           <label className="checkbox">
@@ -3733,59 +4362,6 @@ function AdminProducts({
         </form>
       </section>
 
-      <section className="card panel">
-        <h2>{editing ? "Editar produto" : "Novo produto da Movah"}</h2>
-        <form className="form" onSubmit={save}>
-          <label>Nome<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-          <label>Descrição<textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-          <div className="form-row">
-            <label>Categoria
-              <select value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
-                <option value="">Sem categoria</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}{category.is_active ? "" : " (inativa)"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>Status
-              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="draft">Rascunho</option><option value="active">Ativo na loja</option><option value="archived">Arquivado</option>
-              </select>
-            </label>
-            <label>Preço via Pix (R$)<input type="number" min={0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
-            <label>Preço anterior (R$)<input type="number" min={0} step="0.01" value={form.compare_at} onChange={(e) => setForm({ ...form, compare_at: e.target.value })} /></label>
-            <label>Estoque<input type="number" min={0} value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></label>
-            <label>SKU<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
-          </div>
-          <label>{editing ? "Adicionar foto do produto" : "Foto do produto"}<input type="file" accept="image/*" onChange={(e) => setImage(e.target.files?.[0] ?? null)} /></label>
-          <div className="row">
-            <button className="btn" disabled={busy}>{busy ? "Salvando..." : editing ? "Salvar produto" : "Criar produto"}</button>
-            {editing && <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>Cancelar edição</button>}
-          </div>
-        </form>
-      </section>
-
-      <section className="list">
-        {visibleProducts.length === 0 && <Empty title="Nenhum produto neste filtro"><p>Cadastre produtos acima ou limpe a busca global.</p></Empty>}
-        {visibleProducts.map((product) => (
-          <article className="card list-item" key={product.id}>
-            <div className="grow">
-              <strong>{product.name}</strong>
-              <div className="muted small">
-                {product.category?.name ?? "Sem categoria"} · {product.status} · {formatMoney(product.price_cents, product.currency)} · estoque {product.stock_quantity}
-                {(product.variants?.length ?? 0) > 0 ? ` · ${product.variants?.length} variações` : ""}
-                {(product.images?.length ?? 0) > 0 ? ` · ${product.images?.length} imagens` : ""}
-              </div>
-            </div>
-            <button className="btn secondary small" onClick={() => { setImageProduct(product); setImageAltDrafts(Object.fromEntries((product.images ?? []).map((item) => [item.id, item.alt_text]))); }}>Imagens</button>
-            <button className="btn secondary small" onClick={() => { setVariantProduct(product); startEditVariant(undefined); }}>Variações</button>
-            <button className="btn secondary small" onClick={() => startEdit(product)}>Editar</button>
-            <button className="btn danger small" onClick={() => void remove(product)}>Excluir</button>
-          </article>
-        ))}
-      </section>
 
       {imageProduct && (
         <Modal title={`Imagens: ${imageProduct.name}`} onClose={() => setImageProduct(null)} wide>
@@ -3820,7 +4396,7 @@ function AdminProducts({
                 <span className="grow">
                   <strong>{item.name}</strong>
                   <span className="muted small" style={{ display: "block" }}>
-                    {item.is_active ? "Ativa" : "Inativa"} · Estoque {item.stock_quantity}{item.sku ? ` · ${item.sku}` : ""}
+                    {item.is_active ? "Ativa" : "Inativa"} · Estoque {item.stock_quantity}{item.sku ? ` · código ${item.sku}` : ""}
                   </span>
                 </span>
                 <strong>{formatMoney(item.price_cents ?? variantProduct.price_cents, variantProduct.currency)}</strong>
@@ -3834,7 +4410,7 @@ function AdminProducts({
               <div className="form-row">
                 <label>Preço específico (R$, opcional)<input type="number" min={0} step="0.01" value={variant.price} onChange={(e) => setVariant({ ...variant, price: e.target.value })} /></label>
                 <label>Estoque<input type="number" min={0} value={variant.stock} onChange={(e) => setVariant({ ...variant, stock: e.target.value })} /></label>
-                <label>SKU<input value={variant.sku} onChange={(e) => setVariant({ ...variant, sku: e.target.value })} /></label>
+                <label>Código da variação (opcional)<input value={variant.sku} onChange={(e) => setVariant({ ...variant, sku: e.target.value })} /></label>
               </div>
               <label className="checkbox">
                 <input type="checkbox" checked={variant.is_active} onChange={(e) => setVariant({ ...variant, is_active: e.target.checked })} />

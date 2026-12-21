@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { Icon } from "@/components/icons";
 import { Empty, Loading, Modal } from "@/components/ui";
@@ -21,6 +21,28 @@ const STATUS_LABEL: Record<Challenge["status"], string> = {
   published: "Publicado",
   archived: "Arquivado",
 };
+const STATUS_BADGE: Record<Challenge["status"], string> = {
+  draft: "admin-ux-badge-draft",
+  published: "admin-ux-badge-published",
+  archived: "admin-ux-badge-archived",
+};
+const STATUS_HELP: Record<Challenge["status"], string> = {
+  draft: "Só você vê. Dá para montar os dias com calma e publicar depois.",
+  published: "Aparece no carrossel do feed e na tela Desafios, para todo mundo.",
+  archived: "Sai da vitrine, mas quem já entrou continua com acesso.",
+};
+const ITEM_LABEL: Record<ChallengeItemType, string> = {
+  video: "Videoaula",
+  recipe: "Receita",
+  task: "Tarefa",
+  text: "Leitura",
+};
+const WIZARD_STEPS = ["Informações", "Preço, vagas e datas", "Revisar e publicar"];
+
+function formatDay(value: string): string {
+  if (!value) return "";
+  return new Date(`${value}T12:00:00`).toLocaleDateString("pt-BR");
+}
 
 export default function AdminChallenges({
   me,
@@ -38,11 +60,15 @@ export default function AdminChallenges({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<Challenge | null>(null);
   const [cover, setCover] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  const [step, setStep] = useState(1);
   const [contentChallenge, setContentChallenge] = useState<Challenge | null>(null);
   const [form, setForm] = useState({
     title: "", subtitle: "", description: "", duration_days: "21",
     starts_on: "", ends_on: "", price: "0", max_participants: "", status: "draft",
   });
+  const formRef = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -57,9 +83,18 @@ export default function AdminChallenges({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!cover) { setCoverPreview(null); return; }
+    const url = URL.createObjectURL(cover);
+    setCoverPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [cover]);
+
   function startEdit(challenge?: Challenge) {
     setEditing(challenge ?? null);
     setCover(null);
+    setStep(1);
     setForm(challenge ? {
       title: challenge.title,
       subtitle: challenge.subtitle ?? "",
@@ -76,8 +111,38 @@ export default function AdminChallenges({
     });
   }
 
+  // Atalho "novo desafio": abre direto no passo 1 do cadastro.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("novo") !== "1") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    startEdit(undefined);
+    const timer = window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      titleRef.current?.focus();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const titleOk = form.title.trim().length >= 3;
+  const priceCents = Math.round((Number(form.price.replace(",", ".")) || 0) * 100);
+  const status = form.status as Challenge["status"];
+  const previewCover = coverPreview ?? editing?.cover_url ?? null;
+
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (step < 3) {
+      if (step === 1 && !titleOk) {
+        onError("Dê um nome ao desafio para continuar (pelo menos 3 letras).");
+        return;
+      }
+      setStep(step + 1);
+      return;
+    }
+    if (!titleOk) {
+      setStep(1);
+      onError("Dê um nome ao desafio para continuar (pelo menos 3 letras).");
+      return;
+    }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -88,11 +153,11 @@ export default function AdminChallenges({
         duration_days: Math.max(1, Number(form.duration_days) || 21),
         starts_on: form.starts_on || null,
         ends_on: form.ends_on || null,
-        price_cents: Math.round(Number(form.price.replace(",", ".")) * 100),
+        price_cents: priceCents,
         currency: "BRL",
         max_participants: form.max_participants ? Number(form.max_participants) : null,
-        status: form.status as Challenge["status"],
-        published_at: form.status === "published" ? new Date().toISOString() : editing?.published_at ?? null,
+        status,
+        published_at: status === "published" ? new Date().toISOString() : editing?.published_at ?? null,
         updated_at: new Date().toISOString(),
       };
       let challengeId = editing?.id;
@@ -126,14 +191,98 @@ export default function AdminChallenges({
       }
       onNotice(withOptimizationNotice(
         editing
-          ? "Desafio atualizado."
-          : "Desafio criado. Agora monte os dias com videoaulas, receitas e tarefas, e publique quando estiver pronto.",
+          ? `Desafio "${payload.title}" salvo (${STATUS_LABEL[status].toLowerCase()}).`
+          : status === "published"
+            ? `Desafio "${payload.title}" publicado. Agora monte os dias com videoaulas, receitas e tarefas em "Dias e conteúdo".`
+            : `Desafio "${payload.title}" criado como rascunho. Monte os dias em "Dias e conteúdo" e publique quando estiver pronto.`,
         results,
       ));
       startEdit(undefined);
       await load();
     } catch (err) {
       onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setStatus(challenge: Challenge, next: Challenge["status"]) {
+    if (next === "archived" && !window.confirm(
+      `Arquivar "${challenge.title}"?\n\nEle sai da vitrine, mas quem já entrou continua com acesso. Dá para voltar para rascunho depois.`,
+    )) return;
+    try {
+      const { error } = await getSupabase().from("challenges")
+        .update({ status: next, updated_at: new Date().toISOString() }).eq("id", challenge.id);
+      if (error) throw error;
+      await logAdminAction(me.id, "update_challenge", "challenge", challenge.id, { status: next });
+      onNotice(next === "archived"
+        ? `Desafio "${challenge.title}" arquivado. Quem já entrou mantém o acesso.`
+        : `Desafio "${challenge.title}" voltou para rascunho (só você vê).`);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
+  async function duplicate(challenge: Challenge) {
+    if (!window.confirm(
+      `Duplicar "${challenge.title}"?\n\nA cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes. Você revisa e publica quando quiser.`,
+    )) return;
+    setBusy(true);
+    const supabase = getSupabase();
+    try {
+      const days = await loadChallengeContent(challenge.id, me.id);
+      const title = `${challenge.title} (cópia)`.slice(0, 140);
+      const { data, error } = await supabase.from("challenges").insert({
+        slug: `${slugify(title) || "desafio"}-${crypto.randomUUID().slice(0, 6)}`,
+        title,
+        subtitle: challenge.subtitle,
+        description: challenge.description,
+        cover_path: challenge.cover_path,
+        duration_days: challenge.duration_days,
+        starts_on: challenge.starts_on,
+        ends_on: challenge.ends_on,
+        price_cents: challenge.price_cents,
+        currency: challenge.currency,
+        max_participants: challenge.max_participants,
+        status: "draft",
+        published_at: null,
+        created_by: me.id,
+      }).select("id").single();
+      if (error) throw error;
+      for (const day of days) {
+        const { data: newDay, error: dayError } = await supabase.from("challenge_days").insert({
+          challenge_id: data.id,
+          day_number: day.day_number,
+          title: day.title,
+          description: day.description,
+        }).select("id").single();
+        if (dayError) throw dayError;
+        const items = [...(day.items ?? [])].sort((a, b) => a.position - b.position);
+        if (items.length) {
+          const { error: itemsError } = await supabase.from("challenge_items").insert(items.map((item) => ({
+            day_id: newDay.id,
+            item_type: item.item_type,
+            title: item.title,
+            body: item.body,
+            ingredients: item.ingredients,
+            preparation: item.preparation,
+            video_path: item.video_path,
+            video_cover_path: item.video_cover_path,
+            image_path: item.image_path,
+            position: item.position,
+          })));
+          if (itemsError) throw itemsError;
+        }
+      }
+      await logAdminAction(me.id, "create_challenge", "challenge", data.id, {
+        title, status: "draft", duplicated_from: challenge.id,
+      });
+      onNotice(`Cópia criada como rascunho: "${title}". Edite o que quiser e publique quando estiver pronta.`);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+      await load();
     } finally {
       setBusy(false);
     }
@@ -162,67 +311,169 @@ export default function AdminChallenges({
 
   return (
     <div className="list">
-      <section className="card panel">
-        <h2>{editing ? "Editar desafio" : "Novo desafio"}</h2>
+      <section className="card panel admin-ux-wizard" ref={formRef}>
+        <h2>{editing ? `Editar desafio — ${editing.title}` : "Novo desafio"}</h2>
         <p className="muted small">
-          O desafio publicado aparece no carrossel logo abaixo dos stories no feed e na
-          tela Desafios. Preço zero é grátis (entra direto); com preço, a entrada é pelo
-          Pix no WhatsApp e libera depois que você confirmar em Pedidos e Pix.
+          Cadastre em 3 passos. Publicado, o desafio aparece no carrossel logo abaixo dos
+          stories no feed e na tela Desafios. Preço zero é grátis (a pessoa entra direto);
+          com preço, a entrada é pelo Pix no WhatsApp e libera depois que você confirmar
+          em Pedidos e Pix.
         </p>
+        <ol className="admin-ux-steps">
+          {WIZARD_STEPS.map((label, index) => {
+            const number = index + 1;
+            return (
+              <li key={label} className={`admin-ux-step${step === number ? " is-current" : ""}${step > number ? " is-done" : ""}`}>
+                <button
+                  type="button"
+                  aria-current={step === number ? "step" : undefined}
+                  disabled={number > step && !titleOk}
+                  onClick={() => setStep(number)}
+                >
+                  <span>{number}</span> {label}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
         <form className="form" onSubmit={save}>
-          <label>Nome do desafio
-            <input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
-              placeholder="Ex.: Desafio 21 dias — constância" />
-          </label>
-          <label>Chamada curta
-            <input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })}
-              placeholder="Ex.: Treino e receita todo dia, junto com a turma" />
-          </label>
-          <label>Descrição
-            <textarea rows={5} value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Conte como o desafio funciona, o que tem dentro e pra quem é. Sem promessa de resultado." />
-          </label>
-          <div className="form-row">
-            <label>Duração (dias)
-              <input type="number" min={1} max={365} value={form.duration_days}
-                onChange={(e) => setForm({ ...form, duration_days: e.target.value })} />
-            </label>
-            <label>Preço via Pix (R$)
-              <input type="number" min={0} step="0.01" value={form.price}
-                onChange={(e) => setForm({ ...form, price: e.target.value })} />
-            </label>
-            <label>Vagas (vazio = sem limite)
-              <input type="number" min={1} value={form.max_participants}
-                onChange={(e) => setForm({ ...form, max_participants: e.target.value })} />
-            </label>
-          </div>
-          <div className="form-row">
-            <label>Começa em
-              <input type="date" value={form.starts_on}
-                onChange={(e) => setForm({ ...form, starts_on: e.target.value })} />
-            </label>
-            <label>Termina em
-              <input type="date" value={form.ends_on}
-                onChange={(e) => setForm({ ...form, ends_on: e.target.value })} />
-            </label>
-            <label>Status
-              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="draft">Rascunho (só você vê)</option>
-                <option value="published">Publicado (aparece no feed)</option>
-                <option value="archived">Arquivado (quem entrou mantém acesso)</option>
-              </select>
-            </label>
-          </div>
-          <label>Capa do desafio
-            <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
-          </label>
+          {step === 1 && (
+            <>
+              <label>Nome do desafio *
+                <input ref={titleRef} required value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  placeholder="Ex.: Desafio 21 dias — constância" />
+                <span className="muted small">É o nome grande que a pessoa vê no carrossel.</span>
+              </label>
+              <label>Chamada curta
+                <input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })}
+                  placeholder="Ex.: Treino e receita todo dia, junto com a turma" />
+                <span className="muted small">Uma frase convidando a participar, sem promessa de resultado.</span>
+              </label>
+              <label>Descrição
+                <textarea rows={5} value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  placeholder="Conte como o desafio funciona, o que tem dentro e pra quem é. Sem promessa de resultado." />
+                <span className="muted small">Aparece na página do desafio, antes de a pessoa entrar.</span>
+              </label>
+              <label>Capa do desafio
+                <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
+                <span className="muted small">
+                  {editing?.cover_url && !cover
+                    ? "Já tem capa. Escolha outra foto só se quiser trocar."
+                    : "A foto que chama atenção no carrossel. Dá para colocar depois também."}
+                </span>
+              </label>
+              {previewCover && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="admin-ux-preview-cover" src={previewCover} alt="Capa do desafio" />
+              )}
+              {!titleOk && <p className="muted small">Dê um nome ao desafio para continuar.</p>}
+            </>
+          )}
+
+          {step === 2 && (
+            <>
+              <div className="form-row">
+                <label>Duração (dias)
+                  <input type="number" min={1} max={365} value={form.duration_days}
+                    onChange={(e) => setForm({ ...form, duration_days: e.target.value })} />
+                  <span className="muted small">Quantos dias de conteúdo a turma vai acompanhar.</span>
+                </label>
+                <label>Preço via Pix (R$)
+                  <input type="number" min={0} step="0.01" value={form.price}
+                    onChange={(e) => setForm({ ...form, price: e.target.value })} />
+                  <span className="muted small">Zero = grátis, entra direto. Com preço, paga no Pix pelo WhatsApp.</span>
+                </label>
+                <label>Vagas (vazio = sem limite)
+                  <input type="number" min={1} value={form.max_participants}
+                    onChange={(e) => setForm({ ...form, max_participants: e.target.value })} />
+                  <span className="muted small">Quantas pessoas podem entrar na turma.</span>
+                </label>
+              </div>
+              <div className="form-row">
+                <label>Começa em
+                  <input type="date" value={form.starts_on}
+                    onChange={(e) => setForm({ ...form, starts_on: e.target.value })} />
+                  <span className="muted small">Opcional. Vazio = pode entrar a qualquer momento.</span>
+                </label>
+                <label>Termina em
+                  <input type="date" value={form.ends_on}
+                    onChange={(e) => setForm({ ...form, ends_on: e.target.value })} />
+                  <span className="muted small">Opcional. Depois dessa data, não entra mais ninguém novo.</span>
+                </label>
+                <label>Como fica ao salvar
+                  <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                    <option value="draft">Rascunho (só você vê)</option>
+                    <option value="published">Publicado (aparece no feed)</option>
+                    <option value="archived">Arquivado (quem entrou mantém acesso)</option>
+                  </select>
+                  <span className="muted small">{STATUS_HELP[status]}</span>
+                </label>
+              </div>
+            </>
+          )}
+
+          {step === 3 && (
+            <>
+              <p className="muted small" style={{ margin: 0 }}>
+                É assim que o desafio aparece no carrossel do feed. Confira e salve:
+              </p>
+              <div className="admin-ux-preview">
+                {previewCover ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="admin-ux-preview-cover" src={previewCover} alt="" />
+                ) : (
+                  <div className="admin-ux-preview-cover admin-ux-preview-empty">Sem capa ainda</div>
+                )}
+                <span className={`badge ${STATUS_BADGE[status]}`}>{STATUS_LABEL[status]}</span>
+                <strong>{form.title.trim() || "Nome do desafio"}</strong>
+                {form.subtitle.trim() && <span>{form.subtitle.trim()}</span>}
+                <span className="muted small">
+                  {Math.max(1, Number(form.duration_days) || 21)} dias ·{" "}
+                  {priceCents === 0 ? "Grátis" : formatMoney(priceCents, "BRL")}
+                </span>
+              </div>
+              <ul className="muted small admin-ux-summary">
+                <li>{STATUS_HELP[status]}</li>
+                <li>{priceCents === 0
+                  ? "Grátis: a pessoa toca e entra direto, sem pagamento."
+                  : `Pago: ${formatMoney(priceCents, "BRL")} no Pix pelo WhatsApp; você confirma em Pedidos e Pix e a entrada libera.`}</li>
+                <li>{form.max_participants
+                  ? `Vagas: até ${form.max_participants} pessoas.`
+                  : "Vagas: sem limite."}</li>
+                <li>{form.starts_on || form.ends_on
+                  ? `Datas: ${form.starts_on ? `começa em ${formatDay(form.starts_on)}` : "sem data de início"}${form.ends_on ? `, termina em ${formatDay(form.ends_on)}` : ""}.`
+                  : "Datas: sem data marcada, pode entrar a qualquer momento."}</li>
+                <li>Depois de salvar, monte os dias com videoaulas, receitas e tarefas no botão “Dias e conteúdo”.</li>
+              </ul>
+            </>
+          )}
+
           <div className="row">
-            <button className="btn" disabled={busy}>
-              {busy ? "Salvando..." : editing ? "Salvar desafio" : "Criar desafio"}
-            </button>
+            {step > 1 && (
+              <button type="button" className="btn secondary" disabled={busy}
+                onClick={() => setStep(step - 1)}>
+                Voltar
+              </button>
+            )}
+            {step < 3 ? (
+              <button type="button" className="btn" disabled={busy || (step === 1 && !titleOk)}
+                onClick={() => setStep(step + 1)}>
+                Continuar
+              </button>
+            ) : (
+              <button className="btn" disabled={busy}>
+                {busy
+                  ? "Salvando..."
+                  : editing
+                    ? "Salvar desafio"
+                    : status === "published" ? "Publicar desafio" : "Criar desafio como rascunho"}
+              </button>
+            )}
             {editing && (
-              <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>
+              <button type="button" className="btn secondary" disabled={busy}
+                onClick={() => startEdit(undefined)}>
                 Cancelar edição
               </button>
             )}
@@ -232,16 +483,23 @@ export default function AdminChallenges({
 
       {loading ? <Loading inline /> : visible.length === 0 ? (
         <Empty title="Nenhum desafio ainda">
-          <p>Crie o primeiro desafio no formulário acima.</p>
+          <p>Crie o primeiro desafio no passo a passo acima: nome, preço e publicar.</p>
         </Empty>
       ) : (
         <section className="list">
           {visible.map((challenge) => (
             <article className="card list-item" key={challenge.id}>
+              {challenge.cover_url && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="admin-ux-thumb" src={challenge.cover_url} alt="" />
+              )}
               <div className="grow">
-                <strong>{challenge.title}</strong>
+                <strong>{challenge.title}</strong>{" "}
+                <span className={`badge ${STATUS_BADGE[challenge.status]}`}>
+                  {STATUS_LABEL[challenge.status]}
+                </span>
                 <div className="muted small">
-                  {STATUS_LABEL[challenge.status]} · {challenge.duration_days} dias ·{" "}
+                  {challenge.duration_days} dias ·{" "}
                   {challenge.price_cents === 0 ? "Grátis" : formatMoney(challenge.price_cents, challenge.currency)}
                   {" · "}{challenge.participants_count ?? 0} participando
                   {" · "}{challenge.days_count ?? 0} dias montados
@@ -250,7 +508,21 @@ export default function AdminChallenges({
               <button className="btn secondary small" onClick={() => setContentChallenge(challenge)}>
                 Dias e conteúdo
               </button>
-              <button className="btn secondary small" onClick={() => startEdit(challenge)}>Editar</button>
+              <button className="btn secondary small" onClick={() => {
+                startEdit(challenge);
+                formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}>Editar</button>
+              <button className="btn secondary small" disabled={busy}
+                onClick={() => void duplicate(challenge)}>Duplicar</button>
+              {challenge.status === "archived" ? (
+                <button className="btn secondary small" onClick={() => void setStatus(challenge, "draft")}>
+                  Voltar para rascunho
+                </button>
+              ) : (
+                <button className="btn secondary small" onClick={() => void setStatus(challenge, "archived")}>
+                  Arquivar
+                </button>
+              )}
               <button className="btn danger small" onClick={() => void remove(challenge)}>Excluir</button>
             </article>
           ))}
@@ -296,10 +568,16 @@ function AdminChallengeContent({
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoCover, setVideoCover] = useState<File | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [dragDayId, setDragDayId] = useState<string | null>(null);
+  const [dragItem, setDragItem] = useState<{ dayId: string; itemId: string } | null>(null);
   const [participants, setParticipants] = useState<Array<{
     user_id: string; status: string; username: string; display_name: string;
   }>>([]);
   const [addUsername, setAddUsername] = useState("");
+
+  const sortedDays = [...days]
+    .sort((a, b) => a.day_number - b.day_number)
+    .map((day) => ({ ...day, items: [...(day.items ?? [])].sort((a, b) => a.position - b.position) }));
 
   const load = useCallback(async () => {
     try {
@@ -309,6 +587,10 @@ function AdminChallengeContent({
           .select("user_id,status").eq("challenge_id", challenge.id).order("joined_at"),
       ]);
       setDays(content);
+      setDayForm((current) => editingDay ? current : {
+        ...current,
+        day_number: String(content.reduce((max, day) => Math.max(max, day.day_number), 0) + 1),
+      });
       const rows = (participantsResult.data ?? []) as Array<{ user_id: string; status: string }>;
       if (rows.length) {
         const { data: profiles } = await getSupabase().from("profiles")
@@ -328,6 +610,7 @@ function AdminChallengeContent({
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [challenge.id, me.id, onError]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -349,9 +632,11 @@ function AdminChallengeContent({
         : getSupabase().from("challenge_days").insert(payload);
       const { error } = await query;
       if (error) throw error;
-      onNotice(editingDay ? "Dia atualizado." : "Dia criado. Agora adicione videoaula, receita ou tarefa nele.");
+      onNotice(editingDay
+        ? `Dia ${payload.day_number} atualizado.`
+        : `Dia ${payload.day_number} criado. Agora adicione videoaula, receita ou tarefa nele, no botão do próprio dia.`);
       setEditingDay(null);
-      setDayForm({ day_number: String(days.length + 2), title: "", description: "" });
+      setDayForm({ day_number: String(payload.day_number + 1), title: "", description: "" });
       await load();
     } catch (err) {
       onError(errorMessage(err));
@@ -364,8 +649,115 @@ function AdminChallengeContent({
     if (!window.confirm(`Excluir o Dia ${day.day_number} e tudo dentro dele?`)) return;
     const { error } = await getSupabase().from("challenge_days").delete().eq("id", day.id);
     if (error) { onError(errorMessage(error)); return; }
-    onNotice("Dia excluído.");
+    onNotice(`Dia ${day.day_number} excluído.`);
     await load();
+  }
+
+  // Reordena os dias mantendo os números que já existiam (ex.: 1, 2, 3),
+  // só mudando qual dia fica em cada número.
+  async function reorderDays(ordered: ChallengeDay[]) {
+    const numbers = sortedDays.map((day) => day.day_number);
+    const changed = ordered
+      .map((day, index) => ({ day, number: numbers[index] }))
+      .filter(({ day, number }) => day.day_number !== number);
+    if (!changed.length) return;
+    setBusy(true);
+    setDays(ordered.map((day, index) => ({ ...day, day_number: numbers[index] })));
+    try {
+      const supabase = getSupabase();
+      // Números temporários livres evitam choque com o número de outro dia.
+      const used = new Set(numbers);
+      const temps: number[] = [];
+      for (let candidate = 365; candidate >= 1 && temps.length < changed.length; candidate -= 1) {
+        if (!used.has(candidate)) temps.push(candidate);
+      }
+      if (temps.length < changed.length) throw new Error("Sem número livre para reordenar os dias.");
+      for (const [index, { day }] of changed.entries()) {
+        const { error } = await supabase.from("challenge_days")
+          .update({ day_number: temps[index] }).eq("id", day.id);
+        if (error) throw error;
+      }
+      for (const { day, number } of changed) {
+        const { error } = await supabase.from("challenge_days")
+          .update({ day_number: number, updated_at: new Date().toISOString() }).eq("id", day.id);
+        if (error) throw error;
+      }
+      onNotice("Ordem dos dias salva.");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+      await load();
+    }
+  }
+
+  function moveDay(dayId: string, direction: -1 | 1) {
+    const index = sortedDays.findIndex((day) => day.id === dayId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= sortedDays.length) return;
+    const ordered = [...sortedDays];
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    void reorderDays(ordered);
+  }
+
+  function dropDay(event: DragEvent, targetId: string) {
+    event.preventDefault();
+    if (!dragDayId || dragDayId === targetId) { setDragDayId(null); return; }
+    const from = sortedDays.findIndex((day) => day.id === dragDayId);
+    const to = sortedDays.findIndex((day) => day.id === targetId);
+    setDragDayId(null);
+    if (from < 0 || to < 0) return;
+    const ordered = [...sortedDays];
+    const [moved] = ordered.splice(from, 1);
+    ordered.splice(to, 0, moved);
+    void reorderDays(ordered);
+  }
+
+  async function reorderItems(day: ChallengeDay, ordered: ChallengeItem[]) {
+    setBusy(true);
+    setDays((current) => current.map((row) => row.id === day.id
+      ? { ...row, items: ordered.map((item, index) => ({ ...item, position: index })) }
+      : row));
+    try {
+      const supabase = getSupabase();
+      for (const [index, item] of ordered.entries()) {
+        if (item.position === index) continue;
+        const { error } = await supabase.from("challenge_items")
+          .update({ position: index, updated_at: new Date().toISOString() }).eq("id", item.id);
+        if (error) throw error;
+      }
+      onNotice(`Ordem do Dia ${day.day_number} salva.`);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+      await load();
+    }
+  }
+
+  function moveItem(day: ChallengeDay, itemId: string, direction: -1 | 1) {
+    const items = day.items ?? [];
+    const index = items.findIndex((item) => item.id === itemId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= items.length) return;
+    const ordered = [...items];
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    void reorderItems(day, ordered);
+  }
+
+  function dropItem(event: DragEvent, day: ChallengeDay, targetId: string) {
+    event.preventDefault();
+    const dragging = dragItem;
+    setDragItem(null);
+    if (!dragging || dragging.dayId !== day.id || dragging.itemId === targetId) return;
+    const items = day.items ?? [];
+    const from = items.findIndex((item) => item.id === dragging.itemId);
+    const to = items.findIndex((item) => item.id === targetId);
+    if (from < 0 || to < 0) return;
+    const ordered = [...items];
+    const [moved] = ordered.splice(from, 1);
+    ordered.splice(to, 0, moved);
+    void reorderItems(day, ordered);
   }
 
   function startEditItem(day: ChallengeDay, item?: ChallengeItem) {
@@ -378,6 +770,9 @@ function AdminChallengeContent({
       item_type: item.item_type, title: item.title, body: item.body,
       ingredients: item.ingredients, preparation: item.preparation,
     } : { item_type: "video", title: "", body: "", ingredients: "", preparation: "" });
+    window.setTimeout(() => {
+      document.getElementById("admin-ux-item-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
   }
 
   async function uploadTo(path: string, file: File, results: OptimizeResult[]): Promise<string> {
@@ -432,7 +827,12 @@ function AdminChallengeContent({
       }
       await logAdminAction(me.id, editingItem ? "update_challenge_item" : "create_challenge_item",
         "challenge", challenge.id, { item_id: itemId, type: itemForm.item_type, title: itemForm.title });
-      onNotice(withOptimizationNotice(editingItem ? "Conteúdo atualizado." : "Conteúdo adicionado ao dia.", results));
+      onNotice(withOptimizationNotice(
+        editingItem
+          ? `${ITEM_LABEL[itemForm.item_type]} "${itemForm.title.trim()}" salva.`
+          : `${ITEM_LABEL[itemForm.item_type]} "${itemForm.title.trim()}" adicionada ao Dia ${day?.day_number ?? ""}.`,
+        results,
+      ));
       setEditingItem(null);
       setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "" });
       setVideoFile(null);
@@ -482,6 +882,11 @@ function AdminChallengeContent({
   return (
     <Modal title={`Dias e conteúdo — ${challenge.title}`} onClose={onClose} wide>
       <div className="list">
+        <p className="muted small" style={{ margin: 0 }}>
+          Monte como uma plataforma de aulas: cada dia é um capítulo, e dentro dele vão as
+          videoaulas, receitas e tarefas na ordem que a turma assiste. Para mudar a ordem,
+          arraste pela alça ⠿ ou use as setinhas ↑ ↓.
+        </p>
         <section className="card panel">
           <h3>{editingDay ? `Editar Dia ${editingDay.day_number}` : "Adicionar dia"}</h3>
           <form className="form" onSubmit={saveDay}>
@@ -489,6 +894,7 @@ function AdminChallengeContent({
               <label>Dia número
                 <input type="number" min={1} max={365} value={dayForm.day_number}
                   onChange={(e) => setDayForm({ ...dayForm, day_number: e.target.value })} />
+                <span className="muted small">Já vem o próximo número. Cada número só pode ter um dia.</span>
               </label>
               <label>Título do dia
                 <input required value={dayForm.title}
@@ -499,12 +905,13 @@ function AdminChallengeContent({
             <label>Explicação do dia
               <textarea rows={2} value={dayForm.description}
                 onChange={(e) => setDayForm({ ...dayForm, description: e.target.value })} />
+              <span className="muted small">O que a turma vai fazer neste dia, em linguagem simples.</span>
             </label>
             <div className="row">
               <button className="btn small" disabled={busy}>{editingDay ? "Salvar dia" : "Criar dia"}</button>
               {editingDay && (
                 <button type="button" className="btn secondary small"
-                  onClick={() => { setEditingDay(null); setDayForm({ day_number: "1", title: "", description: "" }); }}>
+                  onClick={() => { setEditingDay(null); setDayForm({ day_number: String(sortedDays.reduce((max, day) => Math.max(max, day.day_number), 0) + 1), title: "", description: "" }); }}>
                   Cancelar
                 </button>
               )}
@@ -512,14 +919,32 @@ function AdminChallengeContent({
           </form>
         </section>
 
-        {loading ? <Loading inline /> : days.length === 0 ? (
+        {loading ? <Loading inline /> : sortedDays.length === 0 ? (
           <Empty title="Nenhum dia montado ainda">
             <p>Crie o Dia 1 acima e adicione a primeira videoaula, receita ou tarefa.</p>
           </Empty>
-        ) : days.map((day) => (
-          <section className="card panel" key={day.id}>
+        ) : sortedDays.map((day, dayIndex) => (
+          <section
+            className={`card panel${dragDayId === day.id ? " admin-ux-dragging" : ""}`}
+            key={day.id}
+            onDragOver={(event) => { if (dragDayId) event.preventDefault(); }}
+            onDrop={(event) => dropDay(event, day.id)}
+          >
             <div className="row">
+              <span
+                className="admin-ux-drag-handle"
+                draggable={!busy}
+                title="Arraste para mudar a ordem do dia"
+                aria-label={`Arrastar Dia ${day.day_number}`}
+                onDragStart={(event) => { setDragDayId(day.id); event.dataTransfer.effectAllowed = "move"; }}
+                onDragEnd={() => setDragDayId(null)}
+              >⠿</span>
               <h3 className="grow" style={{ margin: 0 }}>Dia {day.day_number} — {day.title}</h3>
+              <button type="button" className="btn secondary small" disabled={busy || dayIndex === 0}
+                aria-label={`Subir Dia ${day.day_number}`} onClick={() => moveDay(day.id, -1)}>↑</button>
+              <button type="button" className="btn secondary small"
+                disabled={busy || dayIndex === sortedDays.length - 1}
+                aria-label={`Descer Dia ${day.day_number}`} onClick={() => moveDay(day.id, 1)}>↓</button>
               <button type="button" className="btn secondary small"
                 onClick={() => { setEditingDay(day); setDayForm({ day_number: String(day.day_number), title: day.title, description: day.description }); }}>
                 Editar dia
@@ -528,20 +953,49 @@ function AdminChallengeContent({
                 Excluir dia
               </button>
             </div>
-            {(day.items ?? []).map((item) => (
-              <div className="list-item" key={item.id}>
-                <div className="grow">
-                  <strong>{item.title}</strong>
-                  <div className="muted small">
-                    {{ video: "Videoaula", recipe: "Receita", task: "Tarefa", text: "Leitura" }[item.item_type]}
-                    {item.video_path ? " · com vídeo" : ""}
-                    {item.image_path ? " · com foto" : ""}
+            {day.description && <p className="muted small">{day.description}</p>}
+            {(day.items ?? []).length === 0 && (
+              <p className="muted small">Dia vazio por enquanto. Adicione a primeira videoaula, receita ou tarefa abaixo.</p>
+            )}
+            {(day.items ?? []).map((item, itemIndex) => {
+              const thumb = item.image_url ?? item.video_cover_url ?? null;
+              return (
+                <div
+                  className={`list-item${dragItem?.itemId === item.id ? " admin-ux-dragging" : ""}`}
+                  key={item.id}
+                  onDragOver={(event) => { if (dragItem?.dayId === day.id) event.preventDefault(); }}
+                  onDrop={(event) => dropItem(event, day, item.id)}
+                >
+                  <span
+                    className="admin-ux-drag-handle"
+                    draggable={!busy}
+                    title="Arraste para mudar a ordem"
+                    aria-label={`Arrastar ${item.title}`}
+                    onDragStart={(event) => { setDragItem({ dayId: day.id, itemId: item.id }); event.dataTransfer.effectAllowed = "move"; }}
+                    onDragEnd={() => setDragItem(null)}
+                  >⠿</span>
+                  {thumb && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img className="admin-ux-thumb" src={thumb} alt="" />
+                  )}
+                  <div className="grow">
+                    <strong>{itemIndex + 1}. {item.title}</strong>{" "}
+                    <span className="badge admin-ux-badge-type">{ITEM_LABEL[item.item_type]}</span>
+                    <div className="muted small">
+                      {item.video_path ? "Com vídeo" : item.item_type === "video" ? "Sem vídeo ainda" : ""}
+                      {item.image_path ? `${item.video_path ? " · " : ""}com foto` : ""}
+                    </div>
                   </div>
+                  <button type="button" className="btn secondary small" disabled={busy || itemIndex === 0}
+                    aria-label={`Subir ${item.title}`} onClick={() => moveItem(day, item.id, -1)}>↑</button>
+                  <button type="button" className="btn secondary small"
+                    disabled={busy || itemIndex === (day.items ?? []).length - 1}
+                    aria-label={`Descer ${item.title}`} onClick={() => moveItem(day, item.id, 1)}>↓</button>
+                  <button type="button" className="btn secondary small" onClick={() => startEditItem(day, item)}>Editar</button>
+                  <button type="button" className="btn danger small" onClick={() => void removeItem(item)}>Excluir</button>
                 </div>
-                <button type="button" className="btn secondary small" onClick={() => startEditItem(day, item)}>Editar</button>
-                <button type="button" className="btn danger small" onClick={() => void removeItem(item)}>Excluir</button>
-              </div>
-            ))}
+              );
+            })}
             <button type="button" className="btn small" onClick={() => startEditItem(day)}>
               <Icon name="plus" size={18} />Adicionar conteúdo no Dia {day.day_number}
             </button>
@@ -549,8 +1003,14 @@ function AdminChallengeContent({
         ))}
 
         {itemDayId && (
-          <section className="card panel">
-            <h3>{editingItem ? "Editar conteúdo" : "Novo conteúdo"}</h3>
+          <section className="card panel" id="admin-ux-item-form">
+            <h3>
+              {editingItem ? "Editar conteúdo" : "Novo conteúdo"}
+              {(() => {
+                const day = sortedDays.find((row) => row.id === itemDayId);
+                return day ? ` — Dia ${day.day_number}` : "";
+              })()}
+            </h3>
             <form className="form" onSubmit={saveItem}>
               <div className="form-row">
                 <label>Tipo
@@ -561,6 +1021,7 @@ function AdminChallengeContent({
                     <option value="task">Tarefa do dia</option>
                     <option value="text">Leitura / aviso</option>
                   </select>
+                  <span className="muted small">O selo que a turma vê ao lado do título.</span>
                 </label>
                 <label>Título
                   <input required value={itemForm.title}
@@ -588,6 +1049,11 @@ function AdminChallengeContent({
                   <label>Vídeo da aula
                     <input type="file" accept="video/*"
                       onChange={(e) => { setVideoFile(e.target.files?.[0] ?? null); setVideoCover(null); }} />
+                    <span className="muted small">
+                      {editingItem?.video_path && !videoFile
+                        ? "Já tem vídeo. Escolha outro só se quiser trocar."
+                        : "A aula que a turma assiste neste dia."}
+                    </span>
                   </label>
                   {videoFile && (
                     <VideoCoverPicker
@@ -603,6 +1069,7 @@ function AdminChallengeContent({
               <label>Foto (receita, exercício, exemplo)
                 <input type="file" accept="image/*"
                   onChange={(e) => setImageFile(e.target.files?.[0] ?? null)} />
+                <span className="muted small">Vira a capinha deste conteúdo na lista do dia.</span>
               </label>
               <div className="row">
                 <button className="btn" disabled={busy}>{busy ? "Salvando..." : editingItem ? "Salvar conteúdo" : "Adicionar conteúdo"}</button>
@@ -616,6 +1083,10 @@ function AdminChallengeContent({
 
         <section className="card panel">
           <h3>Participantes ({participants.filter((row) => row.status === "active").length} ativos)</h3>
+          <p className="muted small">
+            Quem entrou no desafio. Dá para adicionar alguém de cortesia pelo @usuário:
+            a pessoa entra no desafio e no grupo da turma sem pagar.
+          </p>
           <form className="form" onSubmit={addParticipantByUsername}>
             <label>Adicionar pessoa de cortesia pelo @usuário
               <input value={addUsername} onChange={(e) => setAddUsername(e.target.value)}

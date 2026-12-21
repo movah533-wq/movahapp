@@ -1,0 +1,181 @@
+/* Remodelagem de usabilidade do Admin — padrão guiado, linguagem simples.
+   Fundo sólido, nada cortado, alvos de toque de 44px. */
+
+.admin-ux-breadcrumb {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
+  font-size: .86rem; font-weight: 800; color: var(--muted, #b8a9cc);
+}
+.admin-ux-breadcrumb strong { color: #fff; }
+.admin-ux-breadcrumb .sep { opacity: .55; }
+
+.admin-ux-shortcuts {
+  display: flex; flex-wrap: wrap; gap: .55rem; align-items: center;
+}
+.admin-ux-shortcut {
+  min-height: 44px; padding: .6rem 1rem; border-radius: 999px;
+  border: 1px solid rgba(217, 70, 239, .45);
+  background: linear-gradient(90deg, rgba(124,58,237,.4), rgba(217,70,239,.3), rgba(249,115,22,.3));
+  color: #fff; font-weight: 900; font-size: .92rem; cursor: pointer;
+}
+.admin-ux-shortcut:hover { filter: brightness(1.15); }
+.admin-ux-shortcuts-label { font-weight: 900; color: var(--muted, #b8a9cc); font-size: .86rem; }
+
+/* Passo a passo guiado */
+.admin-ux-wizard { display: grid; gap: 1rem; }
+.admin-ux-steps {
+  display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 0; padding: 0;
+}
+.admin-ux-step {
+  display: inline-flex; align-items: center; gap: .5rem;
+  min-height: 44px; padding: .5rem .9rem; border-radius: 999px;
+  border: 1px solid rgba(216,180,254,.25); background: #150826;
+  color: var(--muted, #b8a9cc); font-weight: 850; font-size: .92rem;
+}
+.admin-ux-step .admin-ux-step-num {
+  display: inline-grid; place-items: center; width: 26px; height: 26px;
+  border-radius: 50%; background: rgba(255,255,255,.1); color: #fff; font-size: .85rem;
+}
+.admin-ux-step.active { color: #fff; border-color: rgba(217,70,239,.6);
+  background: linear-gradient(90deg, rgba(124,58,237,.45), rgba(217,70,239,.35), rgba(249,115,22,.32)); }
+.admin-ux-step.active .admin-ux-step-num { background: #d946ef; }
+.admin-ux-step.done { color: #d9f99d; border-color: rgba(163,230,53,.4); }
+.admin-ux-step.done .admin-ux-step-num { background: #65a30d; }
+button.admin-ux-step { cursor: pointer; }
+
+.admin-ux-step-panel { display: grid; gap: .9rem; }
+.admin-ux-step-panel[hidden] { display: none; }
+.admin-ux-step-title { margin: 0; font-size: 1.12rem; }
+.admin-ux-step-hint { margin: 0; color: var(--muted, #b8a9cc); line-height: 1.5; }
+
+.admin-ux-form-actions {
+  display: flex; flex-wrap: wrap; gap: .6rem; align-items: center;
+  padding-top: .4rem; border-top: 1px solid rgba(216,180,254,.16);
+}
+.admin-ux-form-actions .spacer { flex: 1; }
+.admin-ux-form-actions .btn { min-height: 48px; }
+
+/* Prévia de como a pessoa vê */
+.admin-ux-preview {
+  display: grid; gap: .7rem; padding: 1rem; border-radius: 20px;
+  border: 1px dashed rgba(217,70,239,.5); background: #0d0518;
+}
+.admin-ux-preview-title {
+  font-size: .8rem; font-weight: 950; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted, #b8a9cc);
+}
+.admin-ux-preview-card {
+  display: grid; gap: .45rem; max-width: 380px; padding: .9rem;
+  border-radius: 18px; border: 1px solid rgba(216,180,254,.2); background: #170a2b;
+}
+.admin-ux-preview-card img, .admin-ux-preview-card video {
+  width: 100%; aspect-ratio: 16/10; object-fit: cover; border-radius: 12px; display: block;
+  background: #241040;
+}
+.admin-ux-preview-card h3, .admin-ux-preview-card h4 { margin: 0; }
+.admin-ux-preview-card p { margin: 0; color: var(--muted, #b8a9cc); line-height: 1.45; }
+.admin-ux-preview-price { font-size: 1.25rem; font-weight: 950; color: #fff; }
+.admin-ux-preview-meta { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+
+/* Selos de estado */
+.admin-ux-badge-draft, .admin-ux-badge-published, .admin-ux-badge-archived,
+.admin-ux-badge-active, .admin-ux-badge-off {
+  display: inline-flex; align-items: center; gap: .35rem;
+  padding: .28rem .7rem; border-radius: 999px; font-size: .8rem; font-weight: 950;
+  border: 1px solid transparent; white-space: nowrap;
+}
+.admin-ux-badge-draft { background: #3b2f0b; color: #fde68a; border-color: rgba(253,230,138,.4); }
+.admin-ux-badge-published, .admin-ux-badge-active { background: #14532d; color: #bbf7d0; border-color: rgba(134,239,172,.45); }
+.admin-ux-badge-archived, .admin-ux-badge-off { background: #27272a; color: #d4d4d8; border-color: rgba(212,212,216,.35); }
+
+/* Listas limpas */
+.admin-ux-list { display: grid; gap: .8rem; }
+.admin-ux-list-card {
+  display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;
+  padding: .9rem; border-radius: 18px; border: 1px solid rgba(216,180,254,.18);
+  background: #120722;
+}
+.admin-ux-list-card img, .admin-ux-list-card video {
+  width: 84px; height: 84px; object-fit: cover; border-radius: 14px; flex: 0 0 auto;
+  background: #241040;
+}
+.admin-ux-list-main { flex: 1 1 220px; min-width: 0; display: grid; gap: .3rem; }
+.admin-ux-list-main h3, .admin-ux-list-main h4 { margin: 0; overflow-wrap: anywhere; }
+.admin-ux-list-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.admin-ux-list-actions .btn { min-height: 44px; }
+
+/* Arrastar pra reordenar */
+.admin-ux-draggable { cursor: grab; }
+.admin-ux-draggable:active { cursor: grabbing; }
+.admin-ux-dragging { opacity: .45; outline: 2px dashed rgba(217,70,239,.7); outline-offset: 2px; }
+.admin-ux-drag-handle {
+  display: inline-grid; place-items: center; width: 44px; height: 44px;
+  border-radius: 12px; background: rgba(255,255,255,.06); color: var(--muted, #b8a9cc);
+  font-size: 1.1rem; flex: 0 0 auto; touch-action: none;
+}
+.admin-ux-order-num {
+  display: inline-grid; place-items: center; min-width: 34px; height: 34px; padding: 0 .4rem;
+  border-radius: 999px; background: linear-gradient(90deg,#7c3aed,#d946ef,#f97316);
+  color: #fff; font-weight: 950; font-size: .88rem; flex: 0 0 auto;
+}
+
+/* Formulários do Admin: respiro e leitura fácil */
+.admin-main label { line-height: 1.45; }
+.admin-main input, .admin-main select, .admin-main textarea { min-height: 48px; }
+.admin-main textarea { min-height: 96px; }
+.admin-main .btn { min-height: 44px; }
+.admin-ux-field-hint { display: block; margin-top: .3rem; font-size: .86rem;
+  color: var(--muted, #b8a9cc); font-weight: 600; line-height: 1.45; }
+.admin-ux-empty {
+  display: grid; gap: .5rem; justify-items: start; padding: 1.2rem;
+  border-radius: 18px; border: 1px dashed rgba(216,180,254,.35); background: #0d0518;
+}
+.admin-ux-empty h3 { margin: 0; }
+.admin-ux-empty p { margin: 0; color: var(--muted, #b8a9cc); line-height: 1.55; }
+
+@media (max-width: 900px) {
+  /* Celular focado: respiro da câmera, nada cortado */
+  .admin-main { padding-top: calc(1rem + env(safe-area-inset-top, 0px)); }
+  .admin-ux-shortcuts { width: 100%; }
+  .admin-ux-shortcut { flex: 1 1 42%; text-align: center; }
+  .admin-ux-steps { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .3rem; scrollbar-width: none; }
+  .admin-ux-steps::-webkit-scrollbar { display: none; }
+  .admin-ux-step { flex: 0 0 auto; }
+  .admin-ux-preview-card { max-width: 100%; }
+  .admin-ux-list-card img, .admin-ux-list-card video { width: 64px; height: 64px; }
+  .admin-ux-form-actions .btn { flex: 1 1 40%; }
+}
+
+/* Variantes usadas pelos cadastros guiados */
+.admin-ux-step.is-current, .admin-ux-step-active { color: #fff; border-color: rgba(217,70,239,.6);
+  background: linear-gradient(90deg, rgba(124,58,237,.45), rgba(217,70,239,.35), rgba(249,115,22,.32)); }
+.admin-ux-step.is-done, .admin-ux-step-done { color: #d9f99d; border-color: rgba(163,230,53,.4); }
+.admin-ux-badge { display: inline-flex; align-items: center; gap: .35rem; padding: .28rem .7rem;
+  border-radius: 999px; font-size: .8rem; font-weight: 950; white-space: nowrap; }
+.admin-ux-badge-type { background: #2e1065; color: #ddd6fe; border: 1px solid rgba(196,181,253,.45); }
+.admin-ux-badge-official { color: #fff; border: 1px solid rgba(249,115,22,.55);
+  background: linear-gradient(90deg, rgba(124,58,237,.55), rgba(217,70,239,.45), rgba(249,115,22,.45)); }
+.admin-ux-thumb, .admin-ux-list-thumb, .admin-ux-lesson-thumb {
+  width: 72px; height: 72px; object-fit: cover; border-radius: 14px; flex: 0 0 auto;
+  background: #241040; display: block;
+}
+.admin-ux-lesson-thumb { width: 96px; height: 60px; }
+.admin-ux-preview-cover { width: 100%; max-width: 380px; aspect-ratio: 16/10; object-fit: cover;
+  border-radius: 14px; display: block; background: #241040; }
+.admin-ux-preview-empty { display: grid; place-items: center; max-width: 380px; aspect-ratio: 16/10;
+  border-radius: 14px; border: 1px dashed rgba(216,180,254,.4); background: #170a2b;
+  color: var(--muted, #b8a9cc); font-weight: 800; text-align: center; padding: 1rem; }
+.admin-ux-preview-cta { display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: .6rem 1.1rem; border-radius: 999px; color: #fff; font-weight: 950;
+  background: linear-gradient(90deg, #7c3aed, #d946ef 52%, #f97316); width: fit-content; }
+.admin-ux-summary { display: grid; gap: .45rem; margin: 0; padding: .9rem 1rem; list-style: none;
+  border-radius: 16px; border: 1px solid rgba(216,180,254,.2); background: #120722; line-height: 1.5; }
+.admin-ux-module { display: grid; gap: .7rem; padding: 1rem; border-radius: 18px;
+  border: 1px solid rgba(216,180,254,.2); background: #10061f; }
+.admin-ux-lesson { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap;
+  padding: .7rem .8rem; border-radius: 14px; border: 1px solid rgba(216,180,254,.15); background: #170a2b; }
+.admin-ux-item-form { display: grid; gap: .9rem; }
+@media (max-width: 900px) {
+  .admin-ux-thumb, .admin-ux-list-thumb { width: 56px; height: 56px; }
+  .admin-ux-lesson-thumb { width: 76px; height: 50px; }
+  .admin-ux-preview-cover, .admin-ux-preview-empty { max-width: 100%; }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { Icon } from "@/components/icons";
@@ -26,12 +26,12 @@ function errorMessage(err: unknown): string {
 }
 
 const STAGES: Array<{ id: LeadStage; label: string }> = [
-  { id: "new", label: "Novo lead" },
+  { id: "new", label: "Novo interessado" },
   { id: "interested", label: "Interessado" },
   { id: "talking", label: "Conversando" },
   { id: "coupon_sent", label: "Cupom enviado" },
   { id: "bought", label: "Comprou" },
-  { id: "lost", label: "Perdeu" },
+  { id: "lost", label: "Não comprou" },
 ];
 const SOURCE_LABEL: Record<SalesSourceType, string> = {
   challenge: "Desafio",
@@ -39,10 +39,24 @@ const SOURCE_LABEL: Record<SalesSourceType, string> = {
   product: "Produto",
 };
 const PLACEMENT_LABEL: Record<AdPlacement, string> = {
-  feed: "Feed",
-  stories: "Stories",
-  global: "Global (todo mundo)",
+  feed: "No feed",
+  stories: "Nos stories",
+  global: "Para todo mundo",
 };
+const PLACEMENT_HELP: Record<AdPlacement, string> = {
+  feed: "Aparece no feed, entre as publicações, como um anúncio oficial da Movah.",
+  stories: "Aparece entre os stories, para quem está assistindo os stories do dia.",
+  global: "Aparece em destaque para todo mundo, mesmo quem ainda não segue o perfil oficial.",
+};
+const AD_WIZARD_STEPS = ["Criativo", "Onde aparece", "Revisar e ligar"];
+
+function couponPreviewText(type: string, value: string, days: string, target: string): string {
+  const amount = type === "percent"
+    ? `${Number(value) || 0}% de desconto`
+    : `${formatMoney(Math.round((Number(value.replace(",", ".")) || 0) * 100))} de desconto`;
+  const validDays = Number(days) || 0;
+  return `${amount}, válido por ${validDays} ${validDays === 1 ? "dia" : "dias"}, vale para ${target}.`;
+}
 
 interface DestinationOption {
   type: SalesSourceType;
@@ -106,12 +120,16 @@ function AdminCreatives({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AdCreative | null>(null);
   const [mediaFile, setMediaFile] = useState<File | null>(null);
+  const [mediaPreview, setMediaPreview] = useState<string | null>(null);
   const [videoCover, setVideoCover] = useState<File | null>(null);
+  const [step, setStep] = useState(1);
   const [form, setForm] = useState({
     title: "", body: "", destination: "", cta_label: "Quero participar",
     placements: ["feed"] as AdPlacement[], starts_at: "", ends_at: "",
     max_impressions_per_day: "3", is_active: true,
   });
+  const formRef = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -145,10 +163,19 @@ function AdminCreatives({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!mediaFile) { setMediaPreview(null); return; }
+    const url = URL.createObjectURL(mediaFile);
+    setMediaPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [mediaFile]);
+
   function startEdit(creative?: AdCreative) {
     setEditing(creative ?? null);
     setMediaFile(null);
     setVideoCover(null);
+    setStep(1);
     setForm(creative ? {
       title: creative.title,
       body: creative.body,
@@ -166,6 +193,18 @@ function AdminCreatives({
     });
   }
 
+  // Atalho "novo anúncio": abre direto no passo 1 do cadastro.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("novo") !== "1") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    startEdit(undefined);
+    const timer = window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      titleRef.current?.focus();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   function togglePlacement(placement: AdPlacement) {
     setForm((current) => ({
       ...current,
@@ -175,14 +214,49 @@ function AdminCreatives({
     }));
   }
 
+  const titleOk = form.title.trim().length >= 3;
+  const destinationOk = form.destination.includes(":");
+  const destinationTitle = destinations.find(
+    (option) => `${option.type}:${option.id}` === form.destination,
+  )?.title ?? null;
+  const previewIsVideo = mediaFile
+    ? mediaFile.type.startsWith("video/")
+    : editing?.media_type === "video";
+  const previewMedia = mediaPreview ?? editing?.media_url ?? null;
+  const previewCover = editing?.cover_url ?? null;
+
+  function nextStep() {
+    if (step === 1 && !titleOk) {
+      onError("Dê um título ao anúncio para continuar (pelo menos 3 letras).");
+      return;
+    }
+    if (step === 1 && !destinationOk) {
+      onError("Escolha para onde o anúncio leva: um desafio, programa ou produto.");
+      return;
+    }
+    if (step === 2 && !form.placements.length) {
+      onError("Escolha pelo menos um lugar onde o anúncio aparece.");
+      return;
+    }
+    setStep(Math.min(3, step + 1));
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (step < 3) { nextStep(); return; }
     const [destinationType, destinationId] = form.destination.split(":");
+    if (!titleOk) {
+      setStep(1);
+      onError("Dê um título ao anúncio para continuar (pelo menos 3 letras).");
+      return;
+    }
     if (!destinationType || !destinationId) {
+      setStep(1);
       onError("Escolha para onde o anúncio leva (desafio, programa ou produto).");
       return;
     }
     if (!form.placements.length) {
+      setStep(2);
       onError("Escolha pelo menos um lugar onde o anúncio aparece.");
       return;
     }
@@ -240,8 +314,11 @@ function AdminCreatives({
         await logAdminAction(me.id, editing ? "update_ad_creative" : "create_ad_creative",
           "ad_creative", creativeId, { title: payload.title, placements: payload.placements });
       }
+      const places = payload.placements.map((placement) => PLACEMENT_LABEL[placement].toLowerCase()).join(", ");
       onNotice(withOptimizationNotice(
-        editing ? "Anúncio atualizado." : "Anúncio criado e já aparecendo para todo mundo nos lugares escolhidos.",
+        payload.is_active
+          ? `Anúncio "${payload.title}" salvo e ligado: já aparece ${places}.`
+          : `Anúncio "${payload.title}" salvo desligado. Ligue quando quiser que ele apareça.`,
         results,
       ));
       startEdit(undefined);
@@ -258,8 +335,46 @@ function AdminCreatives({
       .update({ is_active: !creative.is_active, updated_at: new Date().toISOString() })
       .eq("id", creative.id);
     if (error) { onError(errorMessage(error)); return; }
-    onNotice(creative.is_active ? "Anúncio desligado." : "Anúncio ligado.");
+    onNotice(creative.is_active
+      ? `Anúncio "${creative.title}" desligado. Ninguém vê até você ligar de novo.`
+      : `Anúncio "${creative.title}" ligado e aparecendo para todo mundo.`);
     await load();
+  }
+
+  async function duplicate(creative: AdCreative) {
+    if (!window.confirm(
+      `Duplicar o anúncio "${creative.title}"?\n\nA cópia nasce desligada, com a mesma foto/vídeo e os mesmos lugares. Você revisa e liga quando quiser.`,
+    )) return;
+    setBusy(true);
+    try {
+      const title = `${creative.title} (cópia)`;
+      const { data, error } = await getSupabase().from("ad_creatives").insert({
+        title,
+        body: creative.body,
+        media_path: creative.media_path,
+        media_type: creative.media_type,
+        cover_path: creative.cover_path,
+        destination_type: creative.destination_type,
+        destination_id: creative.destination_id,
+        cta_label: creative.cta_label,
+        placements: creative.placements,
+        starts_at: creative.starts_at,
+        ends_at: creative.ends_at,
+        max_impressions_per_day: creative.max_impressions_per_day,
+        is_active: false,
+        created_by: me.id,
+      }).select("id").single();
+      if (error) throw error;
+      await logAdminAction(me.id, "create_ad_creative", "ad_creative", data.id, {
+        title, placements: creative.placements, duplicated_from: creative.id,
+      });
+      onNotice(`Cópia criada desligada: "${title}". Edite o que quiser e ligue quando estiver pronta.`);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove(creative: AdCreative) {
@@ -278,84 +393,196 @@ function AdminCreatives({
   );
 
   return (
-    <section className="card panel">
-      <h2>Anúncios internos da Movah</h2>
+    <section className="card panel admin-ux-wizard" ref={formRef}>
+      <h2>{editing ? `Editar anúncio — ${editing.title}` : "Anúncios da Movah"}</h2>
       <p className="muted small">
-        Criativo oficial que aparece pra todo mundo, mesmo quem não segue o perfil da Movah.
-        Sempre identificado como oficial/patrocinado, com limite de vezes por dia pra mesma
-        pessoa. Quem clicar ou abrir a página vira lead no CRM abaixo.
+        Anúncio oficial que aparece para todo mundo, mesmo quem não segue o perfil da Movah,
+        sempre identificado como oficial/patrocinado. Quem clicar e ainda não comprar aparece
+        na lista de pessoas interessadas, mais abaixo, para você chamar no chat.
       </p>
+      <ol className="admin-ux-steps">
+        {AD_WIZARD_STEPS.map((label, index) => {
+          const number = index + 1;
+          return (
+            <li key={label} className={`admin-ux-step${step === number ? " is-current" : ""}${step > number ? " is-done" : ""}`}>
+              <button
+                type="button"
+                aria-current={step === number ? "step" : undefined}
+                disabled={number > step && !(titleOk && destinationOk)}
+                onClick={() => setStep(number)}
+              >
+                <span>{number}</span> {label}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
       <form className="form" onSubmit={save}>
-        <label>Título do anúncio
-          <input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
-            placeholder="Ex.: Desafio 21 dias — vagas abertas" />
-        </label>
-        <label>Texto
-          <textarea rows={3} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })}
-            placeholder="Chamada curta e honesta, sem promessa de resultado." />
-        </label>
-        <div className="form-row">
-          <label>Leva para
-            <select required value={form.destination}
-              onChange={(e) => setForm({ ...form, destination: e.target.value })}>
-              <option value="">Escolha o desafio, programa ou produto</option>
-              {destinations.map((option) => (
-                <option key={`${option.type}:${option.id}`} value={`${option.type}:${option.id}`}>
-                  {option.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>Texto do botão
-            <input value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} />
-          </label>
-        </div>
-        <fieldset className="ad-placements">
-          <legend>Onde aparece</legend>
-          {(Object.keys(PLACEMENT_LABEL) as AdPlacement[]).map((placement) => (
-            <label key={placement} className="check-label">
-              <input
-                type="checkbox"
-                checked={form.placements.includes(placement)}
-                onChange={() => togglePlacement(placement)}
-              />
-              {PLACEMENT_LABEL[placement]}
+        {step === 1 && (
+          <>
+            <label>Título do anúncio *
+              <input ref={titleRef} required value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                placeholder="Ex.: Desafio 21 dias — vagas abertas" />
+              <span className="muted small">A frase grande que a pessoa lê primeiro.</span>
             </label>
-          ))}
-        </fieldset>
-        <div className="form-row">
-          <label>Começa em (vazio = agora)
-            <input type="datetime-local" value={form.starts_at}
-              onChange={(e) => setForm({ ...form, starts_at: e.target.value })} />
-          </label>
-          <label>Termina em (vazio = sem fim)
-            <input type="datetime-local" value={form.ends_at}
-              onChange={(e) => setForm({ ...form, ends_at: e.target.value })} />
-          </label>
-          <label>Vezes por dia pra mesma pessoa
-            <input type="number" min={1} max={20} value={form.max_impressions_per_day}
-              onChange={(e) => setForm({ ...form, max_impressions_per_day: e.target.value })} />
-          </label>
-        </div>
-        <label>Foto ou vídeo do criativo
-          <input type="file" accept="image/*,video/*"
-            onChange={(e) => { setMediaFile(e.target.files?.[0] ?? null); setVideoCover(null); }} />
-        </label>
-        {mediaFile?.type.startsWith("video/") && (
-          <VideoCoverPicker file={mediaFile} cover={videoCover} disabled={busy}
-            onChange={setVideoCover} onError={onError} />
+            <label>Texto
+              <textarea rows={3} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })}
+                placeholder="Chamada curta e honesta, sem promessa de resultado." />
+              <span className="muted small">Uma ou duas frases explicando a oferta.</span>
+            </label>
+            <label>Foto ou vídeo do anúncio
+              <input type="file" accept="image/*,video/*"
+                onChange={(e) => { setMediaFile(e.target.files?.[0] ?? null); setVideoCover(null); }} />
+              <span className="muted small">
+                {editing?.media_url && !mediaFile
+                  ? "Já tem foto/vídeo. Escolha outro só se quiser trocar."
+                  : "A imagem que chama atenção. Anúncio sem foto também funciona, só com texto."}
+              </span>
+            </label>
+            {mediaFile?.type.startsWith("video/") && (
+              <VideoCoverPicker file={mediaFile} cover={videoCover} disabled={busy}
+                onChange={setVideoCover} onError={onError} />
+            )}
+            <div className="form-row">
+              <label>Quando tocar, leva para *
+                <select required value={form.destination}
+                  onChange={(e) => setForm({ ...form, destination: e.target.value })}>
+                  <option value="">Escolha o desafio, programa ou produto</option>
+                  {destinations.map((option) => (
+                    <option key={`${option.type}:${option.id}`} value={`${option.type}:${option.id}`}>
+                      {option.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="muted small">A página que abre quando a pessoa toca no anúncio.</span>
+              </label>
+              <label>Texto do botão
+                <input value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} />
+                <span className="muted small">Ex.: Quero participar, Ver desafio, Comprar agora.</span>
+              </label>
+            </div>
+            {(!titleOk || !destinationOk) && (
+              <p className="muted small">Para continuar: dê um título e escolha para onde o anúncio leva.</p>
+            )}
+          </>
         )}
-        <label className="check-label">
-          <input type="checkbox" checked={form.is_active}
-            onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
-          Anúncio ligado
-        </label>
+
+        {step === 2 && (
+          <>
+            <fieldset className="ad-placements">
+              <legend>Onde o anúncio aparece</legend>
+              {(Object.keys(PLACEMENT_LABEL) as AdPlacement[]).map((placement) => (
+                <label key={placement} className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={form.placements.includes(placement)}
+                    onChange={() => togglePlacement(placement)}
+                  />
+                  <span>
+                    <strong>{PLACEMENT_LABEL[placement]}</strong>
+                    <span className="muted small"> — {PLACEMENT_HELP[placement]}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {!form.placements.length && (
+              <p className="muted small">Escolha pelo menos um lugar para o anúncio aparecer.</p>
+            )}
+            <div className="form-row">
+              <label>Começa em (vazio = agora)
+                <input type="datetime-local" value={form.starts_at}
+                  onChange={(e) => setForm({ ...form, starts_at: e.target.value })} />
+                <span className="muted small">Para deixar o anúncio pronto e ele ligar sozinho na data.</span>
+              </label>
+              <label>Termina em (vazio = sem fim)
+                <input type="datetime-local" value={form.ends_at}
+                  onChange={(e) => setForm({ ...form, ends_at: e.target.value })} />
+                <span className="muted small">Depois dessa data e hora, ele para de aparecer sozinho.</span>
+              </label>
+              <label>Vezes por dia para a mesma pessoa
+                <input type="number" min={1} max={20} value={form.max_impressions_per_day}
+                  onChange={(e) => setForm({ ...form, max_impressions_per_day: e.target.value })} />
+                <span className="muted small">Limite para não cansar ninguém. 3 é um bom começo.</span>
+              </label>
+            </div>
+            <label className="check-label">
+              <input type="checkbox" checked={form.is_active}
+                onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+              <span>
+                <strong>Anúncio ligado</strong>
+                <span className="muted small"> — desmarcado, ele fica salvo mas ninguém vê.</span>
+              </span>
+            </label>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <p className="muted small" style={{ margin: 0 }}>
+              É assim que a pessoa vê o anúncio. Confira e {form.is_active ? "ligue" : "salve"}:
+            </p>
+            <div className="admin-ux-preview">
+              {previewMedia && previewIsVideo ? (
+                <video className="admin-ux-preview-cover" src={previewMedia}
+                  poster={previewCover ?? undefined} muted playsInline controls />
+              ) : previewMedia ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="admin-ux-preview-cover" src={previewMedia} alt="" />
+              ) : (
+                <div className="admin-ux-preview-cover admin-ux-preview-empty">Sem foto ou vídeo</div>
+              )}
+              <span className={`badge ${form.is_active ? "admin-ux-badge-published" : "admin-ux-badge-draft"}`}>
+                {form.is_active ? "Ligado" : "Desligado"}
+              </span>
+              <span className="badge admin-ux-badge-official">Oficial · Patrocinado</span>
+              <strong>{form.title.trim() || "Título do anúncio"}</strong>
+              {form.body.trim() && <span>{form.body.trim()}</span>}
+              <span className="btn small admin-ux-preview-cta">{form.cta_label.trim() || "Quero participar"}</span>
+            </div>
+            <ul className="muted small admin-ux-summary">
+              <li>Onde aparece: {form.placements.length
+                ? form.placements.map((placement) => PLACEMENT_LABEL[placement].toLowerCase()).join(", ")
+                : "nenhum lugar escolhido ainda"}.</li>
+              <li>Quando tocar, abre: {destinationTitle ?? "escolha no passo 1"}.</li>
+              <li>{form.starts_at
+                ? `Começa em ${formatDate(new Date(form.starts_at).toISOString())}.`
+                : "Começa assim que salvar (se estiver ligado)."}</li>
+              <li>{form.ends_at
+                ? `Termina em ${formatDate(new Date(form.ends_at).toISOString())} e para de aparecer sozinho.`
+                : "Sem data para terminar: fica até você desligar."}</li>
+              <li>No máximo {form.max_impressions_per_day || 3} {Number(form.max_impressions_per_day) === 1 ? "vez" : "vezes"} por dia para a mesma pessoa.</li>
+              <li>{form.is_active
+                ? "Ao salvar, o anúncio já fica ligado e aparecendo."
+                : "Ao salvar, o anúncio fica desligado: ninguém vê até você ligar."}</li>
+            </ul>
+          </>
+        )}
+
         <div className="row">
-          <button className="btn" disabled={busy}>
-            {busy ? "Salvando..." : editing ? "Salvar anúncio" : "Criar anúncio"}
-          </button>
+          {step > 1 && (
+            <button type="button" className="btn secondary" disabled={busy}
+              onClick={() => setStep(step - 1)}>
+              Voltar
+            </button>
+          )}
+          {step < 3 ? (
+            <button type="button" className="btn" disabled={busy}
+              onClick={nextStep}>
+              Continuar
+            </button>
+          ) : (
+            <button className="btn" disabled={busy}>
+              {busy
+                ? "Salvando..."
+                : editing
+                  ? form.is_active ? "Salvar e manter ligado" : "Salvar desligado"
+                  : form.is_active ? "Criar e ligar anúncio" : "Criar anúncio desligado"}
+            </button>
+          )}
           {editing && (
-            <button type="button" className="btn secondary" onClick={() => startEdit(undefined)}>
+            <button type="button" className="btn secondary" disabled={busy}
+              onClick={() => startEdit(undefined)}>
               Cancelar edição
             </button>
           )}
@@ -364,28 +591,43 @@ function AdminCreatives({
 
       {loading ? <Loading inline /> : visible.length === 0 ? (
         <Empty title="Nenhum anúncio ainda">
-          <p>Crie o primeiro criativo acima: escolha o desafio, onde aparece e ligue.</p>
+          <p>Crie o primeiro no passo a passo acima: foto e título, onde aparece, revisar e ligar.</p>
         </Empty>
       ) : (
         <div className="list" style={{ marginTop: 16 }}>
-          {visible.map((creative) => (
-            <article className="card list-item" key={creative.id}>
-              <div className="grow">
-                <strong>{creative.title}</strong>
-                <div className="muted small">
-                  {creative.is_active ? "Ligado" : "Desligado"} ·{" "}
-                  {creative.placements.map((placement) => PLACEMENT_LABEL[placement]).join(", ")}
-                  {creative.destination_title ? ` · ${creative.destination_title}` : ""}
-                  {creative.ends_at ? ` · até ${formatDate(creative.ends_at)}` : ""}
+          {visible.map((creative) => {
+            const thumb = creative.cover_url
+              ?? (creative.media_type === "image" ? creative.media_url : null);
+            return (
+              <article className="card list-item" key={creative.id}>
+                {thumb && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="admin-ux-thumb" src={thumb} alt="" />
+                )}
+                <div className="grow">
+                  <strong>{creative.title}</strong>{" "}
+                  <span className={`badge ${creative.is_active ? "admin-ux-badge-published" : "admin-ux-badge-draft"}`}>
+                    {creative.is_active ? "Ligado" : "Desligado"}
+                  </span>
+                  <div className="muted small">
+                    {creative.placements.map((placement) => PLACEMENT_LABEL[placement]).join(", ")}
+                    {creative.destination_title ? ` · leva para ${creative.destination_title}` : ""}
+                    {creative.ends_at ? ` · até ${formatDate(creative.ends_at)}` : ""}
+                  </div>
                 </div>
-              </div>
-              <button type="button" className="btn secondary small" onClick={() => void toggleActive(creative)}>
-                {creative.is_active ? "Desligar" : "Ligar"}
-              </button>
-              <button type="button" className="btn secondary small" onClick={() => startEdit(creative)}>Editar</button>
-              <button type="button" className="btn danger small" onClick={() => void remove(creative)}>Excluir</button>
-            </article>
-          ))}
+                <button type="button" className="btn secondary small" onClick={() => void toggleActive(creative)}>
+                  {creative.is_active ? "Desligar" : "Ligar"}
+                </button>
+                <button type="button" className="btn secondary small" onClick={() => {
+                  startEdit(creative);
+                  formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}>Editar</button>
+                <button type="button" className="btn secondary small" disabled={busy}
+                  onClick={() => void duplicate(creative)}>Duplicar</button>
+                <button type="button" className="btn danger small" onClick={() => void remove(creative)}>Excluir</button>
+              </article>
+            );
+          })}
         </div>
       )}
     </section>
@@ -424,7 +666,7 @@ function AdminAutoFollow({
       setUsername("");
       onNotice(profile
         ? `Pronto: todo novo cadastro já começa seguindo @${profile.username}, e o perfil segue de volta.`
-        : "Seguir automático desligado.");
+        : "Perfil oficial desligado: cadastro novo não segue ninguém automaticamente.");
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -434,15 +676,16 @@ function AdminAutoFollow({
 
   return (
     <section className="card panel">
-      <h2>Perfil oficial que todo cadastro segue</h2>
+      <h2>Perfil oficial que todo cadastro novo segue</h2>
       <p className="muted small">
         {current
           ? <>Hoje: <strong>@{current.username}</strong> ({current.display_name}). Todo novo cadastro já entra seguindo esse perfil, e ele segue a pessoa de volta. Quem quiser pode deixar de seguir depois.</>
-          : "Nenhum perfil escolhido ainda. Escolha o perfil oficial da Movah para todo novo cadastro já começar seguindo, com o perfil seguindo de volta."}
+          : "Nenhum perfil escolhido ainda. Escolha o perfil oficial da Movah: todo novo cadastro já começa seguindo ele, e ele segue a pessoa de volta. Assim ninguém entra na Movah sem ver as novidades oficiais."}
       </p>
       <form className="form" onSubmit={save}>
         <label>@usuário do perfil oficial (vazio desliga)
           <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="@movah533" />
+          <span className="muted small">Digite o @ do perfil e salve. Para desligar, deixe vazio e salve.</span>
         </label>
         <button className="btn secondary" disabled={busy}>{busy ? "Salvando..." : "Salvar perfil oficial"}</button>
       </form>
@@ -495,11 +738,12 @@ export function AdminLeads({
 
   return (
     <section className="card panel">
-      <h2>Leads do CRM</h2>
+      <h2>Pessoas interessadas</h2>
       <p className="muted small">
         Quem clicou num anúncio ou abriu a página de um desafio, programa ou produto e
-        ainda não comprou. Do card você chama no chat da Movah, manda aviso e gera cupom.
-        Comprou, o card fecha como vendido sozinho.
+        ainda não comprou. De cada pessoa você chama no chat da Movah, manda um aviso ou
+        gera um cupom de desconto. Quando a pessoa compra, ela passa para “Comprou” sozinha.
+        Use os botões abaixo para ver só quem está em cada situação.
       </p>
       <div className="row" style={{ flexWrap: "wrap" }}>
         <button type="button" className={`btn small ${stageFilter === "all" ? "" : "secondary"}`}
@@ -515,8 +759,8 @@ export function AdminLeads({
         ))}
       </div>
       {loading ? <Loading inline /> : visible.length === 0 ? (
-        <Empty title="Nenhum lead aqui ainda">
-          <p>Quando alguém clicar num anúncio ou abrir a página de um desafio, o card aparece aqui.</p>
+        <Empty title="Nenhuma pessoa interessada aqui ainda">
+          <p>Quando alguém clicar num anúncio ou abrir a página de um desafio, a pessoa aparece aqui para você chamar no chat.</p>
         </Empty>
       ) : (
         <div className="list" style={{ marginTop: 16 }}>
@@ -552,6 +796,7 @@ function LeadCard({
       target_lead_id: lead.id, stage_input: stage, notes_input: null,
     });
     if (error) { onError(errorMessage(error)); return; }
+    onNotice(`@${lead.user.username} agora está em "${STAGES.find((row) => row.id === stage)?.label}".`);
     onChanged();
   }
 
@@ -638,12 +883,12 @@ function LeadCard({
         <div className="grow">
           <strong>{lead.user.display_name || `@${lead.user.username}`}</strong>
           <div className="muted small">
-            @{lead.user.username} · {SOURCE_LABEL[lead.source_type]}: {lead.source_title ?? "—"}
+            @{lead.user.username} · se interessou por {SOURCE_LABEL[lead.source_type].toLowerCase()}: {lead.source_title ?? "—"}
           </div>
           <div className="muted small">
             {lead.creative_title ? `Veio do anúncio "${lead.creative_title}" · ` : ""}
             {lead.click_count} {lead.click_count === 1 ? "interesse" : "interesses"} · último {timeAgo(lead.last_seen_at)}
-            {!lead.offers_enabled ? " · ofertas desligadas" : ""}
+            {!lead.offers_enabled ? " · ofertas desligadas (não recebe aviso comercial)" : ""}
           </div>
         </div>
         <span className="badge">{STAGES.find((stage) => stage.id === lead.stage)?.label}</span>
@@ -656,7 +901,7 @@ function LeadCard({
           {showActions ? "Fechar ações" : "Aviso e cupom"}
         </button>
         <label className="lead-stage-select">
-          Etapa
+          Situação
           <select value={lead.stage} onChange={(e) => void changeStage(e.target.value as LeadStage)}>
             {STAGES.map((stage) => (
               <option key={stage.id} value={stage.id}>{stage.label}</option>
@@ -666,36 +911,43 @@ function LeadCard({
       </div>
       {showActions && (
         <div className="list" style={{ marginTop: 12 }}>
-          <label>Mandar aviso pra pessoa
+          <label>Mandar aviso para a pessoa
             <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)}
               placeholder={`Ex.: Oi! Vi que você se interessou por ${lead.source_title ?? "nosso desafio"}. Quer que eu te explique como funciona?`} />
+            <span className="muted small">Chega como notificação da Movah, se a pessoa aceita ofertas.</span>
           </label>
           <button type="button" className="btn secondary small" disabled={busy} onClick={() => void notify()}>
             <Icon name="bell" size={18} />Enviar aviso
           </button>
           <div className="form-row">
-            <label>Cupom
+            <label>Desconto em
               <select value={coupon.type} onChange={(e) => setCoupon({ ...coupon, type: e.target.value })}>
                 <option value="percent">Porcentagem (%)</option>
                 <option value="fixed">Valor (R$)</option>
               </select>
+              <span className="muted small">% tira uma parte do preço; R$ tira um valor fixo.</span>
             </label>
-            <label>Desconto
+            <label>Quanto de desconto
               <input type="number" min={1} value={coupon.value}
                 onChange={(e) => setCoupon({ ...coupon, value: e.target.value })} />
+              <span className="muted small">{coupon.type === "percent" ? "Ex.: 20 = 20% a menos no Pix." : "Ex.: 10 = R$ 10 a menos no Pix."}</span>
             </label>
             <label>Válido por (dias)
               <input type="number" min={1} value={coupon.days}
                 onChange={(e) => setCoupon({ ...coupon, days: e.target.value })} />
+              <span className="muted small">Depois desse prazo, o código para de funcionar.</span>
             </label>
+          </div>
+          <div className="admin-ux-preview">
+            <span className="badge admin-ux-badge-official">Cupom só para @{lead.user.username}</span>
+            <strong>{couponPreviewText(coupon.type, coupon.value, coupon.days, lead.source_title ?? "esta compra")}</strong>
+            <span className="muted small">
+              Uso único desta pessoa. Ela digita o código na hora de entrar/comprar e o Pix já sai com o desconto.
+            </span>
           </div>
           <button type="button" className="btn small" disabled={busy} onClick={() => void createCoupon()}>
             Gerar e enviar cupom
           </button>
-          <p className="muted small" style={{ margin: 0 }}>
-            Cupom de uso único desta pessoa, válido para {lead.source_title ?? "esta compra"}.
-            Ela digita o código na hora de entrar/comprar e o Pix já sai com o desconto.
-          </p>
         </div>
       )}
     </article>
@@ -754,7 +1006,7 @@ function AdminCoupons({
       });
       if (error) throw error;
       const result = data as { coupon: Coupon };
-      onNotice(`Cupom ${result.coupon.code} criado. Cada pessoa pode usar uma vez.`);
+      onNotice(`Cupom ${result.coupon.code} criado e ativo. Divulgue o código: cada pessoa pode usar uma vez, e o desconto já entra no Pix.`);
       setForm({ ...form, code: "" });
       await load();
     } catch (err) {
@@ -768,32 +1020,43 @@ function AdminCoupons({
     const { error } = await getSupabase().from("coupons")
       .update({ is_active: !coupon.is_active }).eq("id", coupon.id);
     if (error) { onError(errorMessage(error)); return; }
-    onNotice(coupon.is_active ? "Cupom desativado." : "Cupom ativado.");
+    onNotice(coupon.is_active
+      ? `Cupom ${coupon.code} desativado. Quem tentar usar agora não consegue.`
+      : `Cupom ${coupon.code} ativado de novo.`);
     await load();
   }
+
+  const targetText = form.destination === "any"
+    ? "qualquer compra (desafios, programas e produtos)"
+    : (destinations.find((option) => `${option.type}:${option.id}` === form.destination)?.title
+      ?? "a compra escolhida").replace(/^(Desafio|Programa|Produto): /, (match) => `${match.slice(0, -2).toLowerCase()} `);
 
   return (
     <section className="card panel">
       <h2>Cupons de desconto</h2>
       <p className="muted small">
-        Cupom geral pra divulgar (cada pessoa usa uma vez) ou cupom pessoal gerado no card
-        do lead. O desconto entra no valor do Pix automaticamente.
+        Cupom geral para divulgar onde quiser (cada pessoa usa uma vez) ou cupom pessoal,
+        gerado na pessoa interessada acima. A pessoa digita o código na hora de comprar e
+        o desconto já entra no valor do Pix.
       </p>
       <form className="form" onSubmit={create}>
         <div className="form-row">
-          <label>Tipo
+          <label>Desconto em
             <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
               <option value="percent">Porcentagem (%)</option>
               <option value="fixed">Valor (R$)</option>
             </select>
+            <span className="muted small">% tira uma parte do preço; R$ tira um valor fixo.</span>
           </label>
-          <label>Desconto
+          <label>Quanto de desconto
             <input type="number" min={1} value={form.value}
               onChange={(e) => setForm({ ...form, value: e.target.value })} />
+            <span className="muted small">{form.type === "percent" ? "Ex.: 20 = 20% a menos no Pix." : "Ex.: 10 = R$ 10 a menos no Pix."}</span>
           </label>
           <label>Válido por (dias)
             <input type="number" min={1} value={form.days}
               onChange={(e) => setForm({ ...form, days: e.target.value })} />
+            <span className="muted small">Contando de hoje. Depois, o código para de funcionar.</span>
           </label>
         </div>
         <div className="form-row">
@@ -806,11 +1069,18 @@ function AdminCoupons({
                 </option>
               ))}
             </select>
+            <span className="muted small">Escolha um item só, ou deixe valer para tudo.</span>
           </label>
           <label>Código (vazio = gerar automático)
             <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
               placeholder="Ex.: BEMVINDO10" />
+            <span className="muted small">O código que a pessoa digita. Fácil de falar e de lembrar funciona melhor.</span>
           </label>
+        </div>
+        <div className="admin-ux-preview">
+          <span className="badge admin-ux-badge-official">Prévia do cupom</span>
+          <strong>{form.code.trim() ? `${form.code.trim()}: ` : ""}{couponPreviewText(form.type, form.value, form.days, targetText)}</strong>
+          <span className="muted small">Cada pessoa pode usar uma vez. O desconto entra direto no valor do Pix.</span>
         </div>
         <button className="btn secondary" disabled={busy}>{busy ? "Criando..." : "Criar cupom"}</button>
       </form>
@@ -819,16 +1089,18 @@ function AdminCoupons({
           {coupons.map((coupon) => (
             <div className="list-item" key={coupon.id}>
               <div className="grow">
-                <strong>{coupon.code}</strong>
+                <strong>{coupon.code}</strong>{" "}
+                <span className={`badge ${coupon.is_active ? "admin-ux-badge-published" : "admin-ux-badge-archived"}`}>
+                  {coupon.is_active ? "Ativo" : "Desativado"}
+                </span>
                 <div className="muted small">
                   {coupon.discount_type === "percent"
                     ? `${coupon.discount_value}% de desconto`
                     : `${formatMoney(coupon.discount_value)} de desconto`}
-                  {" · "}{coupon.target_title ?? "Qualquer compra"}
+                  {" · vale para "}{coupon.target_title ?? "qualquer compra"}
                   {coupon.username ? ` · só para @${coupon.username}` : ""}
                   {coupon.expires_at ? ` · até ${formatDate(coupon.expires_at)}` : ""}
                   {" · "}{coupon.redemptions ?? 0} uso(s)
-                  {coupon.is_active ? "" : " · desativado"}
                 </div>
               </div>
               <button type="button" className="btn secondary small" onClick={() => void toggle(coupon)}>
