@@ -1,5 +1,4 @@
 import MovahLogo from "@/components/MovahLogo";
-import { APP_NAME } from "@/lib/supabase";
 
 export default function SetupNotice() {
   return (

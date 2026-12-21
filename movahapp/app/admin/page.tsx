@@ -10,6 +10,7 @@ import SetupNotice from "@/components/SetupNotice";
 import { Avatar, Loading } from "@/components/ui";
 import { getProfile } from "@/lib/data";
 import { getSupabase, isSupabaseConfigured, timeAgo } from "@/lib/supabase";
+import { friendlyErrorMessage } from "@/lib/auth";
 import type { AdminGlobalSearchResult, Profile } from "@/lib/types";
 
 const SECTIONS: Array<{
@@ -123,7 +124,7 @@ function SectionIcon({ children }: { children: ReactNode }) {
 }
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Algo não saiu como esperado.";
+  return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
 }
 
 export default function AdminPage() {
@@ -139,6 +140,7 @@ export default function AdminPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isAdmin = me?.role === "admin";
@@ -234,7 +236,7 @@ export default function AdminPage() {
         } catch (err) {
           setSearchResults([]);
           setSearchError(
-            `${errorMessage(err)} Se a quarta migration ainda não foi aplicada, a busca global fica indisponível; os filtros das seções continuam funcionando.`,
+`${errorMessage(err)} A busca global ficou indisponível agora; os filtros das seções continuam funcionando.`,
           );
           setSearchOpen(true);
         } finally {
@@ -246,6 +248,36 @@ export default function AdminPage() {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
   }, [denied, globalQuery, me]);
+
+  // Badge de pendências: Pix aguardando confirmação e denúncias abertas.
+  useEffect(() => {
+    if (!me || denied) return;
+    let cancelled = false;
+    const refresh = async () => {
+      const { data, error: rpcError } = await getSupabase().rpc("admin_pending_counts");
+      if (cancelled || rpcError || !data) return;
+      const row = (Array.isArray(data) ? data[0] : data) as
+        | { pending_pix?: number; open_reports?: number }
+        | undefined;
+      if (row) {
+        setPendingCounts({
+          pix: Number(row.pending_pix ?? 0),
+          reports: Number(row.open_reports ?? 0),
+        });
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [denied, me, section]);
 
   const handleNotice = useCallback((message: string) => {
     setNotice(message);
@@ -314,7 +346,17 @@ export default function AdminPage() {
                 onClick={() => changeSection(item.id)}
               >
                 <SectionIcon>{item.icon}</SectionIcon>
-                <span>{item.label}</span>
+                <span className="grow">{item.label}</span>
+                {(item.id === "orders" || item.id === "crm") && pendingCounts.pix > 0 && (
+                  <span className="badge green" aria-label={`${pendingCounts.pix} Pix aguardando confirmação`}>
+                    {pendingCounts.pix > 99 ? "99+" : pendingCounts.pix}
+                  </span>
+                )}
+                {item.id === "reports" && pendingCounts.reports > 0 && (
+                  <span className="badge green" aria-label={`${pendingCounts.reports} denúncias abertas`}>
+                    {pendingCounts.reports > 99 ? "99+" : pendingCounts.reports}
+                  </span>
+                )}
               </button>
             </div>
           ))}
@@ -351,12 +393,12 @@ export default function AdminPage() {
                   </button>
                   )}
                   <button type="button" className={section === "orders" ? "btn small" : "btn secondary small"} onClick={() => changeSection("orders")}>
-                    Pedidos/Pix
+                    Pedidos/Pix{pendingCounts.pix > 0 ? ` (${pendingCounts.pix})` : ""}
                   </button>
                 </>
               )}
               <button type="button" className={section === "reports" ? "btn small" : "btn secondary small"} onClick={() => changeSection("reports")}>
-                Denúncias
+                Denúncias{pendingCounts.reports > 0 ? ` (${pendingCounts.reports})` : ""}
               </button>
             </div>
             <div className="admin-global-search">

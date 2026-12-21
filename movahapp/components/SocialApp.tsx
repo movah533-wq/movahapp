@@ -3,7 +3,7 @@
 import MovahLogo from "@/components/MovahLogo";
 import ConsentGate from "@/components/ConsentGate";
 import Onboarding from "@/components/Onboarding";
-import { authErrorMessage, currentSharedNext, loginUrlWithNext } from "@/lib/auth";
+import { authErrorMessage, currentSharedNext, friendlyErrorMessage, loginUrlWithNext } from "@/lib/auth";
 import { SellerIdentityBlock } from "@/components/LegalDocument";
 import { AddressFields, ConsumerRightsBlock, PixTrustBlock, ShippingInfoBlock } from "@/components/CommerceInfo";
 import { buildMyDataExport } from "@/lib/exportData";
@@ -11,12 +11,13 @@ import { legalIdentityFromSettings } from "@/lib/legal";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PostCard from "@/components/PostCard";
+import PwaSetup, { PushSetup } from "@/components/PwaSetup";
 import ReelsFeed from "@/components/ReelsFeed";
 import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/MediaPicker";
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, PasswordField } from "@/components/ui";
+import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, PasswordField, SignedImage } from "@/components/ui";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
@@ -26,22 +27,24 @@ import {
   loadCart,
   loadConversations,
   loadEvolution,
-  loadExplore,
-  loadFeed,
+  loadExplorePage,
+  loadFeedPage,
   loadFollowList,
-  loadPostById,
-  loadTrendingHashtags,
-  loadMessages,
+  loadMessagesPage,
   loadNotifications,
+  loadPostById,
   loadProducts,
-  loadProfilePosts,
+  loadProfilePostsPage,
   loadPrograms,
-  loadReels,
-  loadSavedPosts,
+  loadReelsPage,
+  loadSavedPostsPage,
   loadStories,
   loadSuggestions,
-  searchPosts,
+  loadTrendingHashtags,
+  loadUnreadMessagesCount,
+  searchPostsPage,
   searchProfiles,
+  type Page,
 } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
 import {
@@ -144,7 +147,27 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
 }
 
 function errorMessage(err: unknown): string {
-  return authErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
+  return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
+}
+
+const VIEW_HASH: Record<View, string> = {
+  feed: "#/inicio",
+  explore: "#/explorar",
+  reels: "#/videos",
+  create: "#/publicar",
+  programs: "#/programas",
+  shop: "#/loja",
+  cart: "#/carrinho",
+  purchases: "#/compras",
+  messages: "#/mensagens",
+  notifications: "#/notificacoes",
+  profile: "#/perfil",
+  settings: "#/configuracoes",
+};
+
+function viewFromHash(hash: string): View | null {
+  const entry = Object.entries(VIEW_HASH).find(([, value]) => value === hash);
+  return entry ? (entry[0] as View) : null;
 }
 
 /** Falha de uma seção (stories, sugestões, feed) sem derrubar o app. */
@@ -196,6 +219,17 @@ export default function SocialApp() {
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [reportTarget, setReportTarget] = useState<{ type: string; id: string } | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
+  const [postsHasMore, setPostsHasMore] = useState(false);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
+  const [postsSource, setPostsSource] = useState<{ kind: "feed" | "explore" | "reels" | "search"; term?: string }>({ kind: "feed" });
+  const [focusPostId, setFocusPostId] = useState<string | null>(null);
+  const [focusComments, setFocusComments] = useState(false);
+  const postsCursorRef = useRef<string | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const historyReadyRef = useRef(false);
+  const scrollByViewRef = useRef<Record<string, number>>({});
   const [cartCount, setCartCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution">("posts");
@@ -214,11 +248,13 @@ export default function SocialApp() {
     // Badge é enfeite: se falhar, o app continua utilizável.
     try {
       const supabase = getSupabase();
-      const [{ count: notifications }, { data: cart }] = await Promise.all([
+      const [{ count: notifications }, { data: cart }, messagesUnread] = await Promise.all([
         supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", profileId).is("read_at", null),
         supabase.from("cart_items").select("quantity").eq("user_id", profileId),
+        loadUnreadMessagesCount(profileId).catch(() => null),
       ]);
       setUnreadNotifications(notifications ?? 0);
+      if (messagesUnread !== null) setUnreadMessages(messagesUnread);
       setCartCount((cart ?? []).reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0));
     } catch {
       // Mantém os contadores atuais.
@@ -246,11 +282,91 @@ export default function SocialApp() {
     }
   }, []);
 
-  const loadMainPosts = useCallback(async (profile: Profile, targetView: View) => {
-    if (targetView === "feed") setPosts(await loadFeed(profile.id));
-    else if (targetView === "explore") setPosts(await loadExplore(profile.id));
-    else if (targetView === "reels") setPosts(await loadReels(profile.id));
+  const applyPostsPage = useCallback((page: Page<Post>, append: boolean) => {
+    setPosts((current) => {
+      if (!append) return page.items;
+      const seen = new Set(current.map((post) => post.id));
+      return [...current, ...page.items.filter((post) => !seen.has(post.id))];
+    });
+    postsCursorRef.current = page.nextCursor;
+    setPostsHasMore(page.hasMore);
   }, []);
+
+  const loadMainPosts = useCallback(async (profile: Profile, targetView: View) => {
+    if (targetView === "feed") {
+      setPostsSource({ kind: "feed" });
+      applyPostsPage(await loadFeedPage(profile.id), false);
+    } else if (targetView === "explore") {
+      setPostsSource({ kind: "explore" });
+      applyPostsPage(await loadExplorePage(profile.id), false);
+    } else if (targetView === "reels") {
+      setPostsSource({ kind: "reels" });
+      applyPostsPage(await loadReelsPage(profile.id), false);
+    }
+  }, [applyPostsPage]);
+
+  const loadMorePosts = useCallback(async () => {
+    if (!me || loadingMorePosts || !postsHasMore) return;
+    setLoadingMorePosts(true);
+    try {
+      const cursor = postsCursorRef.current;
+      const page = postsSource.kind === "feed"
+        ? await loadFeedPage(me.id, cursor)
+        : postsSource.kind === "explore"
+          ? await loadExplorePage(me.id, cursor)
+          : postsSource.kind === "reels"
+            ? await loadReelsPage(me.id, cursor)
+            : await searchPostsPage(me.id, postsSource.term ?? "", cursor);
+      applyPostsPage(page, true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoadingMorePosts(false);
+    }
+  }, [applyPostsPage, loadingMorePosts, me, postsHasMore, postsSource]);
+
+  /** Atualiza só uma publicação da lista (sem recarregar o feed todo). */
+  const refreshSinglePost = useCallback(async (postId: string) => {
+    if (!me) return;
+    try {
+      const fresh = await loadPostById(me.id, postId);
+      setPosts((current) => fresh
+        ? current.map((post) => (post.id === postId ? fresh : post))
+        : current.filter((post) => post.id !== postId));
+    } catch {
+      // Mantém o que já está na tela.
+    }
+  }, [me]);
+
+  // Carregar mais ao chegar perto do fim da lista (feed/explorar).
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !postsHasMore || (view !== "feed" && view !== "explore")) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void loadMorePosts();
+      },
+      { rootMargin: "600px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadMorePosts, postsHasMore, view]);
+
+  // Aviso offline: o que foi escrito fica; ao voltar a rede, badges atualizam.
+  useEffect(() => {
+    const goOnline = () => {
+      setOnline(true);
+      setNotice("Conexão de volta.");
+      if (me) void refreshBadges(me.id);
+    };
+    const goOffline = () => setOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, [me, refreshBadges]);
 
   useEffect(() => {
     let cancelled = false;
@@ -325,7 +441,15 @@ export default function SocialApp() {
           setCtaProductId(requestedProductId);
           setView("shop");
         } else {
-          setSelectedProfileId(profile.id);
+          const restoredView = viewFromHash(window.location.hash);
+          const restoredProfileId = sessionStorage.getItem("movah-profile-id");
+          if (restoredView === "profile" && restoredProfileId && uuid.test(restoredProfileId)) {
+            setSelectedProfileId(restoredProfileId);
+            setView("profile");
+          } else {
+            setSelectedProfileId(profile.id);
+            if (restoredView && restoredView !== "feed") setView(restoredView);
+          }
         }
 
         // Onboarding só para quem ainda não fez e não completou o perfil.
@@ -349,12 +473,21 @@ export default function SocialApp() {
             const shared = await loadPostById(profile.id, postId);
             if (shared) {
               setPosts([shared]);
+              setPostsHasMore(false);
+              postsCursorRef.current = null;
+              setFocusPostId(shared.id);
               setView("feed");
               return;
             }
             setNotice("A publicação compartilhada não está disponível para a sua conta.");
           }
-          setPosts(await loadFeed(profile.id));
+          const restoredView = viewFromHash(window.location.hash);
+          if (restoredView === "explore" || restoredView === "reels") {
+            await loadMainPosts(profile, restoredView);
+          } else {
+            setPostsSource({ kind: "feed" });
+            applyPostsPage(await loadFeedPage(profile.id), false);
+          }
         };
         const results = await Promise.allSettled([
           refreshStories(profile.id),
@@ -374,7 +507,7 @@ export default function SocialApp() {
     }
     void init();
     return () => { cancelled = true; };
-  }, [refreshBadges, refreshStories, refreshSuggestions, router]);
+  }, [applyPostsPage, loadMainPosts, refreshBadges, refreshStories, refreshSuggestions, router]);
 
   useEffect(() => {
     if (!me) return;
@@ -384,6 +517,9 @@ export default function SocialApp() {
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${me.id}` }, (payload) => {
         const row = payload.new as { type?: string; actor_id?: string | null };
         if (row.actor_id !== me.id) playNotificationSound(row.type ?? "default");
+        void refreshBadges(me.id);
+      })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => {
         void refreshBadges(me.id);
       })
       .subscribe();
@@ -404,7 +540,24 @@ export default function SocialApp() {
     };
   }, [menuOpen]);
 
-  async function changeView(next: View) {
+  function pushHistory(next: View, profileId?: string) {
+    if (typeof window === "undefined") return;
+    scrollByViewRef.current[view] = window.scrollY;
+    try {
+      sessionStorage.setItem("movah-scroll", JSON.stringify(scrollByViewRef.current));
+      if (profileId) sessionStorage.setItem("movah-profile-id", profileId);
+    } catch {
+      // Histórico continua valendo sem o armazenamento da sessão.
+    }
+    window.history.pushState(
+      { movahView: next, profileId: profileId ?? selectedProfileId },
+      "",
+      `${window.location.pathname}${window.location.search}${VIEW_HASH[next]}`,
+    );
+  }
+
+  async function changeView(next: View, push = true) {
+    if (push && historyReadyRef.current && next !== view) pushHistory(next);
     setView(next);
     setError("");
     if (next === "profile" && me) setSelectedProfileId(me.id);
@@ -428,11 +581,54 @@ export default function SocialApp() {
 
   function openProfile(profileId: string) {
     setMenuOpen(false);
+    if (historyReadyRef.current) pushHistory("profile", profileId);
     setProfileInitialTab("posts");
     setProfileViewKey((key) => key + 1);
     setSelectedProfileId(profileId);
     setView("profile");
   }
+
+  // Primeira entrada no histórico + botão voltar/avançar do aparelho.
+  useEffect(() => {
+    if (!me || historyReadyRef.current) return;
+    historyReadyRef.current = true;
+    const current = viewFromHash(window.location.hash) ?? view;
+    window.history.replaceState(
+      { movahView: current, profileId: selectedProfileId || me.id },
+      "",
+      `${window.location.pathname}${window.location.search}${VIEW_HASH[current]}`,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me]);
+
+  useEffect(() => {
+    if (!me) return;
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state as { movahView?: View; profileId?: string; movahChatOpen?: boolean } | null;
+      const target = state?.movahView ?? viewFromHash(window.location.hash) ?? "feed";
+      setMenuOpen(false);
+      setStoryAuthorId(null);
+      if (target === "profile" && state?.profileId) {
+        setSelectedProfileId(state.profileId);
+        setProfileViewKey((key) => key + 1);
+      }
+      if (target === "messages" && state?.movahChatOpen === false) {
+        // Voltou da conversa para a lista: a tela de mensagens cuida disso.
+      }
+      void changeView(target, false).then(() => {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem("movah-scroll") ?? "{}") as Record<string, number>;
+          const y = saved[target];
+          if (typeof y === "number") requestAnimationFrame(() => window.scrollTo(0, y));
+        } catch {
+          // Sem rolagem salva: fica no topo.
+        }
+      });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me]);
 
   function openPostCta(post: Post) {
     setMenuOpen(false);
@@ -455,6 +651,7 @@ export default function SocialApp() {
     }
     if (target === "evolution") {
       if (!me) return;
+      if (historyReadyRef.current) pushHistory("profile", me.id);
       setProfileInitialTab("evolution");
       setProfileViewKey((key) => key + 1);
       setSelectedProfileId(me.id);
@@ -569,6 +766,7 @@ export default function SocialApp() {
               >
                 <span className="nav-item-main"><NavIcon target={item.target} /><span>{item.label}</span></span>
                 {item.target === "notifications" && unreadNotifications > 0 && <span className="badge green">{unreadNotifications}</span>}
+                {item.target === "messages" && unreadMessages > 0 && <span className="badge green">{unreadMessages > 99 ? "99+" : unreadMessages}</span>}
                 {item.target === "cart" && cartCount > 0 && <span className="badge green">{cartCount}</span>}
               </button>
             ))}
@@ -666,16 +864,34 @@ export default function SocialApp() {
             <NavIcon target="menu" />
           </button>
           <MovahLogo className="brand-logo" />
-          <button
-            type="button"
-            className="round-icon-btn"
-            aria-label={unreadNotifications ? `Notificações, ${unreadNotifications} não lidas` : "Notificações"}
-            onClick={() => navigate("notifications")}
-          >
-            <NavIcon target="notifications" />
-            {unreadNotifications > 0 && <span className="icon-badge">{unreadNotifications}</span>}
-          </button>
+          <span className="topbar-actions">
+            <button
+              type="button"
+              className="round-icon-btn"
+              aria-label={unreadMessages ? `Mensagens, ${unreadMessages} não lidas` : "Mensagens"}
+              onClick={() => navigate("messages")}
+            >
+              <NavIcon target="messages" />
+              {unreadMessages > 0 && <span className="icon-badge">{unreadMessages > 99 ? "99+" : unreadMessages}</span>}
+            </button>
+            <button
+              type="button"
+              className="round-icon-btn"
+              aria-label={unreadNotifications ? `Notificações, ${unreadNotifications} não lidas` : "Notificações"}
+              onClick={() => navigate("notifications")}
+            >
+              <NavIcon target="notifications" />
+              {unreadNotifications > 0 && <span className="icon-badge">{unreadNotifications}</span>}
+            </button>
+          </span>
         </header>
+
+        {!online && (
+          <div className="offline-banner" role="alert">
+            Você está sem internet. O que você escrever fica guardado aqui — quando a conexão voltar, tente de novo.
+          </div>
+        )}
+        <PwaSetup onNotice={setNotice} />
 
         {error && <div className="toast toast-error" role="alert">{error}</div>}
         {notice && <div className="toast" role="status">{notice}</div>}
@@ -695,14 +911,27 @@ export default function SocialApp() {
                 me={me}
                 postsCount={posts.length}
                 suggestions={suggestions}
-                onPosts={setPosts}
+                onSearchPage={(page, term) => {
+                  setPostsSource(term ? { kind: "search", term } : { kind: "explore" });
+                  applyPostsPage(page, false);
+                }}
                 onOpenProfile={openProfile}
                 onError={setError}
                 onNotice={setNotice}
               />
             )}
             {view === "feed" && suggestionsBlock("suggestions-mobile")}
-            {busy && <Loading />}
+            {busy && posts.length === 0 && (
+              <div className="skeleton-list" aria-label="Carregando publicações">
+                {[0, 1].map((item) => (
+                  <div className="card skeleton-post" key={item} aria-hidden="true">
+                    <div className="skeleton-line short" />
+                    <div className="skeleton-media" />
+                    <div className="skeleton-line" />
+                  </div>
+                ))}
+              </div>
+            )}
             {!busy && sectionErrors.feed && posts.length === 0 && (
               <SectionError message={sectionErrors.feed} onRetry={() => void changeView(view)} />
             )}
@@ -727,7 +956,8 @@ export default function SocialApp() {
                 me={me}
                 onOpenProfile={openProfile}
                 onReport={(type, id) => setReportTarget({ type, id })}
-                onChanged={() => void loadMainPosts(me, view)}
+                onChanged={() => void refreshSinglePost(post.id)}
+                initialShowComments={focusComments && focusPostId === post.id}
                 onOpenCta={openPostCta}
                 onOpenReel={(post) => { setReelStartId(post.id); void changeView("reels"); }}
                 onHashtag={(tag) => {
@@ -738,12 +968,22 @@ export default function SocialApp() {
                 onError={setError}
               />
             ))}
+            {postsHasMore && (
+              <div ref={loadMoreSentinelRef} className="load-more-row">
+                <button type="button" className="btn secondary" disabled={loadingMorePosts} onClick={() => void loadMorePosts()}>
+                  {loadingMorePosts ? "Carregando..." : "Carregar mais publicações"}
+                </button>
+              </div>
+            )}
+            {!postsHasMore && posts.length > 0 && !busy && (
+              <p className="muted load-more-end">Você viu todas as publicações por aqui.</p>
+            )}
           </>
         )}
 
         {view === "reels" && (
           <ReelsFeed
-            key={`${posts.length}-${posts[0]?.id ?? "empty"}-${reelStartId ?? ""}`}
+            key={reelStartId ?? "reels"}
             posts={posts}
             me={me}
             loading={busy}
@@ -756,6 +996,8 @@ export default function SocialApp() {
             initialPostId={reelStartId}
             onNotice={setNotice}
             onError={setError}
+            hasMore={postsHasMore}
+            onLoadMore={() => void loadMorePosts()}
           />
         )}
 
@@ -813,10 +1055,57 @@ export default function SocialApp() {
           <PurchasesView me={me} onNotice={setNotice} onError={setError} onPrograms={() => { setCtaProgramId(null); void changeView("programs"); }} onOpenProgram={(programId) => { setCtaProgramId(programId); void changeView("programs"); }} onShop={() => void changeView("shop")} />
         )}
         {view === "messages" && (
-          <MessagesView me={me} stories={stories} onOpenProfile={openProfile} onReport={(type, id) => setReportTarget({ type, id })} onNotice={setNotice} onError={setError} />
+          <MessagesView
+            me={me}
+            stories={stories}
+            onOpenProfile={openProfile}
+            onReport={(type, id) => setReportTarget({ type, id })}
+            onNotice={setNotice}
+            onError={setError}
+            onUnreadChanged={() => refreshBadges(me.id)}
+          />
         )}
         {view === "notifications" && (
-          <NotificationsView me={me} onOpenProfile={openProfile} onNotice={setNotice} onError={setError} onRead={() => refreshBadges(me.id)} />
+          <NotificationsView
+            me={me}
+            onOpenProfile={openProfile}
+            onNotice={setNotice}
+            onError={setError}
+            onRead={() => refreshBadges(me.id)}
+            onOpenPost={async (postId, openComments) => {
+              const post = await loadPostById(me.id, postId).catch(() => null);
+              if (!post) {
+                setNotice("Essa publicação não está mais disponível.");
+                return;
+              }
+              setPosts([post]);
+              setPostsHasMore(false);
+              postsCursorRef.current = null;
+              setFocusPostId(post.id);
+              setFocusComments(openComments);
+              await changeView("feed");
+            }}
+            onOpenConversation={async (conversationId) => {
+              sessionStorage.setItem("movah-conversation", conversationId);
+              sessionStorage.setItem("movah-open-conversation", "1");
+              await changeView("messages");
+            }}
+            onOpenProgram={async (programId) => {
+              setCtaProgramId(programId);
+              setCtaProductId(null);
+              await changeView("programs");
+            }}
+            onOpenProduct={async (productId) => {
+              setCtaProductId(productId);
+              setCtaProgramId(null);
+              await changeView("shop");
+            }}
+            onOpenPurchases={() => void changeView("purchases")}
+            onOpenStory={async (authorId) => {
+              await refreshStories(me.id);
+              setStoryAuthorId(authorId);
+            }}
+          />
         )}
         {view === "settings" && (
           <SettingsView me={me} onProfileUpdated={setMe} onNotice={setNotice} onError={setError} onSignOut={signOut} />
@@ -838,11 +1127,16 @@ export default function SocialApp() {
             key={item.target}
             type="button"
             className={`${isNavActive(item.target) ? "active" : ""} ${item.target === "create" ? "create" : ""}`}
-            aria-label={item.label}
+            aria-label={item.target === "profile" && unreadMessages > 0
+              ? `${item.label}. Você tem ${unreadMessages} mensagens não lidas no menu`
+              : item.label}
             aria-current={isNavActive(item.target) ? "page" : undefined}
             onClick={() => navigate(item.target)}
           >
             <NavIcon target={item.target} />
+            {item.target === "profile" && unreadMessages > 0 && (
+              <span className="icon-badge nav-unread-badge">{unreadMessages > 99 ? "99+" : unreadMessages}</span>
+            )}
           </button>
         ))}
       </nav>
@@ -935,12 +1229,12 @@ function StoriesBar({ stories, me, onOpen, onCreate }: { stories: Story[]; me: P
 }
 
 function ExploreSearch({
-  me, postsCount, suggestions, onPosts, onOpenProfile, onError, onNotice,
+  me, postsCount, suggestions, onSearchPage, onOpenProfile, onError, onNotice,
 }: {
   me: Profile;
   postsCount: number;
   suggestions: Profile[];
-  onPosts: (posts: Post[]) => void;
+  onSearchPage: (page: Page<Post>, term: string) => void;
   onOpenProfile: (id: string) => void;
   onError: (message: string) => void;
   onNotice: (message: string) => void;
@@ -961,12 +1255,12 @@ function ExploreSearch({
     setBusy(true);
     setSearchError("");
     try {
-      const [foundPosts, foundProfiles] = await Promise.all([
-        searchPosts(me.id, clean),
+      const [foundPage, foundProfiles] = await Promise.all([
+        searchPostsPage(me.id, clean),
         searchProfiles(clean, me.id),
       ]);
       if (seqRef.current !== seq) return; // resultado velho não sobrescreve
-      onPosts(foundPosts);
+      onSearchPage(foundPage, clean);
       setProfiles(foundProfiles.filter((profile) => profile.id !== me.id));
       setSearchedTerm(clean);
     } catch {
@@ -975,7 +1269,7 @@ function ExploreSearch({
     } finally {
       if (seqRef.current === seq) setBusy(false);
     }
-  }, [me.id, onPosts]);
+  }, [me.id, onSearchPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1496,7 +1790,12 @@ function ProfileView({
   const [busy, setBusy] = useState(false);
   const [selectedPost, setSelectedPost] = useState<Post | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [followList, setFollowList] = useState<{ kind: "followers" | "following"; rows: Profile[] } | null>(null);
+  const [followList, setFollowList] = useState<{ kind: "followers" | "following"; rows: Profile[]; hasMore: boolean } | null>(null);
+  const [postsCursor, setPostsCursor] = useState<string | null>(null);
+  const [postsHasMore, setPostsHasMore] = useState(false);
+  const [savedCursor, setSavedCursor] = useState<string | null>(null);
+  const [savedHasMore, setSavedHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [followListBusy, setFollowListBusy] = useState(false);
   const isMine = profileId === me.id;
 
@@ -1517,17 +1816,17 @@ function ProfileView({
       return;
     }
     const [postsResult, countsResult, followResult, blockResult, savedResult] = await Promise.allSettled([
-      loadProfilePosts(me.id, profileId),
+      loadProfilePostsPage(me.id, profileId),
       supabase.rpc("profile_counts", { target_id: profileId }),
       supabase.from("follows").select("status").eq("follower_id", me.id).eq("following_id", profileId).maybeSingle(),
       supabase.from("blocks").select("blocked_id").eq("blocker_id", me.id).eq("blocked_id", profileId).maybeSingle(),
-      isMine ? loadSavedPosts(me.id) : Promise.resolve([] as Post[]),
+      isMine ? loadSavedPostsPage(me.id) : Promise.resolve({ items: [] as Post[], hasMore: false, nextCursor: null }),
     ]);
     let partial = false;
-    if (postsResult.status === "fulfilled") setPosts(postsResult.value); else partial = true;
+    if (postsResult.status === "fulfilled") { setPosts(postsResult.value.items); setPostsCursor(postsResult.value.nextCursor); setPostsHasMore(postsResult.value.hasMore); } else partial = true;
     if (countsResult.status === "fulfilled" && !countsResult.value.error) {
       setCounts(countsResult.value.data ?? {
-        posts: postsResult.status === "fulfilled" ? postsResult.value.length : 0,
+        posts: postsResult.status === "fulfilled" ? postsResult.value.items.length : 0,
         followers: 0,
         following: 0,
       });
@@ -1538,7 +1837,7 @@ function ProfileView({
     if (blockResult.status === "fulfilled" && !blockResult.value.error) {
       setBlocked(Boolean(blockResult.value.data));
     } else partial = true;
-    if (savedResult.status === "fulfilled") setSaved(savedResult.value); else partial = true;
+    if (savedResult.status === "fulfilled") { setSaved(savedResult.value.items); setSavedCursor(savedResult.value.nextCursor); setSavedHasMore(savedResult.value.hasMore); } else partial = true;
     setLoadError(partial ? "Parte do perfil não carregou agora (publicações ou contadores)." : "");
     setLoading(false);
   }, [isMine, me.id, onError, profileId]);
@@ -1546,6 +1845,32 @@ function ProfileView({
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
+  async function loadMoreProfilePosts() {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      if (tab === "saved") {
+        const page = await loadSavedPostsPage(me.id, savedCursor);
+        setSaved((rows) => [...rows, ...page.items.filter((post) => !rows.some((row) => row.id === post.id))]);
+        setSavedCursor(page.nextCursor); setSavedHasMore(page.hasMore);
+      } else {
+        const page = await loadProfilePostsPage(me.id, profileId, postsCursor);
+        setPosts((rows) => [...rows, ...page.items.filter((post) => !rows.some((row) => row.id === post.id))]);
+        setPostsCursor(page.nextCursor); setPostsHasMore(page.hasMore);
+      }
+    } catch (err) { onError(errorMessage(err)); } finally { setLoadingMore(false); }
+  }
+
+  async function refreshProfilePost(postId: string) {
+    try {
+      const fresh = await loadPostById(me.id, postId);
+      const apply = (rows: Post[]) => fresh ? rows.map((post) => (post.id === postId ? fresh : post)) : rows.filter((post) => post.id !== postId);
+      setPosts(apply);
+      setSaved((rows) => fresh && !fresh.saved_by_me ? rows.filter((post) => post.id !== postId) : apply(rows));
+      setSelectedPost(fresh);
+    } catch { /* mantém a tela */ }
+  }
 
   async function toggleFollow() {
     if (!profile) return;
@@ -1606,8 +1931,8 @@ function ProfileView({
     if (!profile || !canViewFollowLists) return;
     setFollowListBusy(true);
     try {
-      const rows = await loadFollowList(profile.id, kind, me.id);
-      setFollowList({ kind, rows });
+      const page = await loadFollowList(profile.id, kind, me.id);
+      setFollowList({ kind, rows: page.items, hasMore: page.hasMore });
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -1750,8 +2075,7 @@ function ProfileView({
                 {media?.url && (media.media_type === "video"
                   ? <video src={media.url} muted playsInline preload="metadata" />
                   : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={media.url} alt={post.caption || "Publicação"} />
+                    <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt={post.caption || "Publicação"} transformWidth={540} width={540} height={540} />
                   ))}
                 {(post.post_type === "reel" || (post.media?.length ?? 0) > 1) && (
                   <span className="grid-item-badge"><Icon name={post.post_type === "reel" ? "reels" : "gallery"} /></span>
@@ -1761,6 +2085,13 @@ function ProfileView({
             );
           })}
         </section>
+      )}
+      {tab !== "evolution" && (tab === "saved" ? savedHasMore : postsHasMore) && (
+        <div className="load-more-row">
+          <button type="button" className="btn secondary" disabled={loadingMore} onClick={() => void loadMoreProfilePosts()}>
+            {loadingMore ? "Carregando..." : "Carregar mais publicações"}
+          </button>
+        </div>
       )}
 
       {followList && (
@@ -1798,6 +2129,16 @@ function ProfileView({
                   )}
                 </div>
               ))}
+              {followList.hasMore && (
+                <button type="button" className="btn secondary" disabled={followListBusy} onClick={async () => {
+                  if (!profile) return;
+                  setFollowListBusy(true);
+                  try {
+                    const page = await loadFollowList(profile.id, followList.kind, me.id, followList.rows.length);
+                    setFollowList((current) => current ? { ...current, rows: [...current.rows, ...page.items.filter((row) => !current.rows.some((item) => item.id === row.id))], hasMore: page.hasMore } : current);
+                  } catch (err) { onError(errorMessage(err)); } finally { setFollowListBusy(false); }
+                }}>{followListBusy ? "Carregando..." : "Carregar mais pessoas"}</button>
+              )}
             </div>
           )}
         </Modal>
@@ -1810,7 +2151,7 @@ function ProfileView({
             me={me}
             onOpenProfile={(id) => { setSelectedPost(null); onOpenProfile(id); }}
             onReport={onReport}
-            onChanged={() => void load()}
+            onChanged={() => void refreshProfilePost(selectedPost.id)}
             onOpenCta={(post) => { setSelectedPost(null); onOpenCta(post); }}
             onHashtag={onHashtag}
             onNotice={onNotice}
@@ -1944,7 +2285,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
         </p>
         {photoEntries.length > 0 && currentFrame && (
           <div className="timelapse">
-            <img src={currentFrame.photo_url ?? ""} alt={currentFrame.title || "Foto de evolução"} />
+            <SignedImage bucket="evolution-media" path={currentFrame.photo_path} url={currentFrame.photo_url} alt={currentFrame.title || "Foto de evolução"} transformWidth={1080} width={1080} height={1350} eager />
             <div className="row" style={{ flexWrap: "wrap" }}>
               <strong>{formatDate(currentFrame.recorded_on)}</strong>
               {currentFrame.weight_kg && <span className="badge">{currentFrame.weight_kg} kg</span>}
@@ -2020,8 +2361,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
           {[...entries].reverse().map((entry) => (
             <article className="card timeline-item" key={entry.id}>
               {entry.photo_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={entry.photo_url} alt={entry.title || "Foto de evolução"} />
+<SignedImage bucket="evolution-media" path={entry.photo_path} url={entry.photo_url} alt={entry.title || "Foto de evolução"} transformWidth={720} width={720} height={900} />
               ) : <div className="cover" style={{ borderRadius: 16 }}>Movah</div>}
               <div className="list">
                 <div className="row" style={{ flexWrap: "wrap" }}>
@@ -2119,8 +2459,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError }: { me: Profile
             <article className="card program-card" key={program.id}>
               <div className="cover">
                 {program.cover_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={program.cover_url} alt={program.title} />
+<SignedImage bucket="program-media" path={program.cover_path} url={program.cover_url} alt={program.title} transformWidth={720} width={720} height={480} />
                 ) : "MOVAH"}
               </div>
               <div className="card-body">
@@ -2348,8 +2687,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       <section className="card program-card">
         <div className="cover">
           {program.cover_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={program.cover_url} alt={program.title} />
+<SignedImage bucket="program-media" path={program.cover_path} url={program.cover_url} alt={program.title} transformWidth={1080} width={1080} height={720} eager />
           ) : "MOVAH"}
         </div>
         <div className="card-body">
@@ -2654,8 +2992,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
               <article className="card product-card" key={product.id}>
                 <div className="cover">
                   {image?.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={image.url} alt={image.alt_text || product.name} />
+<SignedImage bucket="product-media" path={image.storage_path} url={image.url} alt={image.alt_text || product.name} transformWidth={720} width={720} height={720} />
                   ) : "MOVAH"}
                 </div>
                 <div className="card-body">
@@ -2694,11 +3031,21 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
       {selected && (
         <Modal title={selected.name} onClose={() => setSelected(null)} wide>
           <div className="list">
-            <div className="cover" style={{ borderRadius: 16 }}>
-              {selectedImages[imageIndex]?.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={selectedImages[imageIndex].url ?? undefined} alt={selectedImages[imageIndex].alt_text || selected.name} />
-              ) : "MOVAH"}
+            <div className="cover product-cover" style={{ borderRadius: 16 }}>
+              {selectedImages.length ? selectedImages.map((image, index) => (
+                <SignedImage
+                  key={image.id}
+                  bucket="product-media"
+                  path={image.storage_path}
+                  url={image.url}
+                  alt={image.alt_text || selected.name}
+                  transformWidth={1080}
+                  width={1080}
+                  height={1080}
+                  eager
+                  style={{ display: index === imageIndex ? "block" : "none" }}
+                />
+              )) : "MOVAH"}
             </div>
             {selectedImages.length > 1 && (
               <div className="product-thumbs" role="tablist" aria-label="Fotos do produto">
@@ -2712,8 +3059,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                     className={index === imageIndex ? "product-thumb active" : "product-thumb"}
                     onClick={() => setImageIndex(index)}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={image.url ?? undefined} alt={image.alt_text || selected.name} />
+<SignedImage bucket="product-media" path={image.storage_path} url={image.url} alt={image.alt_text || selected.name} transformWidth={192} width={96} height={96} />
                   </button>
                 ))}
               </div>
@@ -3587,8 +3933,20 @@ function ChatVideo({ src }: { src: string }) {
   );
 }
 
+interface ChatDraft {
+  body: string;
+  file: File | null;
+}
+
+interface PendingSend {
+  conversationId: string;
+  text: string;
+  file: File | null;
+  mediaPath: string | null;
+}
+
 function MessagesView({
-  me, stories, onOpenProfile, onReport, onNotice, onError,
+  me, stories, onOpenProfile, onReport, onNotice, onUnreadChanged,
 }: {
   me: Profile;
   stories: Story[];
@@ -3596,13 +3954,52 @@ function MessagesView({
   onReport: (type: string, id: string) => void;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
+  onUnreadChanged: () => Promise<void>;
 }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string>(() => sessionStorage.getItem("movah-conversation") ?? "");
+  const selectedIdRef = useRef(selectedId);
   const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(() => sessionStorage.getItem("movah-open-conversation") === "1");
   const [messages, setMessages] = useState<MessageRow[]>([]);
-  const [body, setBody] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [messagesCursor, setMessagesCursor] = useState<string | null>(null);
+  const [messagesHasMore, setMessagesHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  // Rascunho por conversa: trocar de conversa não vaza nem perde texto/anexo.
+  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("movah-drafts") ?? "{}") as Record<string, string>;
+      return Object.fromEntries(Object.entries(saved).map(([id, body]) => [id, { body, file: null }]));
+    } catch {
+      return {};
+    }
+  });
+  const draft = selectedId ? drafts[selectedId] ?? { body: "", file: null } : { body: "", file: null };
+  const body = draft.body;
+  const file = draft.file;
+  const setBody = useCallback((next: string) => {
+    const conversationId = selectedIdRef.current;
+    if (!conversationId) return;
+    setDrafts((current) => {
+      const updated = { ...current, [conversationId]: { body: next, file: current[conversationId]?.file ?? null } };
+      try {
+        sessionStorage.setItem(
+          "movah-drafts",
+          JSON.stringify(Object.fromEntries(Object.entries(updated).filter(([, d]) => d.body).map(([id, d]) => [id, d.body]))),
+        );
+      } catch { /* rascunho continua em memória */ }
+      return updated;
+    });
+  }, []);
+  const setFile = useCallback((next: File | null) => {
+    const conversationId = selectedIdRef.current;
+    if (!conversationId) return;
+    setDrafts((current) => ({
+      ...current,
+      [conversationId]: { body: current[conversationId]?.body ?? "", file: next },
+    }));
+  }, []);
+  const pendingSendsRef = useRef(new Map<string, PendingSend>());
+  const chatCacheRef = useRef(new Map<string, { messages: MessageRow[]; cursor: string | null; hasMore: boolean }>());
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
   const attachmentFiles = useMemo(() => file ? [file] : [], [file]);
@@ -3618,7 +4015,6 @@ function MessagesView({
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const selectedIdRef = useRef(selectedId);
   const mobileChatOpenRef = useRef(mobileChatOpen);
   const nearBottomRef = useRef(true);
   const forceScrollRef = useRef(true);
@@ -3637,24 +4033,86 @@ function MessagesView({
     return rows;
   }, [me.id]);
 
-  const loadSelectedMessages = useCallback(async (conversationId: string, markRead = true) => {
+  const markRead = useCallback(async (conversationId: string) => {
+    await getSupabase().rpc("mark_conversation_read", { target_conversation_id: conversationId });
+    const now = new Date().toISOString();
+    setConversations((rows) => rows.map((row) => row.id === conversationId
+      ? {
+          ...row,
+          unread_count: 0,
+          participant_reads: { ...(row.participant_reads ?? {}), [me.id]: now },
+        }
+      : row));
+    void onUnreadChanged();
+  }, [me.id, onUnreadChanged]);
+
+  const loadSelectedMessages = useCallback(async (conversationId: string, markReadFlag = true) => {
     if (!conversationId) {
       setMessages([]);
+      setMessagesCursor(null);
+      setMessagesHasMore(false);
       return;
     }
-    setMessages(await loadMessages(conversationId));
-    if (markRead) {
-      await getSupabase().rpc("mark_conversation_read", { target_conversation_id: conversationId });
-      const now = new Date().toISOString();
-      setConversations((rows) => rows.map((row) => row.id === conversationId
-        ? {
-            ...row,
-            unread_count: 0,
-            participant_reads: { ...(row.participant_reads ?? {}), [me.id]: now },
-          }
-        : row));
+    // Cache da conversa aberta antes: aparece na hora, depois atualiza.
+    const cached = chatCacheRef.current.get(conversationId);
+    if (cached) {
+      setMessages(cached.messages);
+      setMessagesCursor(cached.cursor);
+      setMessagesHasMore(cached.hasMore);
     }
-  }, [me.id]);
+    const page = await loadMessagesPage(conversationId);
+    if (selectedIdRef.current !== conversationId) return;
+    setMessages((current) => {
+      const pending = current.filter((message) => message.pending || message.failed);
+      const known = new Set(page.items.map((message) => message.id));
+      const knownClient = new Set(page.items.map((message) => message.client_id).filter(Boolean));
+      const older = (cached?.messages ?? []).filter(
+        (message) => !known.has(message.id) && !message.pending && !message.failed
+          && page.items[0] && message.created_at < page.items[0].created_at,
+      );
+      const merged = [...older, ...page.items, ...pending.filter((message) => !knownClient.has(message.client_id ?? ""))];
+      chatCacheRef.current.set(conversationId, {
+        messages: merged,
+        cursor: cached && older.length ? cached.cursor : page.nextCursor,
+        hasMore: cached && older.length ? cached.hasMore : page.hasMore,
+      });
+      return merged;
+    });
+    if (!cached || !cached.messages.length) {
+      setMessagesCursor(page.nextCursor);
+      setMessagesHasMore(page.hasMore);
+    }
+    if (markReadFlag) await markRead(conversationId);
+  }, [markRead]);
+
+  const loadOlderMessages = useCallback(async () => {
+    const conversationId = selectedIdRef.current;
+    if (!conversationId || loadingOlder || !messagesHasMore) return;
+    const container = messagesRef.current;
+    const previousHeight = container?.scrollHeight ?? 0;
+    const previousTop = container?.scrollTop ?? 0;
+    setLoadingOlder(true);
+    try {
+      const page = await loadMessagesPage(conversationId, messagesCursor);
+      if (selectedIdRef.current !== conversationId) return;
+      setMessages((current) => {
+        const known = new Set(current.map((message) => message.id));
+        const merged = [...page.items.filter((message) => !known.has(message.id)), ...current];
+        chatCacheRef.current.set(conversationId, { messages: merged, cursor: page.nextCursor, hasMore: page.hasMore });
+        return merged;
+      });
+      setMessagesCursor(page.nextCursor);
+      setMessagesHasMore(page.hasMore);
+      requestAnimationFrame(() => {
+        const element = messagesRef.current;
+        if (element) element.scrollTop = previousTop + (element.scrollHeight - previousHeight);
+      });
+    } catch (err) {
+      setLocalError(errorMessage(err));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [loadingOlder, messagesCursor, messagesHasMore]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3692,11 +4150,38 @@ function MessagesView({
     const channel = supabase
       .channel(`movah-messages-${me.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
-        const row = (payload.new ?? payload.old) as { conversation_id?: string };
+        const row = (payload.new ?? payload.old) as Partial<MessageRow> & { conversation_id?: string };
         void loadConversationsList().catch(() => undefined);
-        if (row.conversation_id && row.conversation_id === selectedIdRef.current) {
-          const shouldMarkRead = mobileChatOpenRef.current || window.innerWidth > 760;
-          void loadSelectedMessages(row.conversation_id, shouldMarkRead).catch(() => undefined);
+        if (!row.conversation_id || row.conversation_id !== selectedIdRef.current) return;
+        if (payload.eventType === "DELETE" && row.id) {
+          setMessages((current) => current.filter((message) => message.id !== row.id));
+          return;
+        }
+        if (payload.eventType === "INSERT" && row.id && row.sender_id && row.created_at) {
+          const incoming = row as MessageRow;
+          void (async () => {
+            const [senders, mediaUrl] = await Promise.all([
+              getProfiles([incoming.sender_id]),
+              incoming.media_path ? signedUrl("message-media", incoming.media_path) : Promise.resolve(null),
+            ]);
+            if (selectedIdRef.current !== incoming.conversation_id) return;
+            setMessages((current) => {
+              if (current.some((message) => message.id === incoming.id)) return current;
+              const withoutPending = incoming.client_id
+                ? current.filter((message) => message.client_id !== incoming.client_id)
+                : current;
+              const next = [...withoutPending, {
+                ...incoming,
+                sender: senders.get(incoming.sender_id),
+                media_url: mediaUrl,
+              }].sort((a, b) => a.created_at.localeCompare(b.created_at));
+              const cached = chatCacheRef.current.get(incoming.conversation_id);
+              if (cached) chatCacheRef.current.set(incoming.conversation_id, { ...cached, messages: next });
+              return next;
+            });
+            const shouldMarkRead = mobileChatOpenRef.current || window.innerWidth > 760;
+            if (shouldMarkRead && incoming.sender_id !== me.id) void markRead(incoming.conversation_id);
+          })();
         }
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversation_participants" }, () => {
@@ -3704,7 +4189,7 @@ function MessagesView({
       })
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
-  }, [loadConversationsList, loadSelectedMessages, me.id]);
+  }, [loadConversationsList, markRead, me.id]);
 
   useEffect(() => {
     const container = messagesRef.current;
@@ -3744,6 +4229,15 @@ function MessagesView({
     setSelectedId(id);
     setMobileChatOpen(true);
     mobileChatOpenRef.current = true;
+    // No celular, abrir a conversa entra no histórico: o botão voltar
+    // do Android fecha a conversa e volta para a lista, sem sair do app.
+    if (window.innerWidth <= 900 && !(window.history.state as { movahChatOpen?: boolean } | null)?.movahChatOpen) {
+      window.history.pushState(
+        { movahView: "messages", movahChatOpen: true, conversationId: id },
+        "",
+        `${window.location.pathname}${window.location.search}#/mensagens`,
+      );
+    }
     forceScrollRef.current = true;
     setLoadingChat(true);
     setLocalError("");
@@ -3758,69 +4252,182 @@ function MessagesView({
   }
 
   function closeMobileChat() {
+    if ((window.history.state as { movahChatOpen?: boolean } | null)?.movahChatOpen) {
+      window.history.back();
+      return;
+    }
     setMobileChatOpen(false);
     mobileChatOpenRef.current = false;
     void loadConversationsList().catch(() => undefined);
   }
 
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state as { movahView?: string; movahChatOpen?: boolean; conversationId?: string } | null;
+      if (state?.movahView === "messages" && state.movahChatOpen && state.conversationId) {
+        selectedIdRef.current = state.conversationId;
+        setSelectedId(state.conversationId);
+        setMobileChatOpen(true);
+        mobileChatOpenRef.current = true;
+      } else if (mobileChatOpenRef.current) {
+        setMobileChatOpen(false);
+        mobileChatOpenRef.current = false;
+        void loadConversationsList().catch(() => undefined);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [loadConversationsList]);
+
+  async function deliverMessage(clientId: string, payload: PendingSend): Promise<void> {
+    const supabase = getSupabase();
+    const results: OptimizeResult[] = [];
+    let attachment = payload.file;
+    if (payload.file && !payload.mediaPath) {
+      const controller = new AbortController();
+      optimizeAbortRef.current = controller;
+      const result = await optimizeMediaForUpload(payload.file, {
+        signal: controller.signal,
+        onProgress: setOptimizing,
+      });
+      setOptimizing(null);
+      results.push(result);
+      attachment = result.file;
+      payload.mediaPath = `${payload.conversationId}/${me.id}/${safeFileName(attachment.name)}`;
+      const { error: uploadError } = await supabase.storage
+        .from("message-media")
+        .upload(payload.mediaPath, attachment, { contentType: attachment.type });
+      if (uploadError) {
+        payload.mediaPath = null;
+        throw uploadError;
+      }
+    }
+    const mediaType = attachment
+      ? attachment.type.startsWith("image/")
+        ? "image"
+        : attachment.type.startsWith("video/")
+          ? "video"
+          : "file"
+      : payload.mediaPath
+        ? "file"
+        : null;
+    const { data, error } = await supabase.from("messages").insert({
+      conversation_id: payload.conversationId,
+      sender_id: me.id,
+      body: payload.text || null,
+      media_path: payload.mediaPath,
+      media_type: mediaType,
+      client_id: clientId,
+    }).select("*").single();
+    let row = data as MessageRow | null;
+    if (error) {
+      // Já entrou numa tentativa anterior (rede caiu depois do envio):
+      // busca a mensagem existente em vez de duplicar.
+      const duplicate = /duplicate|unique/i.test(error.message);
+      if (!duplicate) throw error;
+      const { data: existing } = await supabase
+        .from("messages")
+        .select("*")
+        .eq("conversation_id", payload.conversationId)
+        .eq("sender_id", me.id)
+        .eq("client_id", clientId)
+        .maybeSingle();
+      if (!existing) throw error;
+      row = existing as MessageRow;
+      if (payload.mediaPath && row.media_path !== payload.mediaPath) {
+        await supabase.storage.from("message-media").remove([payload.mediaPath]);
+      }
+    }
+    if (!row) throw new Error("Não foi possível enviar agora. Tente de novo.");
+    const mediaUrl = row.media_path ? await signedUrl("message-media", row.media_path) : null;
+    pendingSendsRef.current.delete(clientId);
+    if (selectedIdRef.current === payload.conversationId) {
+      setMessages((current) => {
+        const withoutPending = current.filter((message) => message.client_id !== clientId && message.id !== row!.id);
+        return [...withoutPending, { ...row!, sender: me, media_url: mediaUrl }]
+          .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      });
+    }
+    const optimizationNotice = withOptimizationNotice("", results).trim();
+    if (optimizationNotice) onNotice(optimizationNotice);
+    void loadConversationsList().catch(() => undefined);
+  }
+
+  async function attemptSend(clientId: string) {
+    const payload = pendingSendsRef.current.get(clientId);
+    if (!payload) return;
+    setMessages((current) => current.map((message) =>
+      message.client_id === clientId ? { ...message, pending: true, failed: false } : message));
+    try {
+      await deliverMessage(clientId, payload);
+    } catch (err) {
+      // Não perde a mensagem: fica na conversa marcada para reenviar.
+      setMessages((current) => current.map((message) =>
+        message.client_id === clientId ? { ...message, pending: false, failed: true } : message));
+      setLocalError(
+        typeof navigator !== "undefined" && !navigator.onLine
+          ? "Sem internet: sua mensagem ficou guardada aqui e será enviada quando a conexão voltar."
+          : errorMessage(err),
+      );
+    } finally {
+      setOptimizing(null);
+    }
+  }
+
+  // Voltou a rede: reenvia sozinho o que ficou pendente.
+  useEffect(() => {
+    const retryPending = () => {
+      for (const clientId of [...pendingSendsRef.current.keys()]) {
+        void attemptSend(clientId);
+      }
+    };
+    window.addEventListener("online", retryPending);
+    return () => window.removeEventListener("online", retryPending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     if (!selectedId || (!body.trim() && !file) || busy) return;
-    setBusy(true);
-    setLocalError("");
-    const supabase = getSupabase();
-    let mediaPath: string | null = null;
+    const conversationId = selectedId;
     const text = body.trim();
     const selectedFile = file;
-    let attachment = selectedFile;
-    const results: OptimizeResult[] = [];
-    try {
-      if (selectedFile) {
-        const controller = new AbortController();
-        optimizeAbortRef.current = controller;
-        const result = await optimizeMediaForUpload(selectedFile, {
-          signal: controller.signal,
-          onProgress: setOptimizing,
-        });
-        setOptimizing(null);
-        results.push(result);
-        attachment = result.file;
-        mediaPath = `${selectedId}/${me.id}/${safeFileName(attachment.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("message-media")
-          .upload(mediaPath, attachment, { contentType: attachment.type });
-        if (uploadError) throw uploadError;
-      }
-      const { error } = await supabase.from("messages").insert({
-        conversation_id: selectedId,
-        sender_id: me.id,
-        body: text || null,
-        media_path: mediaPath,
-        media_type: attachment
-          ? attachment.type.startsWith("image/")
-            ? "image"
-            : attachment.type.startsWith("video/")
-              ? "video"
-              : "file"
-          : null,
-      });
-      if (error) throw error;
-      setBody("");
-      setFile(null);
-      const optimizationNotice = withOptimizationNotice("", results).trim();
-      if (optimizationNotice) onNotice(optimizationNotice);
-      forceScrollRef.current = true;
-      await loadSelectedMessages(selectedId, true);
-      await loadConversationsList();
-      textareaRef.current?.focus();
-    } catch (err) {
-      if (mediaPath) await supabase.storage.from("message-media").remove([mediaPath]);
-      setLocalError(errorMessage(err));
-      onError(errorMessage(err));
-    } finally {
-      setOptimizing(null);
-      setBusy(false);
-    }
+    const clientId = crypto.randomUUID();
+    pendingSendsRef.current.set(clientId, {
+      conversationId,
+      text,
+      file: selectedFile,
+      mediaPath: null,
+    });
+    // Aparece na hora (otimista) e o rascunho desta conversa limpa.
+    forceScrollRef.current = true;
+    nearBottomRef.current = true;
+    setMessages((current) => [...current, {
+      id: `temp-${clientId}`,
+      conversation_id: conversationId,
+      sender_id: me.id,
+      body: text || null,
+      media_path: null,
+      media_type: selectedFile
+        ? selectedFile.type.startsWith("image/")
+          ? "image"
+          : selectedFile.type.startsWith("video/")
+            ? "video"
+            : "file"
+        : null,
+      media_url: selectedFile && (selectedFile.type.startsWith("image/") || selectedFile.type.startsWith("video/"))
+        ? URL.createObjectURL(selectedFile)
+        : null,
+      created_at: new Date().toISOString(),
+      sender: me,
+      client_id: clientId,
+      pending: true,
+    }]);
+    setBody("");
+    setFile(null);
+    setLocalError("");
+    textareaRef.current?.focus();
+    await attemptSend(clientId);
   }
 
   async function deleteMessage(message: MessageRow) {
@@ -3832,7 +4439,7 @@ function MessagesView({
       return;
     }
     if (message.media_path) await supabase.storage.from("message-media").remove([message.media_path]);
-    await loadSelectedMessages(selectedId, true);
+    setMessages((current) => current.filter((row) => row.id !== message.id));
     await loadConversationsList();
   }
 
@@ -3968,7 +4575,11 @@ function MessagesView({
                       {conversation.last_message?.sender_id === me.id && (
                         <MessageTicks conversation={conversation} message={conversation.last_message} meId={me.id} />
                       )}
-                      {messagePreview(conversation, me.id)}
+                      {drafts[conversation.id]?.body
+                        ? <span className="draft-preview">Rascunho: {drafts[conversation.id].body}</span>
+                        : drafts[conversation.id]?.file
+                          ? <span className="draft-preview">Rascunho: anexo</span>
+                          : messagePreview(conversation, me.id)}
                     </span>
                     {unread > 0 && <span className="unread-dot" aria-hidden="true" />}{unread > 0 && <span className="unread-badge" aria-label={`${unread} mensagens não lidas`}>{unread > 99 ? "99+" : unread}</span>}
                   </span>
@@ -4018,6 +4629,7 @@ function MessagesView({
           onScroll={(event) => {
             const element = event.currentTarget;
             nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 140;
+            if (element.scrollTop < 90) void loadOlderMessages();
           }}
         >
           {!selected && (
@@ -4027,6 +4639,13 @@ function MessagesView({
             </div>
           )}
           {selected && loadingChat && messages.length === 0 && <p className="muted messages-state">Carregando mensagens...</p>}
+          {selected && messagesHasMore && (
+            <div className="load-older-row">
+              <button type="button" className="btn secondary small" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
+                {loadingOlder ? "Carregando..." : "Carregar mensagens anteriores"}
+              </button>
+            </div>
+          )}
           {selected && !loadingChat && messages.length === 0 && (
             <div className="messages-empty chat-empty">
               <strong>Comece a conversa</strong>
@@ -4053,8 +4672,12 @@ function MessagesView({
                     </button>
                   )}
                   {message.media_url && message.media_type === "image" && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={message.media_url} alt="Imagem enviada na conversa" />
+                    message.media_path ? (
+                      <SignedImage bucket="message-media" path={message.media_path} url={message.media_url} alt="Imagem enviada na conversa" transformWidth={720} width={720} height={540} />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={message.media_url} alt="Imagem enviada na conversa" />
+                    )
                   )}
                   {message.media_url && message.media_type === "video" && (
                     <ChatVideo src={message.media_url} />
@@ -4067,9 +4690,15 @@ function MessagesView({
                   )}
                   {message.media_path && !message.media_url && <p className="bubble-unavailable">Mídia indisponível no momento.</p>}
                   {message.body && <div className="bubble-text">{message.body}</div>}
+                  {message.pending && <div className="bubble-status">Enviando...</div>}
+                  {message.failed && message.client_id && (
+                    <button type="button" className="bubble-status bubble-retry" onClick={() => void attemptSend(message.client_id!)}>
+                      Não enviada — tocar para tentar de novo
+                    </button>
+                  )}
                   <div className="bubble-meta">
                     <time>{new Date(message.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>
-                    <MessageTicks conversation={selected} message={message} meId={me.id} />
+                    {!message.pending && !message.failed && <MessageTicks conversation={selected} message={message} meId={me.id} />}
                     <details className="bubble-menu">
                       <summary aria-label="Opções da mensagem" title="Opções da mensagem"><Icon name="chevronDown" size={17} /></summary>
                       <div className="bubble-menu-popover">
@@ -4175,39 +4804,76 @@ function MessagesView({
 
 function NotificationsView({
   me, onOpenProfile, onNotice, onError, onRead,
+  onOpenPost, onOpenConversation, onOpenProgram, onOpenProduct, onOpenPurchases, onOpenStory,
 }: {
   me: Profile;
   onOpenProfile: (id: string) => void;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onRead: () => Promise<void>;
+  onOpenPost: (postId: string, openComments: boolean) => Promise<void>;
+  onOpenConversation: (conversationId: string) => Promise<void>;
+  onOpenProgram: (programId: string) => Promise<void>;
+  onOpenProduct: (productId: string) => Promise<void>;
+  onOpenPurchases: () => void;
+  onOpenStory: (authorId: string) => Promise<void>;
 }) {
   const router = useRouter();
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [requests, setRequests] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const supabase = getSupabase();
-      const [notificationRows, { data: followRows, error }] = await Promise.all([
+      const [page, { data: followRows, error }] = await Promise.all([
         loadNotifications(me.id),
         supabase.from("follows").select("follower_id").eq("following_id", me.id).eq("status", "pending"),
       ]);
       if (error) throw error;
       const requestProfiles = await getProfiles((followRows ?? []).map((r: { follower_id: string }) => r.follower_id));
-      setNotifications(notificationRows);
+      setNotifications(page.items);
+      setCursor(page.nextCursor);
+      setHasMore(page.hasMore);
       setRequests([...requestProfiles.values()]);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       onError(errorMessage(err));
     } finally {
       setLoading(false);
     }
   }, [me.id, onError]);
 
-  // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
+  async function loadMore() {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await loadNotifications(me.id, cursor);
+      setNotifications((rows) => [...rows, ...page.items.filter((row) => !rows.some((item) => item.id === row.id))]);
+      setCursor(page.nextCursor);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function markOneRead(notification: NotificationRow) {
+    if (notification.read_at) return;
+    const readAt = new Date().toISOString();
+    setNotifications((rows) => rows.map((row) => row.id === notification.id ? { ...row, read_at: readAt } : row));
+    await getSupabase().from("notifications").update({ read_at: readAt }).eq("id", notification.id);
+    await onRead();
+  }
 
   async function markAllRead() {
     const { error } = await getSupabase().from("notifications")
@@ -4230,13 +4896,98 @@ function NotificationsView({
     await load();
   }
 
+  function adminSectionFor(notification: NotificationRow): string | null {
+    if (["admin_sale", "admin_pix_reported", "admin_buyer_cancelled", "admin_address_corrected"].includes(notification.type)) return "orders";
+    if (notification.type === "admin_report") return "reports";
+    if (notification.type === "admin_user") return "users";
+    return null;
+  }
+
+  /** Toque na notificação leva ao destino de verdade. */
+  async function openNotification(notification: NotificationRow) {
+    await markOneRead(notification);
+    const adminSection = adminSectionFor(notification);
+    if (adminSection) {
+      router.push(`/admin?section=${adminSection}`);
+      return;
+    }
+    const entityId = notification.entity_id;
+    switch (notification.entity_type) {
+      case "post":
+        if (entityId) await onOpenPost(entityId, notification.type === "comment");
+        return;
+      case "story":
+        if (notification.actor_id) await onOpenStory(notification.actor_id);
+        else onNotice("Esse story não está mais disponível.");
+        return;
+      case "conversation":
+        if (entityId) await onOpenConversation(entityId);
+        return;
+      case "profile":
+        onOpenProfile(entityId ?? notification.actor_id ?? me.id);
+        return;
+      case "program":
+        if (entityId) await onOpenProgram(entityId);
+        else onOpenPurchases();
+        return;
+      case "product":
+        if (entityId) await onOpenProduct(entityId);
+        return;
+      case "order":
+        onOpenPurchases();
+        return;
+      case "payment": {
+        if (notification.type === "program" && entityId) {
+          const { data } = await getSupabase()
+            .from("payments")
+            .select("program_id")
+            .eq("id", entityId)
+            .maybeSingle();
+          if (data?.program_id) {
+            await onOpenProgram(data.program_id);
+            return;
+          }
+        }
+        onOpenPurchases();
+        return;
+      }
+      default:
+        if (notification.type === "message" && entityId) await onOpenConversation(entityId);
+        else if (notification.actor_id) onOpenProfile(notification.actor_id);
+        else onOpenPurchases();
+    }
+  }
+
+  function destinationLabel(notification: NotificationRow): string {
+    if (adminSectionFor(notification)) return "toque para abrir no Admin";
+    switch (notification.entity_type) {
+      case "post": return notification.type === "comment" ? "toque para ver o comentário" : "toque para ver a publicação";
+      case "story": return "toque para ver o story";
+      case "conversation": return "toque para abrir a conversa";
+      case "profile": return "toque para ver o perfil";
+      case "program": return "toque para ver o programa";
+      case "product": return "toque para ver o produto";
+      case "payment":
+      case "order": return "toque para ver suas compras";
+      default: return "toque para abrir";
+    }
+  }
+
   if (loading) return <Loading text="Carregando notificações..." />;
   return (
     <div className="list">
-      <section className="card panel row">
-        <h1 className="grow" style={{ margin: 0 }}>Notificações</h1>
-        <IconButton icon="checks" label="Marcar todas como lidas" onClick={markAllRead} />
+      <section className="card panel">
+        <div className="row">
+          <h1 className="grow" style={{ margin: 0 }}>Notificações</h1>
+          <IconButton icon="checks" label="Marcar todas como lidas" onClick={markAllRead} />
+        </div>
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          Toque numa notificação para ir direto ao destino. Depois de lida, ela some em 30 minutos.
+        </p>
       </section>
+      {loadFailed && (
+        <SectionError message="Não foi possível carregar suas notificações agora." onRetry={() => void load()} />
+      )}
       {requests.length > 0 && (
         <section className="card panel">
           <h2>Solicitações para seguir você</h2>
@@ -4257,83 +5008,71 @@ function NotificationsView({
           </div>
         </section>
       )}
-      {notifications.length === 0 ? (
+      {notifications.length === 0 && !loadFailed ? (
         <Empty title="Nenhuma notificação"><p>Curtidas, comentários, seguidores e mensagens aparecerão aqui.</p></Empty>
       ) : (
         <section className="list">
           {notifications.map((notification) => {
-            const adminSection = ["admin_sale", "admin_pix_reported", "admin_buyer_cancelled", "admin_address_corrected"].includes(notification.type)
-              ? "orders"
-              : notification.type === "admin_report"
-                ? "reports"
-                : notification.type === "admin_user"
-                  ? "users"
-                  : null;
-            const openAdmin = async () => {
-              if (!notification.read_at) {
-                await getSupabase().from("notifications")
-                  .update({ read_at: new Date().toISOString() })
-                  .eq("id", notification.id);
-                await onRead();
-              }
-              router.push(`/admin?section=${adminSection}`);
-            };
+            const adminSection = adminSectionFor(notification);
             return (
-            <article
-              className={`card list-item${adminSection ? " admin-notification" : ""}`}
-              key={notification.id}
-              style={{ opacity: notification.read_at ? 0.72 : 1 }}
-              {...(adminSection ? {
-                role: "button" as const,
-                tabIndex: 0,
-                "aria-label": `${notification.message} Abrir no Admin.`,
-                onClick: () => void openAdmin(),
-                onKeyDown: (event: React.KeyboardEvent) => {
-                  if (event.key === "Enter" || event.key === " ") void openAdmin();
-                },
-              } : {})}
-            >
-              {adminSection ? (
-                <span className="admin-notification-icon" aria-hidden="true">
-                  <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : "cart"} />
-                </span>
-              ) : (
-                <Avatar profile={notification.actor} />
-              )}
-              <div className="grow">
+              <article
+                className={`card list-item notification-item${adminSection ? " admin-notification" : ""}`}
+                key={notification.id}
+                style={{ opacity: notification.read_at ? 0.72 : 1 }}
+                role="button"
+                tabIndex={0}
+                aria-label={`${notification.message} ${destinationLabel(notification)}.`}
+                onClick={() => void openNotification(notification)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    void openNotification(notification);
+                  }
+                }}
+              >
                 {adminSection ? (
-                  <>
-                    <span className="badge official-badge">Admin</span>{" "}
-                    <strong>{notification.message}</strong>
-                    <div className="muted small">
-                      {notification.actor ? `@${notification.actor.username} · ` : ""}
-                      {timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"} · toque para abrir no Admin
-                    </div>
-                  </>
+                  <span className="admin-notification-icon" aria-hidden="true">
+                    <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : "cart"} />
+                  </span>
                 ) : (
-                  <>
-                    {notification.actor ? (
-                      <button style={{ background: "none", border: 0, color: "inherit", padding: 0, fontWeight: 900 }} onClick={() => onOpenProfile(notification.actor!.id)}>
-                        @{notification.actor.username}
-                      </button>
-                    ) : <strong>Movah</strong>}{" "}
-                    {notification.message}
-                    <div className="muted small">{timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"}</div>
-                  </>
+                  <Avatar profile={notification.actor} />
                 )}
-              </div>
-              {!notification.read_at && (
-                <span className="notification-actions" onClick={(event) => event.stopPropagation()}>
-                  <IconButton icon="check" label="Marcar notificação como lida" onClick={async () => {
-                    await getSupabase().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notification.id);
-                    await load();
-                    await onRead();
-                  }} />
-                </span>
-              )}
-            </article>
+                <div className="grow">
+                  {adminSection ? (
+                    <>
+                      <span className="badge official-badge">Admin</span>{" "}
+                      <strong>{notification.message}</strong>
+                    </>
+                  ) : (
+                    <>
+                      {notification.actor ? <strong>@{notification.actor.username}</strong> : <strong>Movah</strong>}{" "}
+                      {notification.message}
+                    </>
+                  )}
+                  <div className="muted small">
+                    {adminSection && notification.actor ? `@${notification.actor.username} · ` : ""}
+                    {timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"} · {destinationLabel(notification)}
+                  </div>
+                </div>
+                {!notification.read_at && (
+                  <span className="notification-actions" onClick={(event) => event.stopPropagation()}>
+                    <IconButton
+                      icon="check"
+                      label="Marcar notificação como lida"
+                      onClick={() => void markOneRead(notification)}
+                    />
+                  </span>
+                )}
+              </article>
             );
           })}
+          {hasMore && (
+            <div className="load-more-row">
+              <button type="button" className="btn secondary" disabled={loadingMore} onClick={() => void loadMore()}>
+                {loadingMore ? "Carregando..." : "Carregar mais notificações"}
+              </button>
+            </div>
+          )}
         </section>
       )}
     </div>
@@ -4368,7 +5107,20 @@ function SettingsView({
   const [avatar, setAvatar] = useState<File | null>(null);
   const avatarFiles = useMemo(() => avatar ? [avatar] : [], [avatar]);
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [googlePasswordUnderstood, setGooglePasswordUnderstood] = useState(false);
+  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSupabase().auth.getUser().then(({ data }) => {
+      if (cancelled) return;
+      setHasPassword((data.user?.identities ?? []).some((i) => i.provider === "email"));
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     getSupabase().from("user_settings").select("*").eq("user_id", me.id).maybeSingle().then(({ data }) => {
@@ -4433,13 +5185,57 @@ function SettingsView({
 
   async function changePassword(event: FormEvent) {
     event.preventDefault();
+    if (password.length < 8) {
+      onError("A senha precisa ter pelo menos 8 caracteres.");
+      return;
+    }
+    if (password !== passwordConfirm) {
+      onError("A confirmação não bate com a nova senha. Digite as duas iguais.");
+      return;
+    }
+    if (hasPassword === false && !googlePasswordUnderstood) {
+      onError("Confirme que você entendeu: criar uma senha adiciona a entrada com e-mail e senha à sua conta Google.");
+      return;
+    }
     setBusy(true);
-    const { error } = await getSupabase().auth.updateUser({ password });
-    setBusy(false);
-    if (error) onError(authErrorMessage(error));
-    else {
+    try {
+      const supabase = getSupabase();
+      const { data: userData } = await supabase.auth.getUser();
+      const email = userData.user?.email;
+      if (hasPassword) {
+        // Quem já tem senha confirma a atual antes de trocar.
+        if (!currentPassword) {
+          onError("Digite sua senha atual para confirmar a troca.");
+          return;
+        }
+        if (!email) throw new Error("Sessão expirada. Entre de novo para trocar a senha.");
+        const { error: reauthError } = await supabase.auth.signInWithPassword({
+          email,
+          password: currentPassword,
+        });
+        if (reauthError) {
+          onError("Senha atual incorreta. Confira e tente de novo.");
+          return;
+        }
+      }
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      // Derruba as outras sessões: só este aparelho continua conectado.
+      await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
       setPassword("");
-      onNotice("Senha alterada.");
+      setPasswordConfirm("");
+      setCurrentPassword("");
+      setGooglePasswordUnderstood(false);
+      setHasPassword(true);
+      onNotice(
+        hasPassword
+          ? "Senha alterada. As outras sessões foram encerradas."
+          : "Senha criada. Agora você também pode entrar com e-mail e senha, além do Google. As outras sessões foram encerradas.",
+      );
+    } catch (err) {
+      onError(authErrorMessage(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -4471,16 +5267,6 @@ function SettingsView({
   const [deleteUsername, setDeleteUsername] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteUnderstood, setDeleteUnderstood] = useState(false);
-  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void getSupabase().auth.getUser().then(({ data }) => {
-      if (cancelled) return;
-      setHasPassword((data.user?.identities ?? []).some((i) => i.provider === "email"));
-    });
-    return () => { cancelled = true; };
-  }, []);
 
   async function deleteAccount(event: FormEvent) {
     event.preventDefault();
@@ -4566,6 +5352,7 @@ function SettingsView({
             <input type="checkbox" checked={soundsOn} onChange={(e) => { setSoundsOn(e.target.checked); setNotificationSoundsEnabled(e.target.checked); }} />
             Sons de notificação (um som para cada tipo: mensagem, curtida, comentário, seguidor)
           </label>
+          <PushSetup meId={me.id} onNotice={onNotice} onError={onError} />
           <div className="notice">A linha do tempo de evolução continua privada por padrão. O compartilhamento é definido registro a registro no seu perfil.</div>
           <button className="btn" disabled={busy}>{busy ? "Salvando..." : "Salvar configurações"}</button>
         </form>
@@ -4574,8 +5361,40 @@ function SettingsView({
       <section className="card panel">
         <h2>Segurança</h2>
         <form className="form" onSubmit={changePassword}>
-          <PasswordField label="Nova senha" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
-          <button className="btn secondary" disabled={busy}><Icon name="key" size={18} />Alterar senha</button>
+          {hasPassword === false && (
+            <>
+              <div className="notice">
+                Você entra com Google e ainda não tem senha na Movah. Criar uma senha é opcional:
+                ela adiciona outro jeito de entrar (e-mail e senha) à mesma conta. Guarde bem —
+                quem tiver seu e-mail e essa senha entra na sua conta.
+              </div>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={googlePasswordUnderstood}
+                  onChange={(e) => setGooglePasswordUnderstood(e.target.checked)}
+                />
+                <span>Entendo e quero criar uma senha para entrar também com e-mail e senha.</span>
+              </label>
+            </>
+          )}
+          {hasPassword && (
+            <PasswordField
+              label="Senha atual"
+              required
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              autoComplete="current-password"
+            />
+          )}
+          <PasswordField label={hasPassword === false ? "Criar senha" : "Nova senha"} required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+          <PasswordField label="Confirmar nova senha" required minLength={8} value={passwordConfirm} onChange={(e) => setPasswordConfirm(e.target.value)} autoComplete="new-password" />
+          <p className="muted small">
+            Pelo menos 8 caracteres. Ao trocar, as outras sessões (outros aparelhos) são encerradas.
+          </p>
+          <button className="btn secondary" disabled={busy || hasPassword === null}>
+            <Icon name="key" size={18} />{hasPassword === false ? "Criar senha" : "Alterar senha"}
+          </button>
         </form>
       </section>
 

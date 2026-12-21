@@ -58,6 +58,44 @@ export async function getProfiles(ids: string[]): Promise<Map<string, Profile>> 
   return map;
 }
 
+export interface Page<T> {
+  items: T[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+interface Cursor {
+  created_at: string;
+  id: string;
+}
+
+function cursorFilter(cursor: Cursor): string {
+  return `created_at.lt."${cursor.created_at}",and(created_at.eq."${cursor.created_at}",id.lt.${cursor.id})`;
+}
+
+function encodeCursors(cursors: Record<string, Cursor | null>): string {
+  return JSON.stringify(cursors);
+}
+
+function decodeCursors(raw: string | null | undefined): Record<string, Cursor | null> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, Cursor | null>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+interface EngagementRow {
+  post_id: string;
+  likes_count: number;
+  comments_count: number;
+  shares_count: number;
+  liked_by_me: boolean;
+  saved_by_me: boolean;
+}
+
 export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]> {
   if (!posts.length) return [];
   const supabase = getSupabase();
@@ -65,13 +103,37 @@ export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]>
   const authorIds = [...new Set(posts.map((p) => p.author_id))];
   const programIds = [...new Set(posts.map((p) => p.cta_program_id).filter((id): id is string => Boolean(id)))];
   const productIds = [...new Set(posts.map((p) => p.cta_product_id).filter((id): id is string => Boolean(id)))];
-  const [authors, mediaResult, likesResult, commentsResult, sharesResult, savedResult, followsResult, programsResult, productsResult] = await Promise.all([
+  const [authors, mediaResult, engagement, followsResult, programsResult, productsResult] = await Promise.all([
     getProfiles(authorIds),
     supabase.from("post_media").select("*").in("post_id", postIds).order("position"),
-    supabase.from("likes").select("post_id,user_id").in("post_id", postIds),
-    supabase.from("comments").select("id,post_id").in("post_id", postIds),
-    supabase.from("post_shares").select("id,post_id").in("post_id", postIds),
-    supabase.from("saved_posts").select("post_id").eq("user_id", meId).in("post_id", postIds),
+    // Contagens agregadas no banco: uma linha por publicação, sem baixar
+    // cada curtida/comentário/compartilhamento para contar no aparelho.
+    supabase.rpc("post_engagement_counts", { p_post_ids: postIds }).then(
+      async (result) => {
+        if (!result.error && result.data) {
+          return new Map((result.data as EngagementRow[]).map((row) => [row.post_id, row]));
+        }
+        // Banco ainda sem a função nova: conta do jeito antigo.
+        const [likes, comments, shares, saved] = await Promise.all([
+          supabase.from("likes").select("post_id,user_id").in("post_id", postIds),
+          supabase.from("comments").select("id,post_id").in("post_id", postIds),
+          supabase.from("post_shares").select("id,post_id").in("post_id", postIds),
+          supabase.from("saved_posts").select("post_id").eq("user_id", meId).in("post_id", postIds),
+        ]);
+        const savedSet = new Set((saved.data ?? []).map((r: { post_id: string }) => r.post_id));
+        return new Map(postIds.map((postId) => {
+          const postLikes = (likes.data ?? []).filter((r: { post_id: string }) => r.post_id === postId);
+          return [postId, {
+            post_id: postId,
+            likes_count: postLikes.length,
+            comments_count: (comments.data ?? []).filter((r: { post_id: string }) => r.post_id === postId).length,
+            shares_count: (shares.data ?? []).filter((r: { post_id: string }) => r.post_id === postId).length,
+            liked_by_me: postLikes.some((r: { user_id: string; post_id: string }) => r.user_id === meId),
+            saved_by_me: savedSet.has(postId),
+          }] as const;
+        }));
+      },
+    ),
     supabase.from("follows").select("following_id,status").eq("follower_id", meId).in("following_id", authorIds),
     programIds.length
       ? supabase.from("training_programs").select("id,title,price_cents,currency,status").in("id", programIds)
@@ -81,29 +143,24 @@ export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]>
       : Promise.resolve({ data: [], error: null }),
   ]);
   throwIfError(mediaResult.error);
-  throwIfError(likesResult.error);
-  throwIfError(commentsResult.error);
-  throwIfError(sharesResult.error);
-  throwIfError(savedResult.error);
   throwIfError(followsResult.error);
   throwIfError(programsResult.error);
   throwIfError(productsResult.error);
   const media = (mediaResult.data ?? []) as Array<Post["media"] extends Array<infer T> | undefined ? T : never>;
   const mediaUrls = await signedUrls("post-media", media.map((m) => m.storage_path));
-  const saved = new Set((savedResult.data ?? []).map((r: { post_id: string }) => r.post_id));
   return posts.map((post) => {
-    const postLikes = (likesResult.data ?? []).filter((r: { post_id: string }) => r.post_id === post.id);
+    const counts = engagement.get(post.id);
     return {
       ...post,
       author: authors.get(post.author_id),
       media: media
         .filter((m) => m.post_id === post.id)
         .map((m) => ({ ...m, url: mediaUrls.get(m.storage_path) ?? null })),
-      likes_count: postLikes.length,
-      comments_count: (commentsResult.data ?? []).filter((r: { post_id: string }) => r.post_id === post.id).length,
-      shares_count: (sharesResult.data ?? []).filter((r: { post_id: string }) => r.post_id === post.id).length,
-      liked_by_me: postLikes.some((r: { user_id: string }) => r.user_id === meId),
-      saved_by_me: saved.has(post.id),
+      likes_count: Number(counts?.likes_count ?? 0),
+      comments_count: Number(counts?.comments_count ?? 0),
+      shares_count: Number(counts?.shares_count ?? 0),
+      liked_by_me: Boolean(counts?.liked_by_me),
+      saved_by_me: Boolean(counts?.saved_by_me),
       follow_status:
         ((followsResult.data ?? []).find((r: { following_id: string }) => r.following_id === post.author_id)
           ?.status as Post["follow_status"]) ?? null,
@@ -113,13 +170,80 @@ export async function hydratePosts(posts: Post[], meId: string): Promise<Post[]>
   });
 }
 
-async function postsQuery(meId: string, apply: (query: ReturnType<typeof basePostsQuery>) => ReturnType<typeof basePostsQuery>) {
-  const { data, error } = await apply(basePostsQuery());
-  throwIfError(error);
-  return hydratePosts((data ?? []) as Post[], meId);
+type PostsQuery = ReturnType<typeof basePostsQuery>;
+
+function basePostsQuery(limit: number) {
+  return getSupabase()
+    .from("posts")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
 }
-function basePostsQuery() {
-  return getSupabase().from("posts").select("*").order("created_at", { ascending: false }).limit(60);
+
+interface PostsSourcePage {
+  posts: Post[];
+  hasMore: boolean;
+}
+
+/** Uma fonte de publicações paginada por cursor (data + id), sem teto silencioso. */
+async function postsSourcePage(
+  meId: string,
+  cursor: Cursor | null,
+  limit: number,
+  apply: (query: PostsQuery) => PostsQuery,
+): Promise<PostsSourcePage> {
+  let query = apply(basePostsQuery(limit + 1));
+  if (cursor) query = query.or(cursorFilter(cursor));
+  const { data, error } = await query;
+  throwIfError(error);
+  const rows = ((data ?? []) as Array<Post & { post_hashtags?: unknown }>).map((row) => {
+    const post = { ...row };
+    delete post.post_hashtags;
+    return post as Post;
+  });
+  return {
+    posts: await hydratePosts(rows.slice(0, limit), meId),
+    hasMore: rows.length > limit,
+  };
+}
+
+/**
+ * Junta fontes paginadas (ex.: quem sigo + oficiais) numa página só,
+ * guardando um cursor por fonte para "carregar mais" não pular nem
+ * repetir publicação. Quem chama também deduplica ao anexar.
+ */
+function mergePostSources(
+  sources: Array<{ key: string; page: PostsSourcePage }>,
+  previous: Record<string, Cursor | null>,
+  limit: number,
+  sort: (posts: Post[]) => Post[],
+): Page<Post> {
+  const merged = new Map<string, Post>();
+  for (const source of sources) {
+    for (const post of source.page.posts) {
+      if (!merged.has(post.id)) merged.set(post.id, post);
+    }
+  }
+  const sorted = sort([...merged.values()]);
+  const items = sorted.slice(0, limit);
+  const selected = new Set(items.map((post) => post.id));
+  const cursors: Record<string, Cursor | null> = { ...previous };
+  let hasMore = sorted.length > limit;
+  for (const source of sources) {
+    let lastConsumed: Cursor | null = previous[source.key] ?? null;
+    let consumedAll = true;
+    for (const post of source.page.posts) {
+      if (!selected.has(post.id)) {
+        consumedAll = false;
+        break;
+      }
+      lastConsumed = { created_at: post.created_at, id: post.id };
+    }
+    cursors[source.key] = lastConsumed;
+    if (source.page.hasMore || !consumedAll) hasMore = true;
+  }
+  return { items, hasMore, nextCursor: hasMore ? encodeCursors(cursors) : null };
 }
 
 function officialRank(post: Post): number {
@@ -135,7 +259,7 @@ function sortFeedPosts(posts: Post[]): Post[] {
     if (aPinned && bPinned && a.promotion_priority !== b.promotion_priority) {
       return b.promotion_priority - a.promotion_priority;
     }
-    return +new Date(b.created_at) - +new Date(a.created_at);
+    return +new Date(b.created_at) - +new Date(a.created_at) || (a.id < b.id ? 1 : -1);
   });
 }
 
@@ -143,26 +267,29 @@ function sortDiscoveryPosts(posts: Post[]): Post[] {
   return [...posts].sort((a, b) => {
     const rankDifference = officialRank(b) - officialRank(a);
     if (rankDifference !== 0) return rankDifference;
-    return +new Date(b.created_at) - +new Date(a.created_at);
+    return +new Date(b.created_at) - +new Date(a.created_at) || (a.id < b.id ? 1 : -1);
   });
 }
 
-async function loadActiveOfficialPosts(meId: string, postType?: Post["post_type"]): Promise<Post[]> {
+function officialApply(postType?: Post["post_type"]) {
   const now = new Date().toISOString();
-  const posts = await postsQuery(meId, (q) => {
+  return (q: PostsQuery) => {
     let query = q
       .eq("is_official", true)
       .or(`promotion_starts_at.is.null,promotion_starts_at.lte.${now}`)
       .or(`promotion_ends_at.is.null,promotion_ends_at.gt.${now}`);
     if (postType) query = query.eq("post_type", postType);
     return query;
-  });
-  // Defesa adicional no cliente, especialmente para o próprio admin ver
-  // agendadas no painel sem vazá-las para o feed antes do início.
-  return posts.filter(isOfficialPostActive);
+  };
 }
 
-export async function loadFeed(meId: string): Promise<Post[]> {
+function dropFutureOfficial(posts: Post[]): Post[] {
+  return posts.filter(
+    (post) => !(post.is_official && post.promotion_starts_at && new Date(post.promotion_starts_at) > new Date()),
+  );
+}
+
+export async function loadFeedPage(meId: string, cursor: string | null = null, limit = 20): Promise<Page<Post>> {
   const { data: follows, error } = await getSupabase()
     .from("follows")
     .select("following_id")
@@ -170,87 +297,169 @@ export async function loadFeed(meId: string): Promise<Post[]> {
     .eq("status", "accepted");
   throwIfError(error);
   const authorIds = [meId, ...(follows ?? []).map((f: { following_id: string }) => f.following_id)];
-  const [followedPosts, officialPosts] = await Promise.all([
-    postsQuery(meId, (q) => q.in("author_id", authorIds)),
-    loadActiveOfficialPosts(meId),
+  const cursors = decodeCursors(cursor);
+  const [followed, official] = await Promise.all([
+    postsSourcePage(meId, cursors.followed ?? null, limit, (q) => q.in("author_id", authorIds)),
+    postsSourcePage(meId, cursors.official ?? null, limit, officialApply()),
   ]);
-  const merged = new Map<string, Post>();
-  for (const post of [...officialPosts, ...followedPosts]) {
-    // Publicação oficial encerrada/agendada do próprio admin não entra como
-    // promoção; se ele já a segue/é o autor, ela permanece como post normal
-    // apenas quando não está agendada para o futuro.
-    if (post.is_official && post.promotion_starts_at && new Date(post.promotion_starts_at) > new Date()) continue;
-    merged.set(post.id, post);
-  }
-  return sortFeedPosts([...merged.values()]);
+  official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
+  return mergePostSources(
+    [
+      { key: "official", page: official },
+      { key: "followed", page: followed },
+    ],
+    cursors,
+    limit,
+    sortFeedPosts,
+  );
 }
 
-export async function loadExplore(meId: string): Promise<Post[]> {
-  const [posts, officialPosts] = await Promise.all([
-    postsQuery(meId, (q) => q),
-    loadActiveOfficialPosts(meId),
+export async function loadExplorePage(meId: string, cursor: string | null = null, limit = 20): Promise<Page<Post>> {
+  const cursors = decodeCursors(cursor);
+  const [all, official] = await Promise.all([
+    postsSourcePage(meId, cursors.all ?? null, limit, (q) => q),
+    postsSourcePage(meId, cursors.official ?? null, limit, officialApply()),
   ]);
-  const merged = new Map<string, Post>();
-  for (const post of [...officialPosts, ...posts]) {
-    if (post.is_official && post.promotion_starts_at && new Date(post.promotion_starts_at) > new Date()) continue;
-    merged.set(post.id, post);
-  }
-  return sortDiscoveryPosts([...merged.values()]);
+  official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
+  all.posts = dropFutureOfficial(all.posts);
+  return mergePostSources(
+    [
+      { key: "official", page: official },
+      { key: "all", page: all },
+    ],
+    cursors,
+    limit,
+    sortDiscoveryPosts,
+  );
 }
 
-export async function loadReels(meId: string): Promise<Post[]> {
-  const [posts, officialPosts] = await Promise.all([
-    postsQuery(meId, (q) => q.eq("post_type", "reel")),
-    loadActiveOfficialPosts(meId, "reel"),
+export async function loadReelsPage(meId: string, cursor: string | null = null, limit = 10): Promise<Page<Post>> {
+  const cursors = decodeCursors(cursor);
+  const [all, official] = await Promise.all([
+    postsSourcePage(meId, cursors.all ?? null, limit, (q) => q.eq("post_type", "reel")),
+    postsSourcePage(meId, cursors.official ?? null, limit, officialApply("reel")),
   ]);
-  const merged = new Map<string, Post>();
-  for (const post of [...officialPosts, ...posts]) {
-    if (post.is_official && post.promotion_starts_at && new Date(post.promotion_starts_at) > new Date()) continue;
-    merged.set(post.id, post);
-  }
-  return sortDiscoveryPosts([...merged.values()]);
+  official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
+  all.posts = dropFutureOfficial(all.posts);
+  return mergePostSources(
+    [
+      { key: "official", page: official },
+      { key: "all", page: all },
+    ],
+    cursors,
+    limit,
+    sortDiscoveryPosts,
+  );
 }
 
-export async function loadProfilePosts(meId: string, authorId: string): Promise<Post[]> {
-  return sortFeedPosts(await postsQuery(meId, (q) => q.eq("author_id", authorId)));
+export async function loadProfilePostsPage(
+  meId: string,
+  authorId: string,
+  cursor: string | null = null,
+  limit = 24,
+): Promise<Page<Post>> {
+  const cursors = decodeCursors(cursor);
+  const page = await postsSourcePage(meId, cursors.profile ?? null, limit, (q) => q.eq("author_id", authorId));
+  return mergePostSources([{ key: "profile", page }], cursors, limit, sortFeedPosts);
 }
 
-/** Publicação compartilhada buscada direto pelo id (não só nos 60 do
- * feed). A RLS continua valendo: perfil privado/bloqueado não vaza. */
+/** Publicação compartilhada buscada direto pelo id. A RLS continua
+ * valendo: perfil privado/bloqueado não vaza. */
 export async function loadPostById(meId: string, postId: string): Promise<Post | null> {
-  const posts = await postsQuery(meId, (q) => q.eq("id", postId));
-  return posts[0] ?? null;
+  const page = await postsSourcePage(meId, null, 1, (q) => q.eq("id", postId));
+  return page.posts[0] ?? null;
 }
 
-export async function loadSavedPosts(meId: string): Promise<Post[]> {
-  const { data, error } = await getSupabase()
+export async function loadSavedPostsPage(meId: string, cursor: string | null = null, limit = 24): Promise<Page<Post>> {
+  const cursors = decodeCursors(cursor);
+  const savedCursor = cursors.saved ?? null;
+  let query = getSupabase()
     .from("saved_posts")
     .select("post_id,created_at")
     .eq("user_id", meId)
     .order("created_at", { ascending: false })
-    .limit(60);
+    .order("post_id", { ascending: false })
+    .limit(limit + 1);
+  if (savedCursor) {
+    query = query.or(
+      `created_at.lt."${savedCursor.created_at}",and(created_at.eq."${savedCursor.created_at}",post_id.lt.${savedCursor.id})`,
+    );
+  }
+  const { data, error } = await query;
   throwIfError(error);
-  const ids = (data ?? []).map((r: { post_id: string }) => r.post_id);
-  if (!ids.length) return [];
-  const posts = await postsQuery(meId, (q) => q.in("id", ids));
+  const rows = (data ?? []) as Array<{ post_id: string; created_at: string }>;
+  const pageRows = rows.slice(0, limit);
+  const ids = pageRows.map((row) => row.post_id);
+  if (!ids.length) return { items: [], hasMore: false, nextCursor: null };
+  const { data: postRows, error: postsError } = await getSupabase().from("posts").select("*").in("id", ids);
+  throwIfError(postsError);
+  const hydrated = await hydratePosts((postRows ?? []) as Post[], meId);
   const order = new Map(ids.map((id, index) => [id, index]));
-  return posts.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  const items = hydrated.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  const hasMore = rows.length > limit;
+  const last = pageRows[pageRows.length - 1];
+  return {
+    items,
+    hasMore,
+    nextCursor: hasMore && last ? encodeCursors({ saved: { created_at: last.created_at, id: last.post_id } }) : null,
+  };
+}
+
+export async function searchPostsPage(
+  meId: string,
+  term: string,
+  cursor: string | null = null,
+  limit = 20,
+): Promise<Page<Post>> {
+  const clean = term.trim().replace(/^#/, "").toLowerCase();
+  if (!clean) return loadExplorePage(meId, cursor, limit);
+  const cursors = decodeCursors(cursor);
+  const { data: hashtag } = await getSupabase().from("hashtags").select("id").eq("name", clean).maybeSingle();
+  const captionSource = postsSourcePage(meId, cursors.caption ?? null, limit, (q) =>
+    q.ilike("caption", `%${escapeIlike(term.trim())}%`),
+  );
+  const hashtagSource = hashtag?.id
+    ? postsSourcePage(meId, cursors.hashtag ?? null, limit, (q) =>
+        // Join interno: só publicações com a hashtag, já paginadas.
+        (q as unknown as { select: (columns: string) => PostsQuery })
+          .select("*, post_hashtags!inner(hashtag_id)")
+          .eq("post_hashtags.hashtag_id", hashtag.id) as PostsQuery,
+      )
+    : Promise.resolve<PostsSourcePage>({ posts: [], hasMore: false });
+  const [caption, tagged] = await Promise.all([captionSource, hashtagSource]);
+  return mergePostSources(
+    [
+      { key: "hashtag", page: tagged },
+      { key: "caption", page: caption },
+    ],
+    cursors,
+    limit,
+    sortDiscoveryPosts,
+  );
+}
+
+export async function loadFeed(meId: string): Promise<Post[]> {
+  return (await loadFeedPage(meId)).items;
+}
+
+export async function loadExplore(meId: string): Promise<Post[]> {
+  return (await loadExplorePage(meId)).items;
+}
+
+export async function loadReels(meId: string): Promise<Post[]> {
+  return (await loadReelsPage(meId)).items;
+}
+
+export async function loadProfilePosts(meId: string, authorId: string): Promise<Post[]> {
+  return (await loadProfilePostsPage(meId, authorId)).items;
+}
+
+export async function loadSavedPosts(meId: string): Promise<Post[]> {
+  return (await loadSavedPostsPage(meId)).items;
 }
 
 export async function searchPosts(meId: string, term: string): Promise<Post[]> {
-  const clean = term.trim().replace(/^#/, "").toLowerCase();
-  if (!clean) return loadExplore(meId);
-  const { data: hashtag } = await getSupabase().from("hashtags").select("id").eq("name", clean).maybeSingle();
-  let hashtagPostIds: string[] = [];
-  if (hashtag?.id) {
-    const { data } = await getSupabase().from("post_hashtags").select("post_id").eq("hashtag_id", hashtag.id).limit(60);
-    hashtagPostIds = (data ?? []).map((r: { post_id: string }) => r.post_id);
-  }
-  const captionPosts = await postsQuery(meId, (q) => q.ilike("caption", `%${escapeIlike(term.trim())}%`));
-  const hashtagPosts = hashtagPostIds.length ? await postsQuery(meId, (q) => q.in("id", hashtagPostIds)) : [];
-  const merged = new Map<string, Post>();
-  for (const post of [...hashtagPosts, ...captionPosts]) merged.set(post.id, post);
-  return sortDiscoveryPosts([...merged.values()]);
+  return (await searchPostsPage(meId, term)).items;
 }
 
 export async function searchProfiles(term: string, meId?: string): Promise<Profile[]> {
@@ -350,13 +559,21 @@ export async function loadSuggestions(
   return hydrateProfiles(scored.slice(0, options.limit ?? 8).map((entry) => entry.profile));
 }
 
-/** Hashtags em destaque no Explorar, contadas das publicações visíveis. */
+/** Hashtags em destaque no Explorar, contadas no banco. */
 export async function loadTrendingHashtags(limit = 10): Promise<Array<{ name: string; count: number }>> {
   const supabase = getSupabase();
-  const { data, error } = await supabase.from("post_hashtags").select("hashtag_id").limit(1000);
-  throwIfError(error);
+  const { data, error } = await supabase.rpc("trending_hashtags", { p_limit: limit });
+  if (!error && data) {
+    return (data as Array<{ name: string; post_count: number }>).map((row) => ({
+      name: row.name,
+      count: Number(row.post_count),
+    }));
+  }
+  // Banco ainda sem a função nova: conta no aparelho como antes.
+  const { data: rows, error: rowsError } = await supabase.from("post_hashtags").select("hashtag_id").limit(1000);
+  throwIfError(rowsError);
   const counts = new Map<string, number>();
-  for (const row of (data ?? []) as Array<{ hashtag_id: string }>) {
+  for (const row of (rows ?? []) as Array<{ hashtag_id: string }>) {
     counts.set(row.hashtag_id, (counts.get(row.hashtag_id) ?? 0) + 1);
   }
   if (!counts.size) return [];
@@ -375,7 +592,9 @@ export async function loadFollowList(
   profileId: string,
   kind: "followers" | "following",
   meId: string,
-): Promise<Profile[]> {
+  offset = 0,
+  limit = 100,
+): Promise<Page<Profile>> {
   const supabase = getSupabase();
   const column = kind === "followers" ? "following_id" : "follower_id";
   const otherColumn = kind === "followers" ? "follower_id" : "following_id";
@@ -384,12 +603,15 @@ export async function loadFollowList(
     .select(otherColumn)
     .eq(column, profileId)
     .eq("status", "accepted")
-    .limit(200);
+    .order("created_at", { ascending: false })
+    .range(offset, offset + limit);
   throwIfError(error);
-  const ids = ((data ?? []) as Array<Record<string, string>>).map((row) => row[otherColumn]);
+  const allIds = ((data ?? []) as Array<Record<string, string>>).map((row) => row[otherColumn]);
+  const hasMore = allIds.length > limit;
+  const ids = allIds.slice(0, limit);
   const profiles = await getProfiles(ids);
   const ordered = ids.map((id) => profiles.get(id)).filter((profile): profile is Profile => Boolean(profile));
-  if (!ordered.length) return ordered;
+  if (!ordered.length) return { items: [], hasMore, nextCursor: hasMore ? String(offset + limit) : null };
   const { data: myFollows } = await supabase
     .from("follows")
     .select("following_id,status")
@@ -398,26 +620,40 @@ export async function loadFollowList(
   const statusById = new Map(
     ((myFollows ?? []) as Array<{ following_id: string; status: string }>).map((row) => [row.following_id, row.status]),
   );
-  return ordered.map((profile) => ({
-    ...profile,
-    follow_status: (statusById.get(profile.id) as Profile["follow_status"]) ?? null,
-  }));
+  return {
+    items: ordered.map((profile) => ({
+      ...profile,
+      follow_status: (statusById.get(profile.id) as Profile["follow_status"]) ?? null,
+    })),
+    hasMore,
+    nextCursor: hasMore ? String(offset + limit) : null,
+  };
 }
 
 /** Quem viu o story — só o autor enxerga (policy de story_views). */
-export async function loadStoryViewers(storyId: string): Promise<Array<{ profile: Profile; viewedAt: string }>> {
+export async function loadStoryViewers(
+  storyId: string,
+  offset = 0,
+  limit = 100,
+): Promise<Page<{ profile: Profile; viewedAt: string }>> {
   const { data, error } = await getSupabase()
     .from("story_views")
     .select("viewer_id,viewed_at")
     .eq("story_id", storyId)
     .order("viewed_at", { ascending: false })
-    .limit(200);
+    .range(offset, offset + limit);
   throwIfError(error);
-  const rows = (data ?? []) as Array<{ viewer_id: string; viewed_at: string }>;
+  const allRows = (data ?? []) as Array<{ viewer_id: string; viewed_at: string }>;
+  const hasMore = allRows.length > limit;
+  const rows = allRows.slice(0, limit);
   const profiles = await getProfiles(rows.map((row) => row.viewer_id));
-  return rows
-    .map((row) => ({ profile: profiles.get(row.viewer_id), viewedAt: row.viewed_at }))
-    .filter((entry): entry is { profile: Profile; viewedAt: string } => Boolean(entry.profile));
+  return {
+    items: rows
+      .map((row) => ({ profile: profiles.get(row.viewer_id), viewedAt: row.viewed_at }))
+      .filter((entry): entry is { profile: Profile; viewedAt: string } => Boolean(entry.profile)),
+    hasMore,
+    nextCursor: hasMore ? String(offset + limit) : null,
+  };
 }
 
 export async function loadStories(meId: string): Promise<Story[]> {
@@ -451,7 +687,11 @@ export async function loadStories(meId: string): Promise<Story[]> {
   }));
 }
 
-export async function loadNotifications(meId: string): Promise<NotificationRow[]> {
+export async function loadNotifications(
+  meId: string,
+  cursor: string | null = null,
+  limit = 40,
+): Promise<Page<NotificationRow>> {
   const supabase = getSupabase();
   // Economia de espaço: notificação lida há mais de 30 minutos some de
   // verdade do banco. A RPC apaga só as do próprio usuário; se ela ainda
@@ -461,22 +701,46 @@ export async function loadNotifications(meId: string): Promise<NotificationRow[]
   } catch {
     // Limpeza é manutenção: nunca pode travar a tela de notificações.
   }
-  const { data, error } = await supabase
+  const cursors = decodeCursors(cursor);
+  let query = supabase
     .from("notifications")
     .select("*")
     .eq("recipient_id", meId)
     .order("created_at", { ascending: false })
-    .limit(80);
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+  if (cursors.notifications) query = query.or(cursorFilter(cursors.notifications));
+  const { data, error } = await query;
   throwIfError(error);
+  const allRows = (data ?? []) as NotificationRow[];
+  const hasMore = allRows.length > limit;
+  const pageRows = allRows.slice(0, limit);
   // Cinto e suspensório: mesmo se a limpeza ainda não rodou, lida antiga
   // não volta a aparecer num carregamento novo. Na sessão atual, quem
   // acabou de ler continua vendo até sair da tela.
   const cutoff = Date.now() - 30 * 60 * 1000;
-  const rows = ((data ?? []) as NotificationRow[]).filter(
+  const rows = pageRows.filter(
     (row) => !row.read_at || new Date(row.read_at).getTime() >= cutoff,
   );
   const actors = await getProfiles(rows.map((r) => r.actor_id ?? ""));
-  return rows.map((row) => ({ ...row, actor: row.actor_id ? actors.get(row.actor_id) : undefined }));
+  const last = pageRows[pageRows.length - 1];
+  return {
+    items: rows.map((row) => ({ ...row, actor: row.actor_id ? actors.get(row.actor_id) : undefined })),
+    hasMore,
+    nextCursor: hasMore && last
+      ? encodeCursors({ notifications: { created_at: last.created_at, id: last.id } })
+      : null,
+  };
+}
+
+interface ConversationSummaryRow {
+  conversation_id: string;
+  last_message_id: string | null;
+  last_message_sender_id: string | null;
+  last_message_body: string | null;
+  last_message_media_type: MessageRow["media_type"];
+  last_message_created_at: string | null;
+  unread_count: number;
 }
 
 export async function loadConversations(meId: string): Promise<Conversation[]> {
@@ -490,41 +754,88 @@ export async function loadConversations(meId: string): Promise<Conversation[]> {
   const ids = membershipRows.map((row) => row.conversation_id);
   if (!ids.length) return [];
   const myReadAt = new Map(membershipRows.map((row) => [row.conversation_id, row.last_read_at]));
-  const [{ data: conversations, error: convError }, { data: participants }, { data: messages }, unreadCounts] = await Promise.all([
+
+  // Última mensagem e não lidas calculadas no banco, conversa a conversa:
+  // nenhum teto global esconde a prévia de conversa antiga.
+  const summariesPromise = supabase.rpc("conversation_summaries").then(
+    (result) => (result.error || !result.data
+      ? null
+      : new Map((result.data as ConversationSummaryRow[]).map((row) => [row.conversation_id, row]))),
+    () => null,
+  );
+
+  const [{ data: conversations, error: convError }, { data: participants }, summaries] = await Promise.all([
     supabase.from("conversations").select("*").in("id", ids).order("updated_at", { ascending: false }),
     supabase.from("conversation_participants").select("conversation_id,user_id,last_read_at").in("conversation_id", ids),
-    supabase.from("messages").select("*").in("conversation_id", ids).order("created_at", { ascending: false }).limit(500),
-    Promise.all(ids.map(async (conversationId) => {
-      let query = supabase
-        .from("messages")
-        .select("id", { count: "exact", head: true })
-        .eq("conversation_id", conversationId)
-        .neq("sender_id", meId);
-      const readAt = myReadAt.get(conversationId);
-      if (readAt) query = query.gt("created_at", readAt);
-      const { count } = await query;
-      return [conversationId, count ?? 0] as const;
-    })),
+    summariesPromise,
   ]);
   throwIfError(convError);
   const participantRows = (participants ?? []) as Array<{ conversation_id: string; user_id: string; last_read_at: string | null }>;
   const profileMap = await getProfiles(participantRows.map((participant) => participant.user_id));
-  const unreadMap = new Map(unreadCounts);
+
+  // Banco ainda sem a função nova: busca a última de cada conversa.
+  let fallbackLast = new Map<string, MessageRow>();
+  let fallbackUnread = new Map<string, number>();
+  if (!summaries) {
+    const [lastMessages, unreadCounts] = await Promise.all([
+      Promise.all(ids.map(async (conversationId) => {
+        const { data } = await supabase
+          .from("messages")
+          .select("*")
+          .eq("conversation_id", conversationId)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        return [conversationId, (data as MessageRow | null) ?? null] as const;
+      })),
+      Promise.all(ids.map(async (conversationId) => {
+        let query = supabase
+          .from("messages")
+          .select("id", { count: "exact", head: true })
+          .eq("conversation_id", conversationId)
+          .neq("sender_id", meId);
+        const readAt = myReadAt.get(conversationId);
+        if (readAt) query = query.gt("created_at", readAt);
+        const { count } = await query;
+        return [conversationId, count ?? 0] as const;
+      })),
+    ]);
+    fallbackLast = new Map(lastMessages.filter((entry): entry is readonly [string, MessageRow] => Boolean(entry[1])));
+    fallbackUnread = new Map(unreadCounts);
+  }
+
   return ((conversations ?? []) as Conversation[])
-    .map((conversation) => ({
-      ...conversation,
-      participants: participantRows
-        .filter((participant) => participant.conversation_id === conversation.id)
-        .map((participant) => profileMap.get(participant.user_id))
-        .filter((profile): profile is Profile => Boolean(profile)),
-      participant_reads: Object.fromEntries(
-        participantRows
+    .map((conversation) => {
+      const summary = summaries?.get(conversation.id);
+      const lastMessage: MessageRow | null = summary
+        ? summary.last_message_id && summary.last_message_created_at && summary.last_message_sender_id
+          ? {
+              id: summary.last_message_id,
+              conversation_id: conversation.id,
+              sender_id: summary.last_message_sender_id,
+              body: summary.last_message_body,
+              media_path: null,
+              media_type: summary.last_message_media_type,
+              created_at: summary.last_message_created_at,
+            }
+          : null
+        : fallbackLast.get(conversation.id) ?? null;
+      return {
+        ...conversation,
+        participants: participantRows
           .filter((participant) => participant.conversation_id === conversation.id)
-          .map((participant) => [participant.user_id, participant.last_read_at]),
-      ),
-      unread_count: unreadMap.get(conversation.id) ?? 0,
-      last_message: ((messages ?? []) as MessageRow[]).find((message) => message.conversation_id === conversation.id) ?? null,
-    }))
+          .map((participant) => profileMap.get(participant.user_id))
+          .filter((profile): profile is Profile => Boolean(profile)),
+        participant_reads: Object.fromEntries(
+          participantRows
+            .filter((participant) => participant.conversation_id === conversation.id)
+            .map((participant) => [participant.user_id, participant.last_read_at]),
+        ),
+        unread_count: summary ? Number(summary.unread_count) : fallbackUnread.get(conversation.id) ?? 0,
+        last_message: lastMessage,
+      };
+    })
     .sort((a, b) => {
       const aTime = new Date(a.last_message?.created_at ?? a.updated_at).getTime();
       const bTime = new Date(b.last_message?.created_at ?? b.updated_at).getTime();
@@ -532,24 +843,61 @@ export async function loadConversations(meId: string): Promise<Conversation[]> {
     });
 }
 
-export async function loadMessages(conversationId: string): Promise<MessageRow[]> {
-  const { data, error } = await getSupabase()
+/** Total de mensagens não lidas para o badge fora da tela de mensagens. */
+export async function loadUnreadMessagesCount(meId: string): Promise<number> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase.rpc("unread_messages_count");
+  if (!error && typeof data === "number") return data;
+  if (!error && data !== null && data !== undefined) return Number(data) || 0;
+  // Banco ainda sem a função nova: soma pelas conversas.
+  const conversations = await loadConversations(meId);
+  return conversations.reduce((sum, conversation) => sum + (conversation.unread_count ?? 0), 0);
+}
+
+/**
+ * Mensagens da conversa paginadas das mais recentes para as antigas.
+ * Sem cursor: as últimas `limit`. Com cursor: as anteriores a ele
+ * (rolar para cima carrega o passado, sem teto que esconda o começo).
+ */
+export async function loadMessagesPage(
+  conversationId: string,
+  cursor: string | null = null,
+  limit = 50,
+): Promise<Page<MessageRow>> {
+  const cursors = decodeCursors(cursor);
+  let query = getSupabase()
     .from("messages")
     .select("*")
     .eq("conversation_id", conversationId)
-    .order("created_at", { ascending: true })
-    .limit(300);
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+  if (cursors.messages) query = query.or(cursorFilter(cursors.messages));
+  const { data, error } = await query;
   throwIfError(error);
-  const rows = (data ?? []) as MessageRow[];
+  const allRows = (data ?? []) as MessageRow[];
+  const hasMore = allRows.length > limit;
+  const rows = allRows.slice(0, limit).reverse();
   const [senders, urls] = await Promise.all([
     getProfiles(rows.map((r) => r.sender_id)),
     signedUrls("message-media", rows.map((r) => r.media_path)),
   ]);
-  return rows.map((row) => ({
-    ...row,
-    sender: senders.get(row.sender_id),
-    media_url: row.media_path ? urls.get(row.media_path) ?? null : null,
-  }));
+  const oldest = rows[0];
+  return {
+    items: rows.map((row) => ({
+      ...row,
+      sender: senders.get(row.sender_id),
+      media_url: row.media_path ? urls.get(row.media_path) ?? null : null,
+    })),
+    hasMore,
+    nextCursor: hasMore && oldest
+      ? encodeCursors({ messages: { created_at: oldest.created_at, id: oldest.id } })
+      : null,
+  };
+}
+
+export async function loadMessages(conversationId: string): Promise<MessageRow[]> {
+  return (await loadMessagesPage(conversationId)).items;
 }
 
 export async function loadEvolution(userId: string): Promise<EvolutionEntry[]> {

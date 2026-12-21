@@ -2,7 +2,8 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { getProfiles } from "@/lib/data";
-import { formatMoney, getSupabase, timeAgo } from "@/lib/supabase";
+import { friendlyErrorMessage } from "@/lib/auth";
+import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type CommentRow, type Post, type Profile } from "@/lib/types";
 import { Avatar, Empty, Loading } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
@@ -20,10 +21,12 @@ interface Props {
   initialPostId?: string | null;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
+  onLoadMore?: () => void;
+  hasMore?: boolean;
 }
 
 
-export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, initialPostId, onNotice, onError }: Props) {
+export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenProfile, onReport, onCreate, onRetry, onOpenCta, initialPostId, onNotice, onError, onLoadMore, hasMore }: Props) {
   const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [tab, setTab] = useState<"all" | "friends">("all");
@@ -115,6 +118,15 @@ export default function ReelsFeed({ posts: allPosts, me, loading, error, onOpenP
       video.pause();
     }
   }
+
+  const loadMoreAtRef = useRef(0);
+  useEffect(() => {
+    if (!hasMore || !onLoadMore || tab !== "all") return;
+    if (activeIndex >= posts.length - 3 && loadMoreAtRef.current !== posts.length) {
+      loadMoreAtRef.current = posts.length;
+      onLoadMore();
+    }
+  }, [activeIndex, hasMore, onLoadMore, posts.length, tab]);
 
   function move(delta: number) {
     const next = Math.min(posts.length - 1, Math.max(0, activeIndex + delta));
@@ -262,9 +274,17 @@ function ReelItem({
   const [commentBody, setCommentBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const [videoSrc, setVideoSrc] = useState<string | null>(null);
+  const videoRenewedRef = useRef(false);
   const [progress, setProgress] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const media = post.media?.find((item) => item.media_type === "video") ?? post.media?.[0];
+  useEffect(() => {
+    videoRenewedRef.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setVideoError(false);
+    setVideoSrc(media?.url ?? null);
+  }, [media?.id, media?.url]);
   const isMine = post.author_id === me.id;
   const officialActive = isOfficialPostActive(post);
   const hasCta = officialActive && Boolean(post.cta_program || post.cta_product);
@@ -274,7 +294,7 @@ function ReelItem({
     try {
       await action();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Não foi possível concluir a ação.");
+      onError(friendlyErrorMessage(err, "Não foi possível concluir a ação. Tente de novo."));
     } finally {
       setBusy(false);
     }
@@ -315,18 +335,35 @@ function ReelItem({
   }
 
   async function sharePost() {
-    await run(async () => {
-      const url = `${window.location.origin}/?post=${post.id}`;
-      const { error } = await getSupabase().from("post_shares").insert({ post_id: post.id, user_id: me.id, channel: "link" });
-      if (error) throw error;
-      setShares((value) => value + 1);
-      if (navigator.share) {
+    const url = `${window.location.origin}/?post=${post.id}`;
+    let channel: "link" | "external" | null = null;
+    if (navigator.share) {
+      try {
         await navigator.share({ title: "Movah", text: post.caption || "Veja este vídeo na Movah", url });
-      } else {
-        await navigator.clipboard.writeText(url);
-        onNotice("Link do vídeo copiado.");
+        channel = "external";
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        channel = null;
       }
-    });
+    }
+    if (!channel) {
+      try {
+        await navigator.clipboard.writeText(url);
+        channel = "link";
+        onNotice("Link do vídeo copiado.");
+      } catch {
+        onError("Não foi possível compartilhar agora. Tente de novo.");
+        return;
+      }
+    }
+    const { error } = await getSupabase()
+      .from("post_shares")
+      .insert({ post_id: post.id, user_id: me.id, channel });
+    if (error) {
+      onError("Você compartilhou, mas o contador não atualizou agora.");
+      return;
+    }
+    setShares((value) => value + 1);
   }
 
   async function toggleFollow() {
@@ -399,11 +436,11 @@ function ReelItem({
       aria-label={`Vídeo curto de @${post.author?.username ?? "usuario"}`}
       aria-hidden={!active}
     >
-      {media?.media_type === "video" && media.url && !videoError ? (
+      {media?.media_type === "video" && videoSrc && !videoError ? (
         <video
           ref={videoRef}
           className="reel-video"
-          src={media.url}
+          src={videoSrc}
           loop
           muted={muted}
           playsInline
@@ -411,7 +448,17 @@ function ReelItem({
           onClick={onTogglePlayback}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
-          onError={() => setVideoError(true)}
+          onError={() => {
+            if (!videoRenewedRef.current && media) {
+              videoRenewedRef.current = true;
+              void signedUrl("post-media", media.storage_path, true).then((fresh) => {
+                if (fresh) setVideoSrc(fresh);
+                else setVideoError(true);
+              });
+            } else {
+              setVideoError(true);
+            }
+          }}
           onTimeUpdate={(event) => {
             const video = event.currentTarget;
             setProgress(video.duration ? (video.currentTime / video.duration) * 100 : 0);
@@ -427,7 +474,7 @@ function ReelItem({
 
       <div className="reel-gradient" aria-hidden="true" />
 
-      {active && media?.url && !videoError && (!isPlaying || manualPaused) && (
+      {active && videoSrc && !videoError && (!isPlaying || manualPaused) && (
         <button type="button" className="reel-play" onClick={onTogglePlayback} aria-label="Reproduzir vídeo">
           <Icon name="play" />
         </button>

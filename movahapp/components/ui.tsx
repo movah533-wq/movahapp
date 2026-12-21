@@ -1,8 +1,112 @@
 "use client";
 
-import { useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import type { Profile } from "@/lib/types";
 import { IconButton } from "@/components/icons";
+import {
+  displayImageUrl,
+  markImageTransformUnavailable,
+  signedUrl,
+  signedUrlIssuedAt,
+} from "@/lib/supabase";
+
+/**
+ * Foto do Storage que não quebra com o app aberto: usa versão menor para
+ * a tela (com volta automática para a original se a transformação não
+ * estiver disponível), renova a URL assinada ao voltar para o app ou se
+ * o carregamento falhar, e carrega preguiçosa fora da tela.
+ */
+export function SignedImage({
+  bucket,
+  path,
+  url,
+  alt,
+  className,
+  style,
+  transformWidth = 1080,
+  eager = false,
+  width,
+  height,
+}: {
+  bucket?: string;
+  path?: string | null;
+  url?: string | null;
+  alt: string;
+  className?: string;
+  style?: CSSProperties;
+  transformWidth?: number;
+  eager?: boolean;
+  width?: number;
+  height?: number;
+}) {
+  const [src, setSrc] = useState<string | null>(() => displayImageUrl(url, transformWidth));
+  const stageRef = useRef(0); // 0 transformada, 1 original, 2 renovada, 3 desistiu
+  const issuedAtRef = useRef(0);
+
+  useEffect(() => {
+    stageRef.current = 0;
+    issuedAtRef.current = (bucket && path ? signedUrlIssuedAt(bucket, path) : null) ?? Date.now();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSrc(displayImageUrl(url, transformWidth));
+  }, [bucket, path, url, transformWidth]);
+
+  useEffect(() => {
+    if (!bucket || !path) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      // URL assinada vale 1h: voltando depois de 50min, renova antes de quebrar.
+      if (Date.now() - issuedAtRef.current < 50 * 60 * 1000) return;
+      void signedUrl(bucket, path, true).then((fresh) => {
+        if (fresh) {
+          issuedAtRef.current = Date.now();
+          stageRef.current = 0;
+          setSrc(displayImageUrl(fresh, transformWidth));
+        }
+      });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [bucket, path, transformWidth]);
+
+  if (!src) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      style={style}
+      width={width}
+      height={height}
+      loading={eager ? "eager" : "lazy"}
+      decoding="async"
+      fetchPriority={eager ? "high" : "low"}
+      draggable={false}
+      onError={() => {
+        if (stageRef.current === 0 && url && src !== url) {
+          // Transformação indisponível neste plano/aparelho: original já.
+          markImageTransformUnavailable();
+          stageRef.current = 1;
+          setSrc(url);
+          return;
+        }
+        if (stageRef.current < 2 && bucket && path) {
+          stageRef.current = 2;
+          void signedUrl(bucket, path, true).then((fresh) => {
+            if (fresh) {
+              issuedAtRef.current = Date.now();
+              setSrc(fresh);
+            } else {
+              stageRef.current = 3;
+            }
+          });
+          return;
+        }
+        stageRef.current = 3;
+      }}
+    />
+  );
+}
 
 export function Avatar({ profile, size }: { profile?: Profile | null; size?: number }) {
   const initials = (profile?.display_name || profile?.username || "M")
@@ -13,9 +117,15 @@ export function Avatar({ profile, size }: { profile?: Profile | null; size?: num
   return (
     <span className="avatar" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
       {profile?.avatar_url ? (
-        // URLs assinadas do Supabase Storage; next/image exigiria domínio dinâmico configurado.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={profile.avatar_url} alt="" />
+        <SignedImage
+          bucket={profile.avatar_path ? "avatars" : undefined}
+          path={profile.avatar_path}
+          url={profile.avatar_url}
+          alt=""
+          transformWidth={192}
+          width={size ?? 48}
+          height={size ?? 48}
+        />
       ) : (
         initials
       )}

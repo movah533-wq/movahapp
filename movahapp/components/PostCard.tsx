@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { getProfiles } from "@/lib/data";
-import { formatMoney, getSupabase, timeAgo } from "@/lib/supabase";
-import { isOfficialPostActive, type CommentRow, type Post, type Profile } from "@/lib/types";
-import { Avatar } from "@/components/ui";
+import { friendlyErrorMessage } from "@/lib/auth";
+import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
+import { isOfficialPostActive, type CommentRow, type Post, type PostMedia, type Profile } from "@/lib/types";
+import { Avatar, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
 interface Props {
@@ -18,21 +19,42 @@ interface Props {
   onHashtag?: (tag: string) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
+  initialShowComments?: boolean;
 }
 
-export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onHashtag, onNotice, onError }: Props) {
+export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onHashtag, onNotice, onError, initialShowComments = false }: Props) {
   const [index, setIndex] = useState(0);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
   const [likes, setLikes] = useState(post.likes_count ?? 0);
   const [saved, setSaved] = useState(Boolean(post.saved_by_me));
   const [shares, setShares] = useState(post.shares_count ?? 0);
-  const [showComments, setShowComments] = useState(false);
+  const [showComments, setShowComments] = useState(initialShowComments);
   const [comments, setComments] = useState<CommentRow[]>([]);
   const [commentBody, setCommentBody] = useState("");
   const [editing, setEditing] = useState(false);
   const [caption, setCaption] = useState(post.caption);
   const [busy, setBusy] = useState(false);
-  const media = post.media?.[index];
+  const [commentsCount, setCommentsCount] = useState(post.comments_count ?? 0);
+  const touchStartX = useRef<number | null>(null);
+  const mediaList = post.media ?? [];
+  const safeIndex = mediaList.length ? Math.min(index, mediaList.length - 1) : 0;
+  const media = mediaList[safeIndex];
+
+  // Quando só este post é atualizado (sem recarregar o feed), os
+  // contadores acompanham o dado novo.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLiked(Boolean(post.liked_by_me));
+    setLikes(post.likes_count ?? 0);
+    setSaved(Boolean(post.saved_by_me));
+    setShares(post.shares_count ?? 0);
+    setCommentsCount(post.comments_count ?? 0);
+  }, [post.id, post.liked_by_me, post.likes_count, post.saved_by_me, post.shares_count, post.comments_count]);
+
+  function goToSlide(next: number) {
+    if (!mediaList.length) return;
+    setIndex(((next % mediaList.length) + mediaList.length) % mediaList.length);
+  }
   const isMine = post.author_id === me.id;
   const officialActive = isOfficialPostActive(post);
   const hasCta = officialActive && Boolean(post.cta_program || post.cta_product);
@@ -43,7 +65,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       await action();
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
-      onError(err instanceof Error ? err.message : "Não foi possível concluir a ação.");
+      onError(friendlyErrorMessage(err, "Não foi possível concluir a ação. Tente de novo."));
     } finally {
       setBusy(false);
     }
@@ -76,23 +98,41 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         if (error) throw error;
         setSaved(true); onNotice("Publicação salva.");
       }
-      onChanged();
     });
   }
 
   async function sharePost() {
-    await run(async () => {
-      const url = `${window.location.origin}/?post=${post.id}`;
-      const { error } = await getSupabase().from("post_shares").insert({ post_id: post.id, user_id: me.id, channel: "link" });
-      if (error) throw error;
-      setShares((v) => v + 1);
-      if (navigator.share) {
+    const url = `${window.location.origin}/?post=${post.id}`;
+    let channel: "link" | "external" | null = null;
+    if (navigator.share) {
+      try {
         await navigator.share({ title: "Movah", text: post.caption || "Veja esta publicação na Movah", url });
-      } else {
-        await navigator.clipboard.writeText(url);
-        onNotice("Link da publicação copiado.");
+        channel = "external";
+      } catch (err) {
+        // Cancelou na tela de compartilhar: nada conta, nenhum erro.
+        if (err instanceof Error && err.name === "AbortError") return;
+        channel = null;
       }
-    });
+    }
+    if (!channel) {
+      try {
+        await navigator.clipboard.writeText(url);
+        channel = "link";
+        onNotice("Link da publicação copiado.");
+      } catch {
+        onError("Não foi possível compartilhar agora. Tente de novo.");
+        return;
+      }
+    }
+    // Só conta depois que compartilhou/copiou de verdade.
+    const { error } = await getSupabase()
+      .from("post_shares")
+      .insert({ post_id: post.id, user_id: me.id, channel });
+    if (error) {
+      onError("Você compartilhou, mas o contador não atualizou agora.");
+      return;
+    }
+    setShares((v) => v + 1);
   }
 
   async function loadComments() {
@@ -105,7 +145,14 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
     const rows = (data ?? []) as CommentRow[];
     const authors = await getProfiles(rows.map((r) => r.author_id));
     setComments(rows.map((row) => ({ ...row, author: authors.get(row.author_id) })));
+    setCommentsCount(rows.length);
   }
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (initialShowComments) void run(loadComments);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialShowComments, post.id]);
 
   async function toggleComments() {
     const next = !showComments;
@@ -125,7 +172,6 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       if (error) throw error;
       setCommentBody("");
       await loadComments();
-      onChanged();
     });
   }
 
@@ -135,7 +181,6 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       const { error } = await getSupabase().from("comments").delete().eq("id", comment.id);
       if (error) throw error;
       await loadComments();
-      onChanged();
     });
   }
 
@@ -202,27 +247,96 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       {media && post.post_type === "reel" && onOpenReel ? (
         <div className="media-box reel-thumb-box">
           <button type="button" className="reel-thumb" onClick={() => onOpenReel(post)} aria-label="Abrir vídeo curto">
-            {media.url ? <video src={media.url} muted playsInline preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
+            {media.url ? <RenewVideo media={media} muted preload="metadata" /> : <span className="muted">Vídeo indisponível.</span>}
             <span className="reel-thumb-badge"><Icon name="reels" size={15} /> Vídeo curto</span>
             <span className="reel-thumb-play"><Icon name="play" size={34} /></span>
           </button>
         </div>
       ) : media ? (
-        <div className="media-box">
-          {media.media_type === "video" ? (
-            media.url ? <video src={media.url} controls playsInline preload="metadata" /> : <p className="muted">Vídeo indisponível.</p>
-          ) : media.url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={media.url} alt={caption || "Foto publicada na Movah"} />
-          ) : (
-            <p className="muted">Foto indisponível.</p>
-          )}
-          {(post.media?.length ?? 0) > 1 && (
-            <div className="carousel-controls">
-              <IconButton icon="chevronLeft" label="Mídia anterior" onClick={() => setIndex((v) => (v - 1 + (post.media?.length ?? 1)) % (post.media?.length ?? 1))} />
-              <span className="badge">{index + 1}/{post.media?.length}</span>
-              <IconButton icon="chevronRight" label="Próxima mídia" onClick={() => setIndex((v) => (v + 1) % (post.media?.length ?? 1))} />
-            </div>
+        <div
+          className="media-box carousel"
+          role="group"
+          aria-roledescription="carrossel"
+          aria-label={mediaList.length > 1 ? `Mídia ${safeIndex + 1} de ${mediaList.length}` : "Mídia da publicação"}
+          tabIndex={mediaList.length > 1 ? 0 : undefined}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowRight") { event.preventDefault(); goToSlide(safeIndex + 1); }
+            if (event.key === "ArrowLeft") { event.preventDefault(); goToSlide(safeIndex - 1); }
+          }}
+          onTouchStart={(event) => { touchStartX.current = event.touches[0]?.clientX ?? null; }}
+          onTouchEnd={(event) => {
+            const start = touchStartX.current;
+            touchStartX.current = null;
+            if (start === null || mediaList.length < 2) return;
+            const delta = (event.changedTouches[0]?.clientX ?? start) - start;
+            if (Math.abs(delta) < 42) return;
+            goToSlide(safeIndex + (delta < 0 ? 1 : -1));
+          }}
+        >
+          {mediaList.map((item, itemIndex) => {
+            // Atual + anterior + seguinte ficam montadas e baixando:
+            // trocar de foto é instantâneo, sem esperar a rede. As já
+            // vistas ficam no cache do navegador (URL assinada estável).
+            const distance = Math.min(
+              Math.abs(itemIndex - safeIndex),
+              mediaList.length - Math.abs(itemIndex - safeIndex),
+            );
+            const mounted = distance <= 1;
+            return (
+              <div
+                key={item.id}
+                className={`carousel-slide ${itemIndex === safeIndex ? "active" : ""}`}
+                aria-hidden={itemIndex !== safeIndex}
+              >
+                {!mounted ? null : item.media_type === "video" ? (
+                  item.url ? (
+                    <RenewVideo
+                      media={item}
+                      controls={itemIndex === safeIndex}
+                      muted={itemIndex !== safeIndex}
+                      preload={itemIndex === safeIndex ? "metadata" : "auto"}
+                    />
+                  ) : (
+                    <p className="muted carousel-unavailable">Vídeo indisponível.</p>
+                  )
+                ) : item.url ? (
+                  <SignedImage
+                    bucket="post-media"
+                    path={item.storage_path}
+                    url={item.url}
+                    alt={caption || "Foto publicada na Movah"}
+                    transformWidth={1080}
+                    width={1080}
+                    height={1350}
+                    eager
+                  />
+                ) : (
+                  <p className="muted carousel-unavailable">Foto indisponível.</p>
+                )}
+              </div>
+            );
+          })}
+          {mediaList.length > 1 && (
+            <>
+              <div className="carousel-controls">
+                <IconButton icon="chevronLeft" label="Mídia anterior" onClick={() => goToSlide(safeIndex - 1)} />
+                <span className="badge">{safeIndex + 1}/{mediaList.length}</span>
+                <IconButton icon="chevronRight" label="Próxima mídia" onClick={() => goToSlide(safeIndex + 1)} />
+              </div>
+              <div className="carousel-dots" role="tablist" aria-label="Ir para a mídia">
+                {mediaList.map((item, itemIndex) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={itemIndex === safeIndex}
+                    aria-label={`Mídia ${itemIndex + 1}`}
+                    className={itemIndex === safeIndex ? "active" : ""}
+                    onClick={() => goToSlide(itemIndex)}
+                  />
+                ))}
+              </div>
+            </>
           )}
         </div>
       ) : (
@@ -243,7 +357,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           <IconButton
             icon="comment"
             label={showComments ? "Fechar comentários" : "Comentários"}
-            count={showComments ? comments.length : post.comments_count ?? 0}
+            count={commentsCount}
             active={showComments}
             onClick={toggleComments}
             disabled={busy}
@@ -340,5 +454,43 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         )}
       </div>
     </article>
+  );
+}
+
+/** Vídeo do post que renova a URL assinada uma vez se ela expirar. */
+function RenewVideo({
+  media,
+  controls = false,
+  muted = false,
+  preload = "metadata",
+}: {
+  media: PostMedia;
+  controls?: boolean;
+  muted?: boolean;
+  preload?: "none" | "metadata" | "auto";
+}) {
+  const [src, setSrc] = useState<string | null>(media.url ?? null);
+  const renewedRef = useRef(false);
+  useEffect(() => {
+    renewedRef.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSrc(media.url ?? null);
+  }, [media.id, media.url]);
+  if (!src) return null;
+  return (
+    <video
+      src={src}
+      controls={controls}
+      muted={muted}
+      playsInline
+      preload={preload}
+      onError={() => {
+        if (renewedRef.current) return;
+        renewedRef.current = true;
+        void signedUrl("post-media", media.storage_path, true).then((fresh) => {
+          if (fresh) setSrc(fresh);
+        });
+      }}
+    />
   );
 }

@@ -8,6 +8,8 @@ import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import { getProfiles, hydratePosts, loadProducts, loadPrograms, loadReports } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, safeFileName, signedUrls, slugify, timeAgo } from "@/lib/supabase";
 import { logAdminAction } from "@/lib/admin";
+import { friendlyErrorMessage } from "@/lib/auth";
+import { SignedImage } from "@/components/ui";
 import {
   ORDER_BUYER_COLUMNS,
   PAYMENT_BUYER_COLUMNS,
@@ -44,7 +46,7 @@ import type {
 export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "programs" | "products" | "orders" | "reports" | "audit";
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Algo não saiu como esperado.";
+  return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
 }
 
 /** Admin focado por aparelho: celular (≤900px) sem Kanban/CRM largo. */
@@ -104,140 +106,183 @@ export default function AdminPanel({
   const [busy, setBusy] = useState(false);
   const [reportsView, setReportsView] = useState<"kanban" | "list">("kanban");
 
-  const load = useCallback(async () => {
+  // Carrega por seção: abrir o Admin não baixa pedidos, conteúdo,
+  // denúncias e catálogo de uma vez. Cada grupo carrega quando a seção
+  // dele abre (e recarrega depois de uma ação naquela seção).
+  const [limits, setLimits] = useState({ reports: 300, content: 100, official: 100, sales: 300 });
+  const loadedGroupsRef = useRef(new Set<string>());
+  const tabRef = useRef(tab);
+  useEffect(() => { tabRef.current = tab; }, [tab]);
+
+  const groupsForTab = useCallback((target: AdminSection): string[] => {
+    switch (target) {
+      case "dashboard": return isAdmin ? ["sales", "reports"] : [];
+      case "crm":
+      case "orders": return ["sales"];
+      case "reports": return ["reports"];
+      case "content": return ["content"];
+      case "official": return ["official", "catalog"];
+      case "programs":
+      case "products": return ["catalog"];
+      default: return [];
+    }
+  }, [isAdmin]);
+
+  const loadGroups = useCallback(async (groups: string[], currentLimits = limits) => {
+    if (!groups.length) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     try {
       const supabase = getSupabase();
-      if (isAdmin) await supabase.rpc("expire_manual_pix_requests");
-      const [
-        reportRows,
-        programRows,
-        productRows,
-        categoryResult,
-        officialRows,
-        allPostRows,
-        storyResult,
-        commentResult,
-        orderResult,
-        paymentResult,
-        settingsResult,
-      ] = await Promise.all([
-        loadReports(300),
-        isAdmin ? loadPrograms(me.id) : Promise.resolve([]),
-        isAdmin ? loadProducts() : Promise.resolve([]),
-        isAdmin
-          ? supabase.from("product_categories").select("*").order("position")
-          : Promise.resolve({ data: [], error: null }),
-        isAdmin
-          ? supabase.from("posts").select("*").eq("is_official", true)
+      const jobs: Array<PromiseLike<void>> = [];
+
+      if (groups.includes("reports")) {
+        jobs.push(loadReports(currentLimits.reports).then((rows) => setReports(rows)));
+      }
+      if (groups.includes("catalog") && isAdmin) {
+        jobs.push(Promise.all([
+          loadPrograms(me.id),
+          loadProducts(),
+          supabase.from("product_categories").select("*").order("position"),
+        ]).then(([programRows, productRows, categoryResult]) => {
+          if (categoryResult.error) throw categoryResult.error;
+          setPrograms(programRows);
+          setProducts(productRows);
+          setCategories((categoryResult.data ?? []) as ProductCategory[]);
+        }));
+      }
+      if (groups.includes("official") && isAdmin) {
+        jobs.push(
+          supabase.from("posts").select("*").eq("is_official", true)
             .order("is_pinned", { ascending: false })
             .order("promotion_priority", { ascending: false })
             .order("created_at", { ascending: false })
-            .limit(100)
+            .limit(currentLimits.official)
+            .then(async ({ data, error }) => {
+              if (error) throw error;
+              setOfficialPosts(await hydratePosts((data ?? []) as Post[], me.id));
+            }),
+        );
+      }
+      if (groups.includes("content")) {
+        jobs.push(Promise.all([
+          supabase.from("posts").select("*").order("created_at", { ascending: false })
+            .limit(currentLimits.content)
             .then(async ({ data, error }) => {
               if (error) throw error;
               return hydratePosts((data ?? []) as Post[], me.id);
-            })
-          : Promise.resolve([]),
-        supabase.from("posts").select("*").order("created_at", { ascending: false }).limit(100)
-          .then(async ({ data, error }) => {
-            if (error) throw error;
-            return hydratePosts((data ?? []) as Post[], me.id);
-          }),
-        supabase.from("stories").select("*").order("created_at", { ascending: false }).limit(100),
-        supabase.from("comments").select("*").order("created_at", { ascending: false }).limit(100),
-        isAdmin
-          ? supabase.rpc("admin_list_orders", { p_limit: 300 }).then(async (rpc) => {
+            }),
+          supabase.from("stories").select("*").order("created_at", { ascending: false }).limit(currentLimits.content),
+          supabase.from("comments").select("*").order("created_at", { ascending: false }).limit(currentLimits.content),
+        ]).then(async ([allPostRows, storyResult, commentResult]) => {
+          if (storyResult.error) throw storyResult.error;
+          if (commentResult.error) throw commentResult.error;
+          const storyRows = (storyResult.data ?? []) as Story[];
+          const commentRows = (commentResult.data ?? []) as CommentRow[];
+          const [storyAuthors, storyUrls, commentAuthors] = await Promise.all([
+            getProfiles(storyRows.map((story) => story.author_id)),
+            signedUrls("story-media", storyRows.map((story) => story.storage_path)),
+            getProfiles(commentRows.map((comment) => comment.author_id)),
+          ]);
+          setContentPosts(allPostRows);
+          setContentStories(storyRows.map((story) => ({
+            ...story,
+            author: storyAuthors.get(story.author_id),
+            url: storyUrls.get(story.storage_path) ?? null,
+          })));
+          setContentComments(commentRows.map((comment) => ({
+            ...comment,
+            author: commentAuthors.get(comment.author_id),
+          })));
+        }));
+      }
+      if (groups.includes("sales") && isAdmin) {
+        jobs.push((async () => {
+          await supabase.rpc("expire_manual_pix_requests");
+          const [orderResult, paymentResult, settings] = await Promise.all([
+            supabase.rpc("admin_list_orders", { p_limit: currentLimits.sales }).then(async (rpc) => {
               if (!rpc.error) return rpc;
-              // Banco ainda sem a RPC: colunas explícitas (sem notas internas).
               return supabase.from("orders").select(ORDER_BUYER_COLUMNS)
-                .order("created_at", { ascending: false }).limit(300);
-            })
-          : Promise.resolve({ data: [], error: null }),
-        isAdmin
-          ? supabase.rpc("admin_list_payments", { p_limit: 300 }).then(async (rpc) => {
+                .order("created_at", { ascending: false }).limit(currentLimits.sales);
+            }),
+            supabase.rpc("admin_list_payments", { p_limit: currentLimits.sales }).then(async (rpc) => {
               if (!rpc.error) return rpc;
               return supabase.from("payments").select(PAYMENT_BUYER_COLUMNS)
-                .order("created_at", { ascending: false }).limit(300);
-            })
-          : Promise.resolve({ data: [], error: null }),
-        isAdmin
-          ? loadPlatformSettings().then((data) => ({ data, error: null }))
-          : Promise.resolve({ data: null, error: null }),
-      ]);
+                .order("created_at", { ascending: false }).limit(currentLimits.sales);
+            }),
+            loadPlatformSettings(),
+          ]);
+          if (orderResult.error) throw orderResult.error;
+          if (paymentResult.error) throw paymentResult.error;
+          const orderRows = (orderResult.data ?? []) as Order[];
+          const paymentRows = (paymentResult.data ?? []) as Payment[];
+          const [buyerProfiles, orderItemsResult, paymentProgramsResult] = await Promise.all([
+            getProfiles([
+              ...orderRows.map((order) => order.user_id ?? ""),
+              ...paymentRows.map((payment) => payment.user_id ?? ""),
+            ]),
+            orderRows.length
+              ? supabase.from("order_items").select("*").in("order_id", orderRows.map((order) => order.id)).order("created_at")
+              : Promise.resolve({ data: [], error: null }),
+            paymentRows.some((payment) => payment.program_id)
+              ? supabase.from("training_programs").select("id,title,duration_days")
+                .in("id", [...new Set(paymentRows.map((payment) => payment.program_id).filter(Boolean) as string[])])
+              : Promise.resolve({ data: [], error: null }),
+          ]);
+          if (orderItemsResult.error) throw orderItemsResult.error;
+          if (paymentProgramsResult.error) throw paymentProgramsResult.error;
+          const hydratedPayments = paymentRows.map((payment) => ({
+            ...payment,
+            buyer: payment.user_id ? buyerProfiles.get(payment.user_id) ?? null : null,
+            program: (paymentProgramsResult.data ?? []).find(
+              (program: { id: string }) => program.id === payment.program_id,
+            ) ?? null,
+          }));
+          setPayments(hydratedPayments);
+          setSalesSettings(settings ?? null);
+          setOrders(orderRows.map((order) => ({
+            ...order,
+            fulfillment_status: order.fulfillment_status ?? "not_started",
+            buyer: order.user_id ? buyerProfiles.get(order.user_id) ?? null : null,
+            items: ((orderItemsResult.data ?? []) as OrderItem[]).filter((item) => item.order_id === order.id),
+            payments: hydratedPayments.filter((payment) => payment.order_id === order.id),
+          })));
+        })());
+      }
 
-      if (categoryResult.error) throw categoryResult.error;
-      if (storyResult.error) throw storyResult.error;
-      if (commentResult.error) throw commentResult.error;
-      if (orderResult.error) throw orderResult.error;
-      if (paymentResult.error) throw paymentResult.error;
-
-      const storyRows = (storyResult.data ?? []) as Story[];
-      const commentRows = (commentResult.data ?? []) as CommentRow[];
-      const orderRows = (orderResult.data ?? []) as Order[];
-      const paymentRows = (paymentResult.data ?? []) as Payment[];
-
-      const [storyAuthors, storyUrls, commentAuthors, buyerProfiles, orderItemsResult, paymentProgramsResult] = await Promise.all([
-        getProfiles(storyRows.map((story) => story.author_id)),
-        signedUrls("story-media", storyRows.map((story) => story.storage_path)),
-        getProfiles(commentRows.map((comment) => comment.author_id)),
-        getProfiles([
-          ...orderRows.map((order) => order.user_id ?? ""),
-          ...paymentRows.map((payment) => payment.user_id ?? ""),
-        ]),
-        orderRows.length
-          ? supabase.from("order_items").select("*").in("order_id", orderRows.map((order) => order.id)).order("created_at")
-          : Promise.resolve({ data: [], error: null }),
-        paymentRows.some((payment) => payment.program_id)
-          ? supabase.from("training_programs").select("id,title,duration_days")
-            .in("id", [...new Set(paymentRows.map((payment) => payment.program_id).filter(Boolean) as string[])])
-          : Promise.resolve({ data: [], error: null }),
-      ]);
-      if (orderItemsResult.error) throw orderItemsResult.error;
-      if (paymentProgramsResult.error) throw paymentProgramsResult.error;
-
-      const hydratedPayments = paymentRows.map((payment) => ({
-        ...payment,
-        buyer: payment.user_id ? buyerProfiles.get(payment.user_id) ?? null : null,
-        program: (paymentProgramsResult.data ?? []).find(
-          (program: { id: string }) => program.id === payment.program_id,
-        ) ?? null,
-      }));
-
-      setReports(reportRows);
-      setPrograms(programRows);
-      setProducts(productRows);
-      setCategories((categoryResult.data ?? []) as ProductCategory[]);
-      setOfficialPosts(officialRows);
-      setContentPosts(allPostRows);
-      setContentStories(storyRows.map((story) => ({
-        ...story,
-        author: storyAuthors.get(story.author_id),
-        url: storyUrls.get(story.storage_path) ?? null,
-      })));
-      setContentComments(commentRows.map((comment) => ({
-        ...comment,
-        author: commentAuthors.get(comment.author_id),
-      })));
-      setPayments(hydratedPayments);
-      setSalesSettings((settingsResult.data as PlatformSettings | null) ?? null);
-      setOrders(orderRows.map((order) => ({
-        ...order,
-        fulfillment_status: order.fulfillment_status ?? "not_started",
-        buyer: order.user_id ? buyerProfiles.get(order.user_id) ?? null : null,
-        items: ((orderItemsResult.data ?? []) as OrderItem[]).filter((item) => item.order_id === order.id),
-        payments: hydratedPayments.filter((payment) => payment.order_id === order.id),
-      })));
-
+      await Promise.all(jobs);
+      for (const group of groups) loadedGroupsRef.current.add(group);
     } catch (err) {
       onError(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, me.id, onError]);
+  }, [isAdmin, limits, me.id, onError]);
 
-  // Busca de dados no Supabase ao montar; setState ocorre após awaits.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { void load(); }, [load]);
+  /** Recarrega só os dados da seção atual (depois de uma ação nela). */
+  const load = useCallback(async () => {
+    await loadGroups(groupsForTab(tabRef.current));
+  }, [groupsForTab, loadGroups]);
+
+  async function loadMoreAdmin(kind: keyof typeof limits) {
+    const nextLimits = { ...limits, [kind]: limits[kind] + (kind === "content" || kind === "official" ? 100 : 300) };
+    setLimits(nextLimits);
+    const group = kind === "sales" ? "sales" : kind;
+    await loadGroups([group], nextLimits);
+  }
+
+  // Ao abrir/trocar de seção, carrega só o que ela precisa e ainda não tem.
+  useEffect(() => {
+    const needed = groupsForTab(tab).filter((group) => !loadedGroupsRef.current.has(group));
+    if (needed.length) {
+      void loadGroups(needed);
+    } else {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   async function logAction(
     action: string,
@@ -446,7 +491,40 @@ export default function AdminPanel({
   return (
     <div className="list admin-panel-content">
       {loading && tab !== "dashboard" && tab !== "users" && tab !== "audit" && (
-        <Loading text="Carregando área administrativa..." />
+        <Loading text="Carregando esta seção..." />
+      )}
+
+      {!loading && tab === "reports" && reports.length >= limits.reports && (
+        <div className="notice" role="status">
+          Mostrando as {limits.reports} denúncias mais recentes — pode haver mais antigas.{" "}
+          <button type="button" className="btn secondary small" onClick={() => void loadMoreAdmin("reports")}>
+            Carregar mais denúncias
+          </button>
+        </div>
+      )}
+      {!loading && tab === "content" && (contentPosts.length >= limits.content || contentStories.length >= limits.content || contentComments.length >= limits.content) && (
+        <div className="notice" role="status">
+          Mostrando os {limits.content} itens mais recentes de cada tipo — pode haver mais antigos.{" "}
+          <button type="button" className="btn secondary small" onClick={() => void loadMoreAdmin("content")}>
+            Carregar mais conteúdo
+          </button>
+        </div>
+      )}
+      {!loading && tab === "official" && officialPosts.length >= limits.official && (
+        <div className="notice" role="status">
+          Mostrando as {limits.official} publicações oficiais mais recentes — pode haver mais antigas.{" "}
+          <button type="button" className="btn secondary small" onClick={() => void loadMoreAdmin("official")}>
+            Carregar mais oficiais
+          </button>
+        </div>
+      )}
+      {!loading && (tab === "orders" || tab === "crm") && (orders.length >= limits.sales || payments.length >= limits.sales) && (
+        <div className="notice" role="status">
+          Mostrando os {limits.sales} pedidos/solicitações mais recentes — pode haver mais antigos.{" "}
+          <button type="button" className="btn secondary small" onClick={() => void loadMoreAdmin("sales")}>
+            Carregar mais pedidos
+          </button>
+        </div>
       )}
 
       {isAdmin && tab === "dashboard" && !loading && isWhatsappSalesActive(salesSettings) && !salesSettings?.pix_recipient_name && (
@@ -1311,8 +1389,7 @@ function AdminOfficialPosts({
             <article className="card panel admin-content-card" key={post.id}>
               <div className="admin-thumb">
                 {firstMedia?.url && firstMedia.media_type === "image" ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={firstMedia.url} alt={post.caption || "Publicação oficial"} />
+<SignedImage bucket="post-media" path={firstMedia.storage_path} url={firstMedia.url} alt={post.caption || "Publicação oficial"} transformWidth={360} width={360} height={360} />
                 ) : firstMedia?.url && firstMedia.media_type === "video" ? (
                   <video src={firstMedia.url} muted playsInline preload="metadata" />
                 ) : (
@@ -1520,8 +1597,7 @@ function AdminContent({
           <article className="card panel admin-content-card" key={`post-${post.id}`}>
             <div className="admin-thumb">
               {firstMedia?.url && firstMedia.media_type === "image" ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={firstMedia.url} alt={post.caption || "Publicação"} />
+<SignedImage bucket="post-media" path={firstMedia.storage_path} url={firstMedia.url} alt={post.caption || "Publicação"} transformWidth={360} width={360} height={360} />
               ) : firstMedia?.url && firstMedia.media_type === "video" ? (
                 <video src={firstMedia.url} muted playsInline preload="metadata" />
               ) : <span>Sem mídia</span>}
@@ -1553,8 +1629,7 @@ function AdminContent({
         <article className="card panel admin-content-card" key={`story-${story.id}`}>
           <div className="admin-thumb">
             {story.url && story.media_type === "image" ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={story.url} alt={story.caption || "Story"} />
+<SignedImage bucket="story-media" path={story.storage_path} url={story.url} alt={story.caption || "Story"} transformWidth={360} width={360} height={640} />
             ) : story.url && story.media_type === "video" ? (
               <video src={story.url} muted playsInline preload="metadata" />
             ) : <span>Story</span>}
@@ -2124,7 +2199,7 @@ function AdminOrders({
         </p>
         {!settings && (
           <div className="notice" style={{ marginBottom: "1rem" }}>
-            Configuração não encontrada. Aplique a migration de Pix manual no Supabase.
+            Configuração de vendas não encontrada. Confira o cadastro do WhatsApp Business e do Pix nesta seção.
           </div>
         )}
         <form className="form" onSubmit={saveSettings}>
@@ -2622,7 +2697,7 @@ function AdminProgramContent({
     const supabase = getSupabase();
     const { data: moduleRows, error } = await supabase
       .from("program_modules").select("*").eq("program_id", program.id).order("position");
-    if (error) { onError(error.message); return; }
+    if (error) { onError(errorMessage(error)); return; }
     const ids = (moduleRows ?? []).map((m: { id: string }) => m.id);
     const { data: lessonRows, error: lessonError } = ids.length
       ? await supabase.from("program_lessons").select("*").in("module_id", ids).order("position")
@@ -3439,8 +3514,7 @@ function AdminProducts({
               <div className="list-item" key={item.id}>
                 <div className="admin-thumb small-thumb">
                   {item.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={item.url} alt={item.alt_text || imageProduct.name} />
+<SignedImage bucket="product-media" path={item.storage_path} url={item.url} alt={item.alt_text || imageProduct.name} transformWidth={360} width={360} height={360} />
                   ) : <span>Sem prévia</span>}
                 </div>
                 <label className="grow">Texto alternativo

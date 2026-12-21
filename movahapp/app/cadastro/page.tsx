@@ -19,6 +19,7 @@ export default function CadastroPage() {
   const [usernameCheck, setUsernameCheck] = useState<{ username: string; state: UsernameState } | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
   const [birthDate, setBirthDate] = useState("");
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
@@ -72,6 +73,9 @@ export default function CadastroPage() {
     }
     if (password.length < 8) {
       setLoading(false); setError("A senha precisa ter pelo menos 8 caracteres."); return;
+    }
+    if (password !== passwordConfirm) {
+      setLoading(false); setError("A confirmação não bate com a senha. Digite as duas iguais."); return;
     }
     if (!birthDate) {
       setLoading(false); setError("Informe sua data de nascimento. A Movah é somente para maiores de 18 anos."); return;
@@ -145,6 +149,7 @@ export default function CadastroPage() {
       <label>E-mail<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
       <PasswordField label="Senha" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
       <p className="muted small">{PASSWORD_RULE}{password.length > 0 && password.length < 8 ? ` Faltam ${8 - password.length}.` : ""}</p>
+      <PasswordField label="Confirmar senha" required minLength={8} value={passwordConfirm} onChange={(e) => setPasswordConfirm(e.target.value)} autoComplete="new-password" />
       <label>Data de nascimento (privada, não aparece no perfil)
         <input type="date" required value={birthDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setBirthDate(e.target.value)} autoComplete="bday" />
       </label>

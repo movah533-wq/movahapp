@@ -4228,3 +4228,87 @@ button.admin-mobile-stat { cursor: pointer; width: 100%; }
 .story-viewer-name { display: block; color: rgba(255,255,255,.72); font-size: .85rem; overflow-wrap: anywhere; }
 .story-viewer-time { color: rgba(255,255,255,.65); font-size: .82rem; white-space: nowrap; }
 .story-viewers-empty { color: rgba(255,255,255,.8); display: grid; gap: .6rem; justify-items: start; }
+
+/* ===== Lote 4: uso diário e sensação de app ===== */
+.topbar-actions { display: inline-flex; gap: .45rem; align-items: center; }
+.offline-banner {
+  position: sticky; top: calc(var(--mobile-topbar-h, 56px) + 8px); z-index: 60;
+  padding: .7rem 1rem; border-radius: 16px; text-align: center; font-weight: 800;
+  background: rgba(60, 10, 18, .95); color: #ffd7d7;
+  border: 1px solid rgba(255, 107, 107, .45); backdrop-filter: blur(12px);
+}
+.pwa-banner {
+  display: flex; flex-wrap: wrap; gap: .6rem; align-items: center;
+  padding: .8rem 1rem; border-radius: 18px; font-weight: 800;
+  background: rgba(16, 7, 30, .94); color: #f3e8ff;
+  border: 1px solid rgba(216, 180, 254, .35);
+}
+.pwa-install { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; }
+.load-more-row { display: grid; place-items: center; padding: .6rem 0 1rem; }
+.load-more-end { text-align: center; padding: .4rem 0 1rem; }
+.load-older-row { display: grid; place-items: center; padding: .5rem 0; }
+.nav-unread-badge { top: 2px; right: calc(50% - 24px); }
+.notification-item { cursor: pointer; }
+.draft-preview { color: #f0abfc; font-weight: 800; }
+.bubble-status { font-size: .78rem; opacity: .85; margin-top: .25rem; }
+.bubble-retry {
+  display: block; background: none; border: 0; padding: 0; cursor: pointer;
+  color: #fecdd3; font-weight: 900; text-align: left;
+}
+
+/* Carrossel: espaço reservado (não pula), vizinhas pré-carregadas,
+   troca instantânea com gesto, setas e pontinhos. */
+.media-box.carousel {
+  position: relative; overflow: hidden; background: #030105;
+  aspect-ratio: 4 / 5; max-height: 62dvh; width: 100%;
+  touch-action: pan-y; outline-offset: -3px;
+}
+@media (min-width: 761px) {
+  .media-box.carousel { aspect-ratio: 1 / 1; max-height: 78vh; }
+}
+.carousel-slide {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  transition: opacity .16s ease;
+}
+.carousel-slide.active { opacity: 1; pointer-events: auto; }
+.carousel-slide img, .carousel-slide video {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  -webkit-user-drag: none; user-select: none;
+}
+.carousel-unavailable { display: grid; place-items: center; height: 100%; margin: 0; }
+.carousel-dots {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: .65rem; display: flex; gap: .38rem; z-index: 3;
+  padding: .3rem .5rem; border-radius: 999px; background: rgba(0,0,0,.38);
+  backdrop-filter: blur(6px);
+}
+.carousel-dots button {
+  width: 8px; height: 8px; border-radius: 999px; border: 0; padding: 0;
+  background: rgba(255,255,255,.45); cursor: pointer;
+  transition: width .16s ease, background .16s ease;
+}
+.carousel-dots button.active { width: 22px; background: #fff; }
+.carousel-controls { z-index: 3; }
+.product-cover { aspect-ratio: 1 / 1; }
+.product-cover img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Esqueleto simples enquanto o feed abre (sem cascata de telas). */
+.skeleton-list { display: grid; gap: 1rem; }
+.skeleton-post { padding: 1rem; display: grid; gap: .8rem; }
+.skeleton-line, .skeleton-media {
+  border-radius: 14px;
+  background: linear-gradient(100deg, rgba(255,255,255,.06) 40%, rgba(255,255,255,.14) 50%, rgba(255,255,255,.06) 60%);
+  background-size: 200% 100%;
+  animation: skeleton-shine 1.3s ease-in-out infinite;
+}
+.skeleton-line { height: 16px; }
+.skeleton-line.short { width: 42%; }
+.skeleton-media { aspect-ratio: 4 / 5; max-height: 62dvh; }
+@keyframes skeleton-shine {
+  from { background-position: 120% 0; }
+  to { background-position: -80% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .skeleton-media { animation: none; }
+  .carousel-slide, .carousel-dots button { transition: none; }
+}

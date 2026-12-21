@@ -1,10 +1,10 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Avatar } from "@/components/ui";
+import { Avatar, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon } from "@/components/icons";
 import { loadStoryViewers } from "@/lib/data";
-import { getSupabase, timeAgo } from "@/lib/supabase";
+import { getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { lockScroll } from "@/lib/scrollLock";
 import type { Profile, Story } from "@/lib/types";
 
@@ -76,6 +76,9 @@ export default function StoryViewer({
   const [viewersOpen, setViewersOpen] = useState(false);
   const [viewers, setViewers] = useState<Array<{ profile: Profile; viewedAt: string }> | null>(null);
   const [viewersError, setViewersError] = useState("");
+  const [viewersHasMore, setViewersHasMore] = useState(false);
+  const [videoSrc, setVideoSrc] = useState<string | null>(null);
+  const videoRenewedRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pressRef = useRef<{ at: number; x: number } | null>(null);
   const elapsedRef = useRef(0);
@@ -84,6 +87,26 @@ export default function StoryViewer({
   const group = groups[groupIndex];
   const story = group?.stories[Math.min(storyIndex, (group?.stories.length ?? 1) - 1)];
   const isOwn = story?.author_id === me.id;
+  const nextStory = group
+    ? storyIndex < group.stories.length - 1
+      ? group.stories[storyIndex + 1]
+      : groups[groupIndex + 1]?.stories[0]
+    : undefined;
+
+  useEffect(() => {
+    videoRenewedRef.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setVideoSrc(story?.url ?? null);
+  }, [story?.id, story?.url]);
+
+  // Pré-carrega o próximo story para a troca ser instantânea.
+  useEffect(() => {
+    if (!nextStory?.url) return;
+    if (nextStory.media_type === "image") {
+      const img = new Image();
+      img.src = nextStory.url;
+    }
+  }, [nextStory?.id, nextStory?.url, nextStory?.media_type]);
 
   // Reinicia progresso/resposta ao trocar de story (padrão de ajuste no render).
   const [shownStoryId, setShownStoryId] = useState<string | null>(null);
@@ -264,7 +287,9 @@ export default function StoryViewer({
     setViewersOpen(true);
     setViewersError("");
     try {
-      setViewers(await loadStoryViewers(story.id));
+      const page = await loadStoryViewers(story.id);
+      setViewers(page.items);
+      setViewersHasMore(page.hasMore);
     } catch {
       setViewersError("Não foi possível carregar quem viu agora.");
     }
@@ -294,12 +319,19 @@ export default function StoryViewer({
         onPointerCancel={() => { pressRef.current = null; setPaused(false); }}
         onPointerLeave={() => { if (pressRef.current) { pressRef.current = null; setPaused(false); } }}
       >
-        {story.url && story.media_type === "video" ? (
+        {videoSrc && story.media_type === "video" ? (
           <video
             key={story.id}
             ref={videoRef}
             className="story-media"
-            src={story.url}
+            src={videoSrc}
+            onError={() => {
+              if (videoRenewedRef.current) return;
+              videoRenewedRef.current = true;
+              void signedUrl("story-media", story.storage_path, true).then((fresh) => {
+                if (fresh) setVideoSrc(fresh);
+              });
+            }}
             autoPlay
             playsInline
             onLoadedMetadata={(event) => {
@@ -309,8 +341,18 @@ export default function StoryViewer({
             onEnded={goNext}
           />
         ) : story.url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img key={story.id} className="story-media" src={story.url} alt={story.caption || "Story"} draggable={false} />
+          <SignedImage
+            key={story.id}
+            bucket="story-media"
+            path={story.storage_path}
+            url={story.url}
+            alt={story.caption || "Story"}
+            className="story-media"
+            transformWidth={1080}
+            width={1080}
+            height={1920}
+            eager
+          />
         ) : (
           <div className="story-media story-media-empty">Mídia indisponível</div>
         )}
@@ -423,6 +465,21 @@ export default function StoryViewer({
                 </li>
               ))}
             </ul>
+          )}
+          {viewersHasMore && viewers && (
+            <button
+              type="button"
+              className="btn secondary small"
+              onClick={async () => {
+                const page = await loadStoryViewers(story.id, viewers.length).catch(() => null);
+                if (page) {
+                  setViewers((rows) => [...(rows ?? []), ...page.items]);
+                  setViewersHasMore(page.hasMore);
+                }
+              }}
+            >
+              Carregar mais
+            </button>
           )}
         </div>
       )}

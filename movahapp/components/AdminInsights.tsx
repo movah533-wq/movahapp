@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Avatar, Empty, Loading } from "@/components/ui";
 import { hydrateProfiles } from "@/lib/data";
 import { formatDate, formatMoney, getSupabase, timeAgo } from "@/lib/supabase";
+import { friendlyErrorMessage } from "@/lib/auth";
 import type {
   AdminActivityEvent,
   AdminDashboardData,
@@ -25,7 +26,7 @@ export type AdminInsightSection =
   | "audit";
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Algo não saiu como esperado.";
+  return friendlyErrorMessage(err, "Algo não saiu como esperado. Tente de novo.");
 }
 
 function useSessionState<T extends string>(key: string, initial: T): [T, (value: T) => void] {
@@ -188,7 +189,7 @@ export function AdminDashboard({
     } catch (err) {
       const message = errorMessage(err);
       setLoadError(
-        `${message} Se a quarta migration ainda não foi aplicada, o dashboard completo fica indisponível até ela entrar no Supabase. O funil CRM detalhado usa a quinta migration.`,
+        `${message} Se o problema continuar, feche e abra o Admin de novo.`,
       );
       onError(message);
     } finally {
@@ -264,7 +265,7 @@ export function AdminDashboard({
             ? "—"
             : formatMoney(kpis.manual_pix_average_ticket_period_cents)}
           hint={kpis.manual_pix_average_ticket_period_cents === undefined
-            ? "Aplique a quinta migration (CRM desktop)"
+            ? "Indisponível no momento"
             : "Média das confirmações do período"}
         />
         <Kpi label="Denúncias abertas" value={kpis.reports_open} />
@@ -286,9 +287,7 @@ export function AdminDashboard({
         </div>
         {kpis.manual_pix_requests_period_count === undefined ? (
           <div className="notice">
-            Funil detalhado indisponível: aplique a quinta migration
-            (<code>20261221000000_movah_admin_crm_desktop.sql</code>) para liberar
-            solicitações, conversão e ticket médio calculados no banco.
+Funil detalhado indisponível no momento. Os outros números do painel continuam valendo.
           </div>
         ) : (
           <>
@@ -588,7 +587,7 @@ export function AdminUserDirectory({
       setRows(response.rows.map((row) => ({ ...row, avatar_url: byId.get(row.id) ?? null })));
       setTotal(response.total);
     } catch (err) {
-      onError(`${errorMessage(err)} Aplique a quarta migration para liberar o diretório de usuários e a quinta para segmentos comerciais do CRM.`);
+      onError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -773,9 +772,7 @@ export function AdminUserDirectory({
       </div>
       {!crmAvailable && (
         <div className="notice">
-          Segmentos comerciais, total confirmado e ordenação do CRM precisam da
-          quinta migration (<code>20261221000000_movah_admin_crm_desktop.sql</code>).
-          Até lá, esta tela usa o diretório anterior e mostra “—” nos campos novos.
+Alguns campos comerciais estão indisponíveis no momento e aparecem como “—”. O restante da lista continua valendo.
         </div>
       )}
 
@@ -932,7 +929,7 @@ export function AdminUserDirectory({
                     </strong>
                     <div className="muted small">
                       {user.confirmed_pix_count === undefined
-                        ? "Quinta migration pendente"
+                        ? "Indisponível no momento"
                         : `${user.confirmed_pix_count} Pix confirmado(s)`}
                     </div>
                   </td>
@@ -1064,12 +1061,12 @@ export function AdminUserDirectory({
                 <Kpi
                   label="Total Pix confirmado"
                   value={detailRow.confirmed_pix_cents === undefined ? "—" : formatMoney(detailRow.confirmed_pix_cents)}
-                  hint={detailRow.confirmed_pix_count === undefined ? "Quinta migration pendente" : `${detailRow.confirmed_pix_count} confirmação(ões)`}
+                  hint={detailRow.confirmed_pix_count === undefined ? "Indisponível no momento" : `${detailRow.confirmed_pix_count} confirmação(ões)`}
                 />
                 <Kpi
                   label="Aguardando Pix"
                   value={detailRow.pending_pix_count === undefined ? "—" : formatMoney(detailRow.pending_pix_cents ?? 0)}
-                  hint={detailRow.pending_pix_count === undefined ? "Quinta migration pendente" : `${detailRow.pending_pix_count} solicitação(ões)`}
+                  hint={detailRow.pending_pix_count === undefined ? "Indisponível no momento" : `${detailRow.pending_pix_count} solicitação(ões)`}
                 />
                 <Kpi label="Matrículas ativas" value={detailRow.active_enrollments_count ?? "—"} />
                 <Kpi
@@ -1294,7 +1291,7 @@ export function AdminActivityFeed({
       setEvents(response.events);
       setTotal(response.total);
     } catch (err) {
-      onError(`${errorMessage(err)} Aplique a quarta migration para liberar o rastreio completo.`);
+      onError(errorMessage(err));
     } finally {
       setLoading(false);
     }

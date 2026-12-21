@@ -29,10 +29,38 @@ export function getSupabase(): SupabaseClient {
   return client;
 }
 
-export async function signedUrl(bucket: string, path: string | null | undefined): Promise<string | null> {
+/**
+ * URLs assinadas valem 1 hora. Guardamos em memória (nunca em disco nem
+ * no cache do service worker) e renovamos antes de vencer, para a mídia
+ * não quebrar com o app aberto por muito tempo.
+ */
+const SIGNED_URL_TTL_SECONDS = 60 * 60;
+const signedUrlCache = new Map<string, { url: string; issuedAt: number; expiresAt: number }>();
+
+function cacheKey(bucket: string, path: string) {
+  return `${bucket}\n${path}`;
+}
+
+export function signedUrlIssuedAt(bucket: string, path: string | null | undefined): number | null {
   if (!path) return null;
-  const { data, error } = await getSupabase().storage.from(bucket).createSignedUrl(path, 60 * 60);
-  if (error) return null;
+  return signedUrlCache.get(cacheKey(bucket, path))?.issuedAt ?? null;
+}
+
+export async function signedUrl(
+  bucket: string,
+  path: string | null | undefined,
+  forceRenew = false,
+): Promise<string | null> {
+  if (!path) return null;
+  const key = cacheKey(bucket, path);
+  const cached = signedUrlCache.get(key);
+  if (!forceRenew && cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) return cached.url;
+  const { data, error } = await getSupabase().storage
+    .from(bucket)
+    .createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
+  if (error) return cached?.url ?? null;
+  const now = Date.now();
+  signedUrlCache.set(key, { url: data.signedUrl, issuedAt: now, expiresAt: now + SIGNED_URL_TTL_SECONDS * 1000 });
   return data.signedUrl;
 }
 
@@ -43,12 +71,65 @@ export async function signedUrls(
   const unique = [...new Set(paths.filter((p): p is string => Boolean(p)))];
   const result = new Map<string, string>();
   if (!unique.length) return result;
-  const { data, error } = await getSupabase().storage.from(bucket).createSignedUrls(unique, 60 * 60);
-  if (error || !data) return result;
+  const missing: string[] = [];
+  for (const path of unique) {
+    const cached = signedUrlCache.get(cacheKey(bucket, path));
+    if (cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) result.set(path, cached.url);
+    else missing.push(path);
+  }
+  if (!missing.length) return result;
+  const { data, error } = await getSupabase().storage
+    .from(bucket)
+    .createSignedUrls(missing, SIGNED_URL_TTL_SECONDS);
+  if (error || !data) {
+    // Sem rede: devolve o que ainda estiver em memória, mesmo vencendo.
+    for (const path of missing) {
+      const cached = signedUrlCache.get(cacheKey(bucket, path));
+      if (cached) result.set(path, cached.url);
+    }
+    return result;
+  }
+  const now = Date.now();
   for (const item of data) {
-    if (item.path && item.signedUrl) result.set(item.path, item.signedUrl);
+    if (item.path && item.signedUrl) {
+      signedUrlCache.set(cacheKey(bucket, item.path), {
+        url: item.signedUrl,
+        issuedAt: now,
+        expiresAt: now + SIGNED_URL_TTL_SECONDS * 1000,
+      });
+      result.set(item.path, item.signedUrl);
+    }
   }
   return result;
+}
+
+const TRANSFORM_OFF_KEY = "movah-img-transform-off";
+
+/**
+ * Versão menor da foto para a tela (transformação de imagem do Storage).
+ * Se o plano não tiver transformação, o carregamento falha uma vez, o
+ * componente volta para a foto original e marcamos aqui para não tentar
+ * de novo neste aparelho — nunca fica imagem quebrada por causa disso.
+ */
+export function displayImageUrl(url: string | null | undefined, width = 1080): string | null {
+  if (!url) return null;
+  if (!url.includes("/storage/v1/object/sign/")) return url;
+  try {
+    if (window.localStorage.getItem(TRANSFORM_OFF_KEY) === "1") return url;
+  } catch {
+    return url;
+  }
+  const rendered = url.replace("/storage/v1/object/sign/", "/storage/v1/render/image/sign/");
+  const separator = rendered.includes("?") ? "&" : "?";
+  return `${rendered}${separator}width=${width}&quality=75&resize=contain`;
+}
+
+export function markImageTransformUnavailable() {
+  try {
+    window.localStorage.setItem(TRANSFORM_OFF_KEY, "1");
+  } catch {
+    // Sem armazenamento local: o fallback por imagem continua valendo.
+  }
 }
 
 export function safeFileName(name: string): string {

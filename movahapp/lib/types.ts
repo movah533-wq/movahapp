@@ -128,6 +128,11 @@ export interface MessageRow {
   created_at: string;
   sender?: Profile;
   media_url?: string | null;
+  /** Id gerado no aparelho: tentar de novo não duplica a mensagem. */
+  client_id?: string | null;
+  /** Só no aparelho: enviando agora (otimista) ou falhou e pode reenviar. */
+  pending?: boolean;
+  failed?: boolean;
 }
 
 export interface EvolutionEntry {

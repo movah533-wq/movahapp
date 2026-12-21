@@ -111,3 +111,57 @@ export function authErrorMessage(err: unknown, fallback = "Não foi possível co
 
 /** Regra de senha visível, igual à conferência do cadastro. */
 export const PASSWORD_RULE = "Pelo menos 8 caracteres.";
+
+/**
+ * Erro comum de uso diário em pt-BR simples, com o próximo passo.
+ * Cobre rede/offline, permissão (RLS), duplicidade, arquivo grande e
+ * registro sumido. Desconhecido cai na mensagem genérica em português.
+ */
+export function friendlyErrorMessage(
+  err: unknown,
+  fallback = "Algo não saiu como esperado. Tente de novo em instantes.",
+): string {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return "Você está sem internet agora. O que você escreveu continua aqui — reconecte e tente de novo.";
+  }
+  const like = (err ?? {}) as AuthErrorLike & { details?: string; hint?: string };
+  const raw = String(like.message ?? (err instanceof Error ? err.message : "") ?? "");
+  const text = `${like.code ?? ""} ${raw} ${like.details ?? ""}`.toLowerCase();
+  if (/aborterror|the user aborted|operation was aborted/.test(text)) {
+    return "Ação cancelada. Nada foi enviado.";
+  }
+  if (/failed to fetch|networkerror|network request failed|load failed|timeout|timed out|econnreset|fetch failed/.test(text)) {
+    return "A conexão falhou no meio do caminho. Confira sua internet e tente de novo — nada do que você escreveu foi perdido.";
+  }
+  if (/row-level security|permission denied|not authorized|insufficient_privilege|42501/.test(text)) {
+    return "Você não tem permissão para fazer isso nesta conta.";
+  }
+  if (/duplicate key|unique constraint|already exists|23505/.test(text)) {
+    return "Isso já existe. Atualize a tela para ver o estado mais recente.";
+  }
+  if (/foreign key|23503/.test(text)) {
+    return "Esse conteúdo não está mais disponível. Atualize a tela e tente de novo.";
+  }
+  if (/check constraint|23514|violates check/.test(text)) {
+    return "Algum campo está fora do formato aceito. Confira o que você preencheu e tente de novo.";
+  }
+  if (/payload too large|entity too large|file size|maximum allowed size|413/.test(text)) {
+    return "O arquivo é grande demais para enviar. Escolha um menor e tente de novo.";
+  }
+  if (/invalid input syntax for type uuid|22p02/.test(text)) {
+    return "Esse link ou conteúdo não é válido. Volte e tente de novo.";
+  }
+  if (/object not found|bucket not found|not found/.test(text)) {
+    return "Não encontramos esse conteúdo. Ele pode ter sido excluído.";
+  }
+  if (/jwt expired|session.*expired|refresh token|invalid jwt|pgrst301/.test(text)) {
+    return "Sua sessão expirou. Entre de novo para continuar.";
+  }
+  if (/rate limit|too many requests|429/.test(text) || like.status === 429) {
+    return "Muitas tentativas em pouco tempo. Espere um pouco e tente de novo.";
+  }
+  // Erros de autenticação e mensagens já em português do nosso banco.
+  const authMessage = authErrorMessage(err, "");
+  if (authMessage) return authMessage;
+  return fallback;
+}

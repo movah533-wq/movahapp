@@ -545,6 +545,51 @@ Migration `20261228000000_movah_chegada_descoberta.sql` (também em
   listas de seguidores/seguindo clicáveis respeitando perfil privado
   e bloqueio, e **Quem viu** o story visível para o autor.
 
+### Uso diário e sensação de app (Lote 4 — 2026-12-20)
+
+Migration `20261229000000_movah_uso_diario.sql` (também em
+`~/workspace/movah-uso-diario.sql` para projeto já existente):
+
+- Conversa longa correta: abre nas mensagens mais recentes e carrega as
+  antigas ao rolar para cima; lista de conversas com última mensagem e
+  não lidas calculadas no banco, sem teto global. Rascunho de texto e
+  anexo por conversa. Envio otimista idempotente (`messages.client_id`):
+  sem rede, a mensagem fica marcada para reenviar e sai sozinha quando a
+  conexão volta, sem duplicar.
+- Badge de mensagens não lidas no topo, no menu e na barra inferior.
+  Notificação leva ao destino (publicação/comentário, conversa, perfil,
+  story, programa, produto ou compras) e avisa que, depois de lida, some
+  em 30 minutos. Compartilhar cancelado não conta nem gera erro.
+- Feed/explorar/vídeos/perfil/salvos/busca paginados por cursor com
+  “carregar mais”, sem teto silencioso; interação atualiza só o post;
+  contagens agregadas no banco (`post_engagement_counts`,
+  `trending_hashtags`, `conversation_summaries`).
+- Carrossel rápido: foto anterior/seguinte pré-carregadas, já vistas em
+  cache, versão menor para a tela com volta automática para a original,
+  gesto/setas/pontinhos e espaço reservado para não pular. Mídia renova a
+  URL assinada ao voltar para o app ou se falhar; imagens preguiçosas com
+  dimensões.
+- Erros comuns em pt-BR com tentar de novo, aviso offline preservando
+  texto/rascunho. Botão voltar do Android navega entre telas internas
+  (e fecha a conversa aberta); atualizar mantém a tela.
+- Senha com confirmação em cadastro/troca/redefinição; troca pede a senha
+  atual, redefinição não nasce travada e ambas encerram as outras
+  sessões. Quem entra com Google só cria senha com aviso e confirmação
+  conscientes.
+- PWA: service worker (`public/sw.js`) cacheia só a casca pública e
+  arquivos estáticos — nunca dado privado, API ou URL assinada —, convite
+  de instalação depois do login com instrução do iPhone e aviso de versão
+  nova sem prender na antiga.
+- Push: base pronta (tabela `push_subscriptions` com RLS do dono,
+  consentimento em Configurações e tratamento no service worker), mas o
+  envio só ativa com as chaves VAPID do dono: `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
+  no ambiente e a chave privada guardada só no servidor de envio (nunca no
+  repositório nem no chat). Sem isso, a tela diz honestamente que ainda
+  não está ativo.
+- Admin carrega por seção, badge de Pix aguardando/denúncias abertas
+  (`admin_pending_counts`), aviso de lista parcial com “carregar mais” e
+  textos em pt-BR sem jargão técnico.
+
 ## Testes executados nesta entrega
 
 Sem credenciais do Supabase, foram executados:
