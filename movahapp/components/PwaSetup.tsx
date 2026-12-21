@@ -30,6 +30,22 @@ function isIos(): boolean {
   return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
 }
 
+function isDesktopLike(): boolean {
+  return window.matchMedia("(min-width: 901px) and (pointer: fine)").matches;
+}
+
+function useDesktopLike(): boolean {
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 901px) and (pointer: fine)");
+    const update = () => setDesktop(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return desktop;
+}
+
 /**
  * Registra o service worker (cache só da casca pública), avisa quando há
  * versão nova sem prender a pessoa na antiga e convida a instalar o app
@@ -282,14 +298,66 @@ function usePushState(meId: string) {
     }
   }
 
-  return { state, busy, enable, disable };
+  async function sendTest(): Promise<{ ok: boolean; message: string }> {
+    setBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (!subscription || Notification.permission !== "granted") {
+        setState(Notification.permission === "denied" ? "denied" : "off");
+        return { ok: false, message: "Ative os avisos neste aparelho antes de enviar o teste." };
+      }
+      // Garante que o servidor conhece exatamente a assinatura deste
+      // navegador/aparelho; o teste nunca vai para os outros aparelhos.
+      await saveSubscription(meId, subscription);
+      const { data, error } = await getSupabase().functions.invoke("movah-push", {
+        body: { type: "push_test", endpoint: subscription.endpoint },
+      });
+      if (error) {
+        let message = "Não foi possível enviar o aviso de teste agora. Tente de novo.";
+        const context = (error as { context?: Response }).context;
+        if (context) {
+          const detail = (await context.clone().json().catch(() => null)) as { error?: string } | null;
+          if (detail?.error === "cooldown") {
+            message = "O teste acabou de ser enviado. Espere alguns segundos para testar de novo.";
+          } else if (detail?.error === "subscription_not_found") {
+            message = "Este aparelho não está registrado. Desative e ative os avisos de novo.";
+          }
+        }
+        return { ok: false, message };
+      }
+      const result = data as { ok?: boolean; sent?: number } | null;
+      if (!result?.ok || result.sent !== 1) {
+        return { ok: false, message: "O servidor não confirmou o envio do teste. Tente de novo." };
+      }
+      return {
+        ok: true,
+        message: isDesktopLike()
+          ? "Teste enviado. O card da Movah deve subir na tela do computador e tocar o som do sistema."
+          : "Teste enviado. O aviso da Movah deve aparecer neste aparelho e tocar o som do sistema.",
+      };
+    } catch {
+      return { ok: false, message: "Não foi possível enviar o aviso de teste agora. Tente de novo." };
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { state, busy, enable, disable, sendTest };
 }
 
-const PUSH_EXPLAINER =
+const PUSH_EXPLAINER_MOBILE =
   "Com os avisos ativados, o celular toca e mostra a notificação mesmo com a Movah " +
   "fechada ou a tela bloqueada — mensagem, curtida, comentário, seguidor e avisos " +
   "de venda pra quem é admin. O som e o volume são os do próprio aparelho: a Movah " +
   "não controla o volume do toque.";
+
+const PUSH_EXPLAINER_DESKTOP =
+  "No computador, permita as notificações uma vez: quando chegar mensagem, sobe um " +
+  "card da Movah na tela e toca o som do sistema, mesmo com a aba da Movah fechada, " +
+  "enquanto o Chrome ou o Edge estiver aberto. Instalar a Movah como aplicativo no " +
+  "computador deixa a experiência ainda melhor. Com o navegador totalmente fechado, " +
+  "o aviso depende do navegador e do sistema, então pode só aparecer quando ele abrir de novo.";
 
 /**
  * Avisos no aparelho (push), em Configurações. Ativar pede a permissão do
@@ -305,7 +373,9 @@ export function PushSetup({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const { state, busy, enable, disable } = usePushState(meId);
+  const { state, busy, enable, disable, sendTest } = usePushState(meId);
+  const desktop = useDesktopLike();
+  const explainer = desktop ? PUSH_EXPLAINER_DESKTOP : PUSH_EXPLAINER_MOBILE;
 
   if (state === "ios-install") {
     return (
@@ -313,23 +383,26 @@ export function PushSetup({
         <strong>Avisos no aparelho:</strong> no iPhone, eles só funcionam com a Movah na
         tela de início. Toque em <strong>Compartilhar</strong> no Safari, depois em{" "}
         <strong>“Adicionar à Tela de Início”</strong>, abra a Movah pelo ícone e volte aqui
-        para ativar. {PUSH_EXPLAINER}
+        para ativar. {explainer}
       </div>
     );
   }
   if (state === "unsupported") {
     return (
       <div className="notice">
-        Este navegador não suporta avisos no aparelho. No Android, abra a Movah no Chrome
-        (de preferência instalada na tela inicial); no iPhone, instale na tela de início.
+        Este navegador não suporta avisos no aparelho. No computador, abra a Movah no
+        Chrome ou no Edge atualizado; no Android, use o Chrome (de preferência instalada
+        na tela inicial); no iPhone, instale na tela de início.
       </div>
     );
   }
   if (state === "denied") {
     return (
       <div className="notice">
-        Os avisos estão bloqueados nas configurações do aparelho/navegador. Libere as
-        notificações da Movah por lá e volte aqui para ativar.
+        Os avisos estão bloqueados nas configurações do aparelho/navegador.{" "}
+        {desktop
+          ? "No Chrome ou no Edge, clique no cadeado ao lado do endereço da Movah, permita as notificações e volte aqui para ativar."
+          : "Libere as notificações da Movah por lá e volte aqui para ativar."}
       </div>
     );
   }
@@ -359,7 +432,9 @@ export function PushSetup({
             disabled={busy || state === "checking"}
             onClick={() => void enable().then((ok) =>
               ok
-                ? onNotice("Avisos ativados: o celular toca mesmo com a tela bloqueada.")
+                ? onNotice(desktop
+                    ? "Avisos ativados neste computador. Envie um teste para ver o card subir."
+                    : "Avisos ativados: o celular toca mesmo com a tela bloqueada.")
                 : onError("Sem a sua permissão, os avisos não são ativados."),
             )}
           >
@@ -367,14 +442,45 @@ export function PushSetup({
           </button>
         )}
       </div>
-      <p className="muted small" style={{ marginBottom: 0 }}>{PUSH_EXPLAINER}</p>
+      <p className="muted small" style={{ marginBottom: 0 }}>{explainer}</p>
+      {state === "on" && (
+        <div className="row" style={{ flexWrap: "wrap", marginTop: "0.75rem" }}>
+          <button
+            type="button"
+            className="btn secondary small"
+            disabled={busy}
+            onClick={() => void sendTest().then((result) =>
+              result.ok ? onNotice(result.message) : onError(result.message),
+            )}
+          >
+            {busy ? "Enviando teste..." : "Enviar aviso de teste neste aparelho"}
+          </button>
+          <span className="muted small">
+            {desktop
+              ? "Depois de clicar, você pode minimizar ou fechar a aba: o card deve subir na tela."
+              : "O teste chega só neste aparelho e não entra na aba de notificações."}
+          </span>
+        </div>
+      )}
       {state === "on" && (
         <p className="muted small" style={{ marginBottom: 0 }}>
-          O aviso chega mas <strong>não faz som</strong>? Confira no celular: abra as
-          configurações de notificações do Chrome/Movah e deixe o <strong>som ligado</strong>{" "}
-          (categoria de notificações em “Alertas”/com som), desligue o{" "}
-          <strong>Não Perturbe</strong> e suba o <strong>volume de notificações</strong>.
-          Quem toca é o aparelho — a Movah não controla esse volume.
+          O aviso chega mas <strong>não faz som</strong>?{" "}
+          {desktop ? (
+            <>
+              Confira se o Chrome/Edge e a Movah estão permitidos nas notificações do
+              Windows/macOS, se o <strong>Não Perturbe/Foco</strong> está desligado e se o
+              volume do computador está audível. Quem toca é o sistema — a Movah não
+              controla esse volume.
+            </>
+          ) : (
+            <>
+              Confira no celular: abra as configurações de notificações do Chrome/Movah e
+              deixe o <strong>som ligado</strong> (categoria de notificações em
+              “Alertas”/com som), desligue o <strong>Não Perturbe</strong> e suba o{" "}
+              <strong>volume de notificações</strong>. Quem toca é o aparelho — a Movah
+              não controla esse volume.
+            </>
+          )}
         </p>
       )}
     </div>
@@ -396,6 +502,7 @@ export function PushInvite({
   onError: (message: string) => void;
 }) {
   const { state, busy, enable } = usePushState(meId);
+  const desktop = useDesktopLike();
   const [dismissed, setDismissed] = useState(() => {
     try {
       const dismissedAt = Number(window.localStorage.getItem(PUSH_INVITE_DISMISSED_KEY) ?? 0);
@@ -420,7 +527,7 @@ export function PushInvite({
 
   return (
     <section className="card panel" aria-label="Ativar avisos no aparelho">
-      <strong>Receba avisos mesmo com o celular bloqueado</strong>
+      <strong>{desktop ? "Receba um card na tela quando chegar mensagem" : "Receba avisos mesmo com o celular bloqueado"}</strong>
       {state === "ios-install" ? (
         <p className="muted small">
           No iPhone, primeiro adicione a Movah à tela de início (Compartilhar →
@@ -429,8 +536,9 @@ export function PushInvite({
         </p>
       ) : (
         <p className="muted small">
-          Mensagem, curtida e venda nova tocam no aparelho mesmo com a Movah fechada.
-          O som e o volume são os do próprio celular.
+          {desktop
+            ? "Mensagem, curtida e venda nova sobem como card no computador e tocam o som do sistema, mesmo com a aba fechada enquanto o navegador estiver aberto."
+            : "Mensagem, curtida e venda nova tocam no aparelho mesmo com a Movah fechada. O som e o volume são os do próprio celular."}
         </p>
       )}
       <div className="row" style={{ flexWrap: "wrap" }}>
@@ -441,7 +549,9 @@ export function PushInvite({
             disabled={busy}
             onClick={() => void enable().then((ok) =>
               ok
-                ? onNotice("Avisos ativados: o celular toca mesmo com a tela bloqueada.")
+                ? onNotice(desktop
+                    ? "Avisos ativados neste computador. Em Configurações você pode enviar um teste."
+                    : "Avisos ativados: o celular toca mesmo com a tela bloqueada.")
                 : onError("Sem a sua permissão, os avisos não são ativados."),
             )}
           >

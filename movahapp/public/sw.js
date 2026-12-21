@@ -3,7 +3,7 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v3";
+const VERSION = "movah-shell-v5";
 const SHELL = ["/", "/login", "/manifest.webmanifest", "/movah-icon-192.png", "/movah-icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -123,7 +123,10 @@ self.addEventListener("push", (event) => {
         return self.registration.showNotification(title, {
           body,
           icon: "/movah-icon-192.png",
-          badge: "/movah-icon-192.png",
+          // Badge é a silhueta monocromática transparente: no Android ela
+          // vira o símbolozinho da barra de status. O ícone colorido com
+          // fundo opaco viraria um quadrado branco ali.
+          badge: "/movah-badge.png",
           // Agrupa por conversa/assunto: dez mensagens viram um aviso só,
           // que toca de novo a cada mensagem nova (renotify).
           tag,
@@ -141,14 +144,24 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || "/";
+  const rawUrl = (event.notification.data && event.notification.data.url) || "/";
+  const url = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
-          client.navigate(url);
-          return client.focus();
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
+      const sameOrigin = clients.filter(
+        (client) => new URL(client.url).origin === self.location.origin && "focus" in client,
+      );
+      // Reaproveita a janela/aba já aberta (inclusive o app instalado no
+      // computador): navega direto pra conversa e só então foca nela.
+      const client =
+        sameOrigin.find((candidate) => new URL(candidate.url).pathname === "/") || sameOrigin[0];
+      if (client) {
+        try {
+          await client.navigate(url);
+        } catch {
+          // Se a navegação falhar, focar a janela existente ainda ajuda.
         }
+        return client.focus();
       }
       return self.clients.openWindow(url);
     }),

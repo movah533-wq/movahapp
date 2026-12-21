@@ -22,6 +22,10 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/movah-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/movah-icon.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/movah-icon.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      // Silhueta branca transparente: o sistema pinta por cima dela no
+      // ícone pequeno da notificação e em ícones temáticos.
+      { src: "/movah-badge.svg", sizes: "any", type: "image/svg+xml", purpose: "monochrome" },
+      { src: "/movah-badge.png", sizes: "192x192", type: "image/png", purpose: "monochrome" },
     ],
   };
 }
