@@ -5995,7 +5995,7 @@ function MessagesView({
         )}
 
         <div className="conversation-items">
-          {loadingList && conversations.length === 0 && <p className="muted messages-state movah-loading-inline"><MovahLoader small /> Carregando conversas...</p>}
+          {loadingList && conversations.length === 0 && <p className="muted messages-state movah-loading-inline" role="status" aria-label="Carregando conversas"><MovahLoader small /></p>}
           {!loadingList && conversations.length === 0 && !search.trim() && (
             <div className="messages-empty">
               <strong>Nenhuma conversa ainda</strong>
@@ -6183,7 +6183,7 @@ function MessagesView({
               <p>Escolha uma conversa ao lado ou abra o perfil de alguém para começar.</p>
             </div>
           )}
-          {selected && loadingChat && messages.length === 0 && <p className="muted messages-state movah-loading-inline"><MovahLoader small /> Carregando mensagens...</p>}
+          {selected && loadingChat && messages.length === 0 && <p className="muted messages-state movah-loading-inline" role="status" aria-label="Carregando mensagens"><MovahLoader small /></p>}
           {selected && messagesHasMore && (
             <div className="load-older-row">
               <button type="button" className="btn secondary small" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>

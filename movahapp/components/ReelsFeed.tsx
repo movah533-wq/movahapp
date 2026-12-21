@@ -5,7 +5,7 @@ import { getProfiles } from "@/lib/data";
 import { friendlyErrorMessage } from "@/lib/auth";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type CommentRow, type Post, type Profile } from "@/lib/types";
-import { Avatar, Empty, Loading } from "@/components/ui";
+import { Avatar, Empty, Loading, MovahLoader } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 
 interface Props {
@@ -594,7 +594,7 @@ function ReelItem({
             </button>
           </header>
           <div className="reel-comments-list">
-            {busy && comments.length === 0 && <p className="muted">Carregando comentários...</p>}
+            {busy && comments.length === 0 && <p className="muted" role="status" aria-label="Carregando comentários"><MovahLoader small /></p>}
             {!busy && comments.length === 0 && <p className="muted">Ainda não há comentários. Seja a primeira pessoa a comentar.</p>}
             {comments.map((comment) => (
               <div className="comment" key={comment.id}>

@@ -5633,10 +5633,9 @@ button.health-tool-card:active { transform: scale(.99); }
   min-height: min(56dvh, 520px); width: 100%;
   opacity: 0; animation: movah-loading-in .3s ease .35s forwards;
 }
-.movah-loading .movah-loader-mark { width: min(34vw, 168px); height: min(34vw, 168px); }
+.movah-loading .movah-loader-mark { width: min(52vw, 240px); height: min(52vw, 240px); }
 .movah-loading .movah-loader-mark svg { width: 100%; height: 100%; }
 @keyframes movah-loading-in { to { opacity: 1; } }
-.movah-loading-text { color: var(--muted); font-weight: 700; }
 .movah-loading-inline { display: flex; align-items: center; gap: .55rem; }
 .movah-loader { display: inline-flex; align-items: center; gap: .45rem; }
 .movah-loader-mark {

@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Avatar, SignedImage } from "@/components/ui";
+import { Avatar, MovahLoader, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon } from "@/components/icons";
 import { loadStoryViewers } from "@/lib/data";
 import { getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
@@ -446,7 +446,7 @@ export default function StoryViewer({
               <button type="button" className="btn secondary small" onClick={() => void openViewers()}>Tentar de novo</button>
             </div>
           ) : viewers === null ? (
-            <p className="story-viewers-empty">Carregando...</p>
+            <p className="story-viewers-empty" role="status" aria-label="Carregando"><MovahLoader small /></p>
           ) : viewers.length === 0 ? (
             <p className="story-viewers-empty">Ninguém viu este story ainda.</p>
           ) : (

@@ -1,7 +1,7 @@
 "use client";
 
 import { Icon, type IconName } from "@/components/icons";
-import { Empty, Loading } from "@/components/ui";
+import { Empty, Loading, MovahLoader } from "@/components/ui";
 import { loadEvolution } from "@/lib/data";
 import { friendlyErrorMessage } from "@/lib/auth";
 import {
@@ -1325,7 +1325,7 @@ export function HealthSettingsSection({
     <section className="card panel">
       <h2><Icon name="activity" size={20} /> Minha saúde</h2>
       {status === null ? (
-        <p className="muted">Carregando...</p>
+        <p className="muted" role="status" aria-label="Carregando"><MovahLoader small /></p>
       ) : status.state === "active" ? (
         <>
           <p className="muted">

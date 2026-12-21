@@ -39,6 +39,7 @@ const CRITICAL_CSS = `
 #movah-refresh-loading .movah-refresh-mark svg{width:100%;height:100%;display:block;overflow:visible;filter:drop-shadow(0 0 26px rgba(236,0,140,.55))}
 #movah-refresh-loading .movah-loader-runner{animation:movah-loader-run 1.15s linear infinite}
 @keyframes movah-loader-run{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}
+html.movah-refreshing .movah-loading,html.movah-opening .movah-loading{visibility:hidden!important}
 @media (prefers-reduced-motion:reduce){#movah-splash{animation:movah-splash-out .3s ease 1.6s forwards}#movah-splash .splash-mark,#movah-splash .splash-word{animation:none}#movah-refresh-loading .movah-loader-runner{animation:none}}
 `;
 
@@ -293,6 +294,7 @@ export default function SplashIntro() {
   if (isRefresh) {
     hide(splash);
     try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
+    document.documentElement.classList.add("movah-refreshing");
     show(refresh);
     var startedAt = Date.now();
     var pageLoaded = document.readyState === "complete";
@@ -302,7 +304,10 @@ export default function SplashIntro() {
       if ((elapsed >= 2000 && pageLoaded) || elapsed >= 6000) {
         window.clearInterval(check);
         refresh.classList.add("movah-done");
-        window.setTimeout(function () { refresh.remove(); }, 320);
+        window.setTimeout(function () {
+          refresh.remove();
+          document.documentElement.classList.remove("movah-refreshing");
+        }, 320);
       }
     }, 100);
     return;
@@ -310,6 +315,7 @@ export default function SplashIntro() {
   refresh.remove();
   if (!isOpening) { splash.remove(); return; }
   try { window.sessionStorage.setItem("movah-splash-seen", "1"); } catch (e) {}
+  document.documentElement.classList.add("movah-opening");
   show(splash);
   // Tenta o som já na abertura; se o aparelho bloquear, fica pendente
   // pro primeiro toque (unlockAudio) em vez de se perder.
@@ -327,7 +333,10 @@ export default function SplashIntro() {
     if (gone) return;
     gone = true;
     splash.classList.add("movah-done");
-    window.setTimeout(function () { splash.remove(); }, 320);
+    window.setTimeout(function () {
+      splash.remove();
+      document.documentElement.classList.remove("movah-opening");
+    }, 320);
   }
   splash.addEventListener("pointerdown", dismiss);
   window.setTimeout(dismiss, 3350);

@@ -243,11 +243,12 @@ export function MovahLoader({ small = false }: { small?: boolean }) {
   );
 }
 
-export function Loading({ text = "Carregando..." }: { text?: string }) {
+export function Loading({ text = "Carregando" }: { text?: string }) {
+  // Só o M com o brilho na moldura, sem texto visível. O texto fica
+  // só no aria-label, pra leitor de tela.
   return (
     <section className="movah-loading" role="status" aria-label={text}>
       <MovahLoader />
-      <span className="movah-loading-text">{text}</span>
     </section>
   );
 }
