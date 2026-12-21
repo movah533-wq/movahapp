@@ -75,7 +75,7 @@ async function loadDestinations(): Promise<DestinationOption[]> {
   const [challenges, programs, products] = await Promise.all([
     loadChallenges().catch(() => []),
     supabase.from("training_programs").select("id,title,status").order("created_at", { ascending: false }),
-    supabase.from("products").select("id,name,status").order("created_at", { ascending: false }),
+    supabase.from("products").select("id,name,status,is_example").eq("is_example", false).order("created_at", { ascending: false }),
   ]);
   return [
     ...challenges.map((row) => ({ type: "challenge" as const, id: row.id, title: `Desafio: ${row.title}` })),

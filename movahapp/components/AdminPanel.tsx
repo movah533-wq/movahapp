@@ -4065,6 +4065,7 @@ function AdminProducts({
         audience_age_max: product.audience_age_max ?? null,
         related_type: product.related_type ?? null,
         related_id: product.related_id ?? null,
+        is_example: false,
         status: "draft",
         slug: `${slugify(product.name) || "produto"}-${crypto.randomUUID().slice(0, 6)}`,
         created_by: me.id,
@@ -4073,6 +4074,7 @@ function AdminProducts({
       const copiedImages: NonNullable<Product["images"]> = [];
       const sortedImages = [...(product.images ?? [])].sort((a, b) => a.position - b.position);
       for (const [index, item] of sortedImages.entries()) {
+        if (item.storage_path.startsWith("examples/")) continue;
         const fileName = item.storage_path.split("/").pop() || `foto-${index + 1}.jpg`;
         const copiedPath = `${data.id}/${index + 1}-${fileName}`;
         const { error: copyError } = await supabase.storage.from("product-media").copy(item.storage_path, copiedPath);
@@ -4119,12 +4121,31 @@ function AdminProducts({
     setBusy(true);
     try {
       const supabase = getSupabase();
-      const paths = product.images?.map((item) => item.storage_path) ?? [];
+      const paths = product.images?.map((item) => item.storage_path).filter((path) => !path.startsWith("examples/")) ?? [];
       const { error } = await supabase.from("products").delete().eq("id", product.id);
       if (error) throw error;
       if (paths.length) await supabase.storage.from("product-media").remove(paths);
       await logAdminAction(me.id, "delete_product", "product", product.id, { name: product.name });
       onNotice("Produto excluído.");
+      await reload();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAllExamples() {
+    const count = products.filter((product) => product.is_example).length;
+    if (!count) return;
+    if (!window.confirm(`Apagar todos os ${count} produtos de exemplo da loja? Produtos de verdade não são tocados.`)) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("delete_example_products");
+      if (error) throw error;
+      await logAdminAction(me.id, "delete_example_products", "product", me.id, { deleted: Number(data) || count });
+      onNotice(`${Number(data) || count} produto(s) de exemplo apagado(s). A loja ficou só com produtos de verdade.`);
+      startEdit(undefined);
       await reload();
     } catch (err) {
       onError(errorMessage(err));
@@ -4251,6 +4272,11 @@ function AdminProducts({
           <div className="grow">
             <p className="muted small">Rascunho só você vê; à venda aparece na loja para todo mundo.</p>
           </div>
+          {products.some((product) => product.is_example) && (
+            <button type="button" className="btn danger" disabled={busy} onClick={() => void deleteAllExamples()}>
+              Apagar produtos de exemplo ({products.filter((product) => product.is_example).length})
+            </button>
+          )}
           <button type="button" className="btn" disabled={busy} onClick={startNewProduct}>+ Novo produto</button>
         </div>
       </section>
@@ -4273,7 +4299,7 @@ function AdminProducts({
                     : (() => {
                         const first = [...(editing?.images ?? [])].sort((a, b) => a.position - b.position)[0];
                         return first?.url
-                          ? <SignedImage bucket="product-media" path={first.storage_path} url={first.url} alt={form.name || "Foto atual"} transformWidth={540} width={540} height={540} />
+                          ? <SignedImage bucket={editing?.is_example ? undefined : "product-media"} path={editing?.is_example ? undefined : first.storage_path} url={first.url} alt={form.name || "Foto atual"} transformWidth={540} width={540} height={540} />
                           : <span className="muted small">Foto já cadastrada</span>;
                       })()}
                 </div>
@@ -4333,7 +4359,7 @@ function AdminProducts({
                     : (() => {
                         const first = [...(editing?.images ?? [])].sort((a, b) => a.position - b.position)[0];
                         return first?.url
-                          ? <SignedImage bucket="product-media" path={first.storage_path} url={first.url} alt="" transformWidth={540} width={540} height={540} />
+                          ? <SignedImage bucket={editing?.is_example ? undefined : "product-media"} path={editing?.is_example ? undefined : first.storage_path} url={first.url} alt="" transformWidth={540} width={540} height={540} />
                           : <span className="muted small">Sem foto ainda</span>;
                       })()}
                 </div>
@@ -4372,12 +4398,13 @@ function AdminProducts({
           <article className="card list-item" key={product.id}>
             <div className="admin-thumb small-thumb admin-ux-list-thumb">
               {firstImage?.url
-                ? <SignedImage bucket="product-media" path={firstImage.storage_path} url={firstImage.url} alt={product.name} transformWidth={360} width={360} height={360} />
+                ? <SignedImage bucket={product.is_example ? undefined : "product-media"} path={product.is_example ? undefined : firstImage.storage_path} url={firstImage.url} alt={product.name} transformWidth={360} width={360} height={360} />
                 : <span className="muted small">Sem foto</span>}
             </div>
             <div className="grow">
               <strong>{product.name}</strong>
               <div className="muted small">
+                {product.is_example && <span className="badge">Exemplo — não está à venda</span>}{" "}
                 <AdminUxStatusBadge status={product.status} />{" "}
                 {formatMoney(product.price_cents, product.currency)} · estoque {product.stock_quantity}
                 {product.category?.name ? ` · ${product.category.name}` : " · Sem categoria"}
@@ -4445,7 +4472,7 @@ function AdminProducts({
               <div className="list-item" key={item.id}>
                 <div className="admin-thumb small-thumb">
                   {item.url ? (
-<SignedImage bucket="product-media" path={item.storage_path} url={item.url} alt={item.alt_text || imageProduct.name} transformWidth={360} width={360} height={360} />
+<SignedImage bucket={imageProduct.is_example ? undefined : "product-media"} path={imageProduct.is_example ? undefined : item.storage_path} url={item.url} alt={item.alt_text || imageProduct.name} transformWidth={360} width={360} height={360} />
                   ) : <span>Sem prévia</span>}
                 </div>
                 <label className="grow">Texto alternativo

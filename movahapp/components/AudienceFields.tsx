@@ -110,7 +110,7 @@ export function useRelatedOptions(
     void Promise.all([
       supabase.from("challenges").select("id,title,status").order("created_at", { ascending: false }),
       supabase.from("training_programs").select("id,title,status").order("created_at", { ascending: false }),
-      supabase.from("products").select("id,name,status").order("created_at", { ascending: false }),
+      supabase.from("products").select("id,name,status,is_example").eq("is_example", false).order("created_at", { ascending: false }),
     ]).then(([challenges, programs, products]) => {
       if (cancelled) return;
       const statusLabel = (status: string) =>

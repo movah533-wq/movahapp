@@ -1262,7 +1262,7 @@ export async function loadPrograms(meId: string): Promise<TrainingProgram[]> {
 
 export async function loadProducts(): Promise<Product[]> {
   const supabase = getSupabase();
-  const [{ data, error }, { data: categories }, { data: images }, { data: variants }, availability] = await Promise.all([
+  const [{ data, error }, { data: categories }, { data: images }, { data: variants }, availability, salesCounts] = await Promise.all([
     supabase.from("products").select("*").order("created_at", { ascending: false }),
     supabase.from("product_categories").select("*").order("position"),
     supabase.from("product_images").select("*").order("position"),
@@ -1273,22 +1273,36 @@ export async function loadProducts(): Promise<Product[]> {
       (result) => (result.error ? [] : (result.data ?? [])),
       () => [],
     ) as Promise<Array<{ product_id: string; variant_id: string | null; available_quantity: number }>>,
+    // Vendas confirmadas de verdade (para "mais vendidos"); sem a
+    // RPC, nenhum número é inventado e a ordenação some da tela.
+    supabase.rpc("product_sales_counts").then(
+      (result) => (result.error ? [] : (result.data ?? [])),
+      () => [],
+    ) as Promise<Array<{ product_id: string; sold_quantity: number }>>,
   ]);
   throwIfError(error);
   const rows = (data ?? []) as Product[];
-  const urls = await signedUrls("product-media", (images ?? []).map((i: { storage_path: string }) => i.storage_path));
+  const urls = await signedUrls(
+    "product-media",
+    (images ?? [])
+      .map((i: { storage_path: string }) => i.storage_path)
+      .filter((path: string) => !path.startsWith("examples/")),
+  );
   const availableFor = (productId: string, variantId: string | null, fallback: number) =>
     availability.find((row) => row.product_id === productId && row.variant_id === variantId)
       ?.available_quantity ?? fallback;
   return rows.map((product) => ({
     ...product,
     available_quantity: availableFor(product.id, null, product.stock_quantity),
+    sold_quantity: salesCounts.find((row) => row.product_id === product.id)?.sold_quantity ?? 0,
     category: (categories ?? []).find((c: { id: string }) => c.id === product.category_id) ?? null,
     images: (images ?? [])
       .filter((i: { product_id: string }) => i.product_id === product.id)
       .map((i: { id: string; storage_path: string; alt_text: string; position: number }) => ({
         ...i,
-        url: urls.get(i.storage_path) ?? null,
+        url: i.storage_path.startsWith("examples/")
+          ? `/${i.storage_path}`
+          : urls.get(i.storage_path) ?? null,
       })),
     variants: (variants ?? [])
       .filter((v: { product_id: string }) => v.product_id === product.id)

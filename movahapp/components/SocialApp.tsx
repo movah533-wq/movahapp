@@ -1706,7 +1706,7 @@ export default function SocialApp() {
         {view === "programs" && <ProgramsView key={ctaProgramId ?? "programs"} me={me} initialProgramId={ctaProgramId} onNotice={showNotice} onError={showError} backBar={backBar} />}
         {view === "shop" && backBar}
         {view === "shop" && (
-          <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} />
+          <ShopView key={ctaProductId ?? "shop"} me={me} initialProductId={ctaProductId} onNotice={showNotice} onError={showError} onCartChanged={() => refreshBadges(me.id)} onBuyNow={() => void changeView("cart")} />
         )}
         {view === "cart" && backBar}
         {view === "cart" && (
@@ -2066,7 +2066,7 @@ function ExploreView({
         setPrograms(programRows.value.filter((program) => program.status === "published"));
       }
       if (productRows.status === "fulfilled") {
-        setProducts(productRows.value.filter((product) => product.status === "active"));
+        setProducts(productRows.value.filter((product) => product.status === "active" && !product.is_example));
       }
     });
     const pending = sessionStorage.getItem(`movah-explore-term:${me.id}`);
@@ -5107,7 +5107,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   );
 }
 
-function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { me: Profile; initialProductId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void; onCartChanged: () => Promise<void> }) {
+function ShopView({ me, initialProductId, onNotice, onError, onCartChanged, onBuyNow }: { me: Profile; initialProductId?: string | null; onNotice: (m: string) => void; onError: (m: string) => void; onCartChanged: () => Promise<void>; onBuyNow: () => void }) {
   const [shopSettings, setShopSettings] = useState<PlatformSettings | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -5120,6 +5120,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [category, setCategory] = useState("all");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState("relevance");
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Product | null>(null);
   const [variantId, setVariantId] = useState<string>("");
@@ -5128,7 +5129,8 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (selected) {
+    // Produto de exemplo não vira lead nem interesse comercial.
+    if (selected && !selected.is_example) {
       void recordSalesInterest("product", selected.id, null, "view").catch(() => undefined);
     }
   }, [selected]);
@@ -5146,7 +5148,7 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
           setCategories((categoryRows ?? []) as ProductCategory[]);
           setProducts(productRows);
           if (initialProductId) {
-            const target = productRows.find((product) => product.id === initialProductId && product.status === "active");
+            const target = productRows.find((product) => product.id === initialProductId && product.status === "active" && !product.is_example);
             if (target) {
               setSelected(target);
               setVariantId(target.variants?.find((variant) => variant.is_active)?.id ?? "");
@@ -5167,14 +5169,6 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
     return () => { cancelled = true; };
   }, [initialProductId, onError, onNotice]);
 
-  // Na loja só produto ativo (admin também vê rascunho/arquivado para conferir).
-  // Produto arquivado que está no carrinho de alguém não volta para a vitrine.
-  const visible = products.filter((product) =>
-    (me.role === "admin" || product.status === "active") &&
-    (category === "all" || product.category_id === category) &&
-    `${product.name} ${product.description}`.toLowerCase().includes(search.toLowerCase()),
-  );
-
   function availableOf(product: Product, selectedVariantId: string): number {
     const activeVariants = product.variants?.filter((variant) => variant.is_active) ?? [];
     if (activeVariants.length) {
@@ -5184,7 +5178,33 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
     return product.available_quantity ?? product.stock_quantity;
   }
 
-  async function addToCart(product: Product) {
+  function totalAvailable(product: Product): number {
+    const activeVariants = product.variants?.filter((variant) => variant.is_active) ?? [];
+    return activeVariants.length
+      ? activeVariants.reduce((sum, variant) => sum + (variant.available_quantity ?? variant.stock_quantity), 0)
+      : (product.available_quantity ?? product.stock_quantity);
+  }
+
+  function displayPrice(product: Product): number {
+    const prices = (product.variants ?? [])
+      .filter((variant) => variant.is_active && variant.price_cents !== null)
+      .map((variant) => variant.price_cents as number);
+    return prices.length ? Math.min(product.price_cents, ...prices) : product.price_cents;
+  }
+
+  function openProduct(product: Product) {
+    setSelected(product);
+    setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? "");
+    setQuantity(1);
+    setImageIndex(0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function addToCart(product: Product, goToCart = false) {
+    if (product.is_example) {
+      onError("Este é um produto de exemplo, só para ver como a loja fica. Ele não está à venda.");
+      return;
+    }
     const available = availableOf(product, variantId);
     if (product.status !== "active") {
       onError("Este produto não está mais disponível na loja.");
@@ -5235,8 +5255,12 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
         if (error) throw error;
       }
       await onCartChanged();
-      onNotice("Produto adicionado ao carrinho.");
-      setSelected(null);
+      if (goToCart) {
+        onBuyNow();
+      } else {
+        onNotice("Produto adicionado ao carrinho.");
+        setSelected(null);
+      }
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -5244,112 +5268,145 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
     }
   }
 
+  const activeCategories = categories.filter((item) => item.is_active || me.role === "admin");
+  const catalog = products.filter((product) => me.role === "admin" || product.status === "active");
+  const hasRealSales = catalog.some((product) => !product.is_example && (product.sold_quantity ?? 0) > 0);
+  const normalizedSearch = search.trim().toLowerCase();
+  const searched = catalog.filter((product) =>
+    !normalizedSearch ||
+    `${product.name} ${product.description} ${product.category?.name ?? ""}`.toLowerCase().includes(normalizedSearch),
+  );
+  const sorted = [...searched].sort((a, b) => {
+    if (sort === "price-asc") return displayPrice(a) - displayPrice(b);
+    if (sort === "price-desc") return displayPrice(b) - displayPrice(a);
+    if (sort === "newest") return +new Date(b.created_at) - +new Date(a.created_at);
+    if (sort === "best-sellers") return (b.sold_quantity ?? 0) - (a.sold_quantity ?? 0);
+    // Relevância: produto de verdade antes do exemplo; depois, novidade.
+    if (Boolean(a.is_example) !== Boolean(b.is_example)) return a.is_example ? 1 : -1;
+    return +new Date(b.created_at) - +new Date(a.created_at);
+  });
+  const visible = category === "all"
+    ? sorted
+    : sorted.filter((product) => product.category_id === category);
+  const browsing = !normalizedSearch && category === "all";
+  const categorySections = activeCategories
+    .map((item) => ({ category: item, items: sorted.filter((product) => product.category_id === item.id) }))
+    .filter((section) => section.items.length > 0);
+  const uncategorized = sorted.filter((product) => !product.category_id);
+  const exampleCount = catalog.filter((product) => product.is_example).length;
+
+  function renderProductCard(product: Product) {
+    const image = [...(product.images ?? [])].sort((a, b) => a.position - b.position)[0];
+    const available = totalAvailable(product);
+    const price = displayPrice(product);
+    const hasVariantPrices = (product.variants ?? []).some(
+      (variant) => variant.is_active && variant.price_cents !== null && variant.price_cents !== product.price_cents,
+    );
+    const discount = product.compare_at_price_cents && product.compare_at_price_cents > price
+      ? Math.round((1 - price / product.compare_at_price_cents) * 100)
+      : 0;
+    return (
+      <article className="store-card" key={product.id}>
+        <button
+          type="button"
+          className="store-card-main"
+          onClick={() => openProduct(product)}
+          aria-label={`Ver ${product.name}${product.is_example ? " (produto de exemplo)" : ""}`}
+        >
+          <span className="store-card-media">
+            {image?.url ? (
+              <SignedImage
+                bucket={product.is_example ? undefined : "product-media"}
+                path={product.is_example ? undefined : image.storage_path}
+                url={image.url}
+                alt={image.alt_text || product.name}
+                transformWidth={640}
+                width={640}
+                height={640}
+              />
+            ) : (
+              <span className="store-card-fallback">MOVAH</span>
+            )}
+            {product.is_example && <span className="store-example-badge">Exemplo</span>}
+            {discount > 0 && <span className="store-discount-badge">-{discount}%</span>}
+            {available <= 0 && <span className="store-soldout-badge">Esgotado</span>}
+          </span>
+          <span className="store-card-body">
+            <span className="store-card-category">{product.category?.name ?? "Movah"}</span>
+            <strong className="store-card-name">{product.name}</strong>
+            {discount > 0 && (
+              <span className="store-card-old-price">
+                <s>{formatMoney(product.compare_at_price_cents as number, product.currency)}</s>
+              </span>
+            )}
+            <span className="store-card-price">
+              {hasVariantPrices ? "A partir de " : ""}{formatMoney(price, product.currency)}
+            </span>
+            <span className="store-card-meta">
+              {product.is_example
+                ? "Preço ilustrativo · não está à venda"
+                : (product.sold_quantity ?? 0) > 0
+                  ? `${product.sold_quantity} vendido(s)`
+                  : available > 0
+                    ? available <= 5 ? `Só ${available} disponível(is)` : "Disponível"
+                    : "Esgotado no momento"}
+              {product.status !== "active" ? ` · ${productStatusLabel(product.status)}` : ""}
+            </span>
+          </span>
+        </button>
+      </article>
+    );
+  }
+
+  function scrollCarousel(id: string, direction: 1 | -1) {
+    document.getElementById(id)?.scrollBy({ left: direction * 560, behavior: "smooth" });
+  }
+
   const selectedVariant = selected?.variants?.find((variant) => variant.id === variantId) ?? null;
   const selectedPrice = selectedVariant?.price_cents ?? selected?.price_cents ?? 0;
   const selectedAvailable = selected ? availableOf(selected, variantId) : 0;
-  const selectedImages = (selected?.images ?? []).filter((image) => image.url);
+  const selectedImages = [...(selected?.images ?? [])]
+    .filter((image) => image.url)
+    .sort((a, b) => a.position - b.position);
+  const selectedDiscount = selected?.compare_at_price_cents && selected.compare_at_price_cents > selectedPrice
+    ? Math.round((1 - selectedPrice / selected.compare_at_price_cents) * 100)
+    : 0;
+  const relatedProducts = selected
+    ? catalog
+      .filter((product) => product.id !== selected.id && product.status === "active")
+      .map((product) => ({
+        product,
+        score:
+          (selected.related_type === "product" && selected.related_id === product.id ? 4 : 0) +
+          (product.related_type === "product" && product.related_id === selected.id ? 4 : 0) +
+          (product.category_id && product.category_id === selected.category_id ? 2 : 0) +
+          ((product.audience_gender ?? "all") === (selected.audience_gender ?? "all") ? 1 : 0),
+      }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || (b.product.sold_quantity ?? 0) - (a.product.sold_quantity ?? 0))
+      .slice(0, 10)
+      .map((item) => item.product)
+    : [];
 
-  return (
-    <div className="list">
-      <section className="card panel">
-        <h1>Loja Movah</h1>
-        <p className="muted">Suplementos, roupas de academia e acessórios vendidos somente pela Movah. Finalização pelo WhatsApp com Pix manual e confirmação pela Movah.</p>
-        <Accordion
-          title="Quem vende na Movah"
-          summary={legalIdentityFromSettings(shopSettings).sellerLegalName
-            ? <>Vendido por <strong>{legalIdentityFromSettings(shopSettings).sellerLegalName}</strong>. Toque para ver documento, endereço e contato.</>
-            : "Toque para ver a identificação de quem vende."}
-        >
-          <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} />
-        </Accordion>
-        {salesInactiveReason(shopSettings) && (
-          <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
-        )}
-        <ShippingInfoBlock settings={shopSettings} />
-        <ConsumerRightsBlock settings={shopSettings} showSeller={false} />
-        <div className="form-row">
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar produto" />
-          <select value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="all">Todas as categorias</option>
-            {categories.filter((item) => item.is_active || me.role === "admin").map((item) => (
-              <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativa)"}</option>
-            ))}
-          </select>
+  if (selected) {
+    return (
+      <div className="store-product-page">
+        <div className="back-bar">
+          <button type="button" className="back-bar-btn" onClick={() => setSelected(null)} aria-label="Voltar para a loja">
+            <Icon name="back" size={22} /><span>Voltar para a loja</span>
+          </button>
         </div>
-      </section>
-      {loading ? <Loading inline /> : visible.length === 0 ? (
-        <Empty title="Nenhum produto disponível">
-          <p>{me.role === "admin" ? "Use a página /admin para cadastrar produtos da loja." : "Quando a Movah publicar produtos, eles aparecerão aqui."}</p>
-        </Empty>
-      ) : (
-        <section className="cards-grid">
-          {visible.map((product) => {
-            const image = product.images?.[0];
-            const activeVariants = product.variants?.filter((variant) => variant.is_active) ?? [];
-            const available = activeVariants.length
-              ? activeVariants.reduce((sum, variant) => sum + (variant.available_quantity ?? variant.stock_quantity), 0)
-              : (product.available_quantity ?? product.stock_quantity);
-            const variantPrices = activeVariants
-              .map((variant) => variant.price_cents)
-              .filter((price): price is number => price !== null && price !== product.price_cents);
-            return (
-              <article className="card product-card" key={product.id}>
-                <div className="cover">
-                  {image?.url ? (
-<SignedImage bucket="product-media" path={image.storage_path} url={image.url} alt={image.alt_text || product.name} transformWidth={720} width={720} height={720} />
-                  ) : "MOVAH"}
-                </div>
-                <div className="card-body">
-                  <span className="badge">{product.category?.name ?? "Produto"}</span>
-                  <h2 style={{ margin: 0 }}>{product.name}</h2>
-                  {product.compare_at_price_cents !== null
-                    && product.compare_at_price_cents > product.price_cents && (
-                    <span className="muted small">
-                      De <s>{formatMoney(product.compare_at_price_cents, product.currency)}</s> por
-                    </span>
-                  )}
-                  <div className="price">
-                    {variantPrices.length ? "A partir de " : ""}
-                    {formatMoney(
-                      variantPrices.length
-                        ? Math.min(product.price_cents, ...variantPrices)
-                        : product.price_cents,
-                      product.currency,
-                    )}
-                  </div>
-                  <span className="muted small">
-                    {available > 0 ? `${available} disponível(is)` : "Esgotado"}
-                    {product.status !== "active" ? ` · ${productStatusLabel(product.status)}` : ""}
-                  </span>
-                  <span className="muted small">{shippingRuleLabel(shopSettings)}</span>
-                  <button className="btn" onClick={() => { setSelected(product); setVariantId(product.variants?.find((variant) => variant.is_active)?.id ?? ""); setQuantity(1); setImageIndex(0); }}>
-                    <Icon name="eye" size={19} />Ver produto
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-      )}
 
-      {selected && (
-        <Modal title={selected.name} onClose={() => setSelected(null)} wide>
-          <div className="list">
-            <div className="back-bar">
-              <button type="button" className="back-bar-btn" onClick={() => setSelected(null)} aria-label="Voltar para a loja">
-                <Icon name="back" size={22} /><span>Voltar para a loja</span>
-              </button>
-            </div>
-            <div className="cover product-cover" style={{ borderRadius: 16 }}>
+        <div className="store-product-layout">
+          <section className="store-gallery" aria-label="Fotos do produto">
+            <div className="store-gallery-main">
               {selectedImages.length ? (() => {
-                // Só a foto selecionada carrega grande; as outras ficam
-                // nas miniaturas até serem tocadas.
                 const image = selectedImages[Math.min(imageIndex, selectedImages.length - 1)];
                 return (
                   <SignedImage
                     key={image.id}
-                    bucket="product-media"
-                    path={image.storage_path}
+                    bucket={selected.is_example ? undefined : "product-media"}
+                    path={selected.is_example ? undefined : image.storage_path}
                     url={image.url}
                     alt={image.alt_text || selected.name}
                     transformWidth={1080}
@@ -5358,7 +5415,30 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                     eager
                   />
                 );
-              })() : "MOVAH"}
+              })() : <span className="store-card-fallback">MOVAH</span>}
+              {selected.is_example && <span className="store-example-badge large">Produto de exemplo</span>}
+              {selectedDiscount > 0 && <span className="store-discount-badge large">-{selectedDiscount}%</span>}
+              {selectedImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="store-gallery-arrow left"
+                    aria-label="Foto anterior"
+                    onClick={() => setImageIndex((imageIndex - 1 + selectedImages.length) % selectedImages.length)}
+                  >
+                    <Icon name="chevronLeft" size={24} />
+                  </button>
+                  <button
+                    type="button"
+                    className="store-gallery-arrow right"
+                    aria-label="Próxima foto"
+                    onClick={() => setImageIndex((imageIndex + 1) % selectedImages.length)}
+                  >
+                    <Icon name="chevronRight" size={24} />
+                  </button>
+                  <span className="store-gallery-count">{imageIndex + 1}/{selectedImages.length}</span>
+                </>
+              )}
             </div>
             {selectedImages.length > 1 && (
               <div className="product-thumbs" role="tablist" aria-label="Fotos do produto">
@@ -5372,12 +5452,148 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                     className={index === imageIndex ? "product-thumb active" : "product-thumb"}
                     onClick={() => setImageIndex(index)}
                   >
-<SignedImage bucket="product-media" path={image.storage_path} url={image.url} alt={image.alt_text || selected.name} transformWidth={192} width={96} height={96} />
+                    <SignedImage
+                      bucket={selected.is_example ? undefined : "product-media"}
+                      path={selected.is_example ? undefined : image.storage_path}
+                      url={image.url}
+                      alt={image.alt_text || selected.name}
+                      transformWidth={192}
+                      width={96}
+                      height={96}
+                    />
                   </button>
                 ))}
               </div>
             )}
-            <p className="caption">{selected.description}</p>
+          </section>
+
+          <section className="store-product-info">
+            <span className="badge">{selected.category?.name ?? "Loja Movah"}</span>
+            <h1>{selected.name}</h1>
+            {selected.is_example && (
+              <div className="notice store-example-notice" role="note">
+                <strong>Produto de exemplo.</strong> Ele está aqui só para mostrar como a
+                loja fica. O preço é ilustrativo e não dá para comprar.
+              </div>
+            )}
+            {!selected.is_example && (selected.sold_quantity ?? 0) > 0 && (
+              <p className="muted small">{selected.sold_quantity} vendido(s) na Movah</p>
+            )}
+            {selectedDiscount > 0 && (
+              <span className="store-card-old-price">
+                De <s>{formatMoney(selected.compare_at_price_cents as number, selected.currency)}</s>
+              </span>
+            )}
+            <div className="store-product-price">
+              {formatMoney(selectedPrice, selected.currency)}
+              {selectedDiscount > 0 && <span className="store-discount-text">{selectedDiscount}% OFF</span>}
+            </div>
+            <p className="muted small">
+              {selected.is_example
+                ? "Preço ilustrativo de exemplo."
+                : "Pagamento via Pix manual pelo WhatsApp, com confirmação da Movah."}
+            </p>
+            <p className={selectedAvailable > 0 ? "store-stock ok" : "store-stock"}>
+              {selectedAvailable > 0
+                ? `${selectedAvailable} disponível(is)${selectedAvailable <= 5 ? " — poucas unidades" : ""}`
+                : "Esgotado no momento"}
+            </p>
+
+            {(selected.variants?.some((variant) => variant.is_active)) && (
+              <div className="store-variants">
+                <strong>Escolha a opção</strong>
+                <div className="store-variant-list">
+                  {selected.variants?.filter((variant) => variant.is_active).map((variant) => {
+                    const variantAvailable = variant.available_quantity ?? variant.stock_quantity;
+                    const variantPrice = variant.price_cents ?? selected.price_cents;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        disabled={variantAvailable <= 0}
+                        className={variant.id === variantId ? "store-variant active" : "store-variant"}
+                        onClick={() => { setVariantId(variant.id); setQuantity(1); }}
+                        aria-pressed={variant.id === variantId}
+                      >
+                        <span>{variant.name}</span>
+                        <small>
+                          {formatMoney(variantPrice, selected.currency)}
+                          {variantAvailable > 0 ? ` · ${variantAvailable} disp.` : " · esgotado"}
+                        </small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="store-quantity">
+              <strong>Quantidade</strong>
+              <div className="store-stepper">
+                <button type="button" aria-label="Diminuir quantidade" disabled={quantity <= 1} onClick={() => setQuantity(Math.max(1, quantity - 1))}>
+                  <Icon name="minus" size={18} />
+                </button>
+                <input
+                  aria-label="Quantidade"
+                  type="number"
+                  min={1}
+                  max={Math.max(1, selectedAvailable)}
+                  value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                />
+                <button
+                  type="button"
+                  aria-label="Aumentar quantidade"
+                  disabled={selectedAvailable <= 0 || quantity >= selectedAvailable}
+                  onClick={() => setQuantity(Math.min(selectedAvailable, quantity + 1))}
+                >
+                  <Icon name="plus" size={18} />
+                </button>
+              </div>
+            </div>
+            {quantity > selectedAvailable && selectedAvailable > 0 && (
+              <div className="notice">
+                Quantidade maior que o estoque disponível ({selectedAvailable}).
+                Diminua para adicionar ao carrinho.
+              </div>
+            )}
+
+            <div className="store-buy-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || Boolean(selected.is_example) || selectedAvailable <= 0 || quantity > selectedAvailable}
+                onClick={() => void addToCart(selected, true)}
+              >
+                <Icon name="flash" size={19} />
+                {selected.is_example ? "Exemplo — não está à venda" : busy ? "Aguarde..." : selectedAvailable <= 0 ? "Esgotado" : "Comprar agora"}
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busy || Boolean(selected.is_example) || selectedAvailable <= 0 || quantity > selectedAvailable}
+                onClick={() => void addToCart(selected)}
+              >
+                <Icon name="cart" size={19} />Adicionar ao carrinho
+              </button>
+            </div>
+            {salesInactiveReason(shopSettings) && !selected.is_example && (
+              <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
+            )}
+
+            {selected.description.trim().length > 220 ? (
+              <Accordion
+                title="Descrição do produto"
+                summary={`${selected.description.trim().slice(0, 140)}… Toque para ler tudo.`}
+              >
+                <p className="caption">{selected.description}</p>
+              </Accordion>
+            ) : selected.description.trim() ? (
+              <div className="store-description">
+                <strong>Descrição</strong>
+                <p className="caption">{selected.description}</p>
+              </div>
+            ) : null}
             {isSupplementProduct(selected) && (
               <p className="notice" role="note">
                 <strong>Suplemento não é medicamento</strong> e não promete
@@ -5387,63 +5603,174 @@ function ShopView({ me, initialProductId, onNotice, onError, onCartChanged }: { 
                 antes. Mantenha fora do alcance de crianças.
               </p>
             )}
-            {selected.compare_at_price_cents !== null
-              && selected.compare_at_price_cents > selectedPrice && (
-              <span className="muted">
-                Preço anterior: <s>{formatMoney(selected.compare_at_price_cents, selected.currency)}</s>
-              </span>
-            )}
-            <div className="price">{formatMoney(selectedPrice, selected.currency)}</div>
-            <span className="muted small">
-              {selectedAvailable > 0
-                ? `${selectedAvailable} disponível(is) agora (já descontadas as reservas aguardando Pix)`
-                : "Esgotado no momento"}
-            </span>
-            {(selected.variants?.some((variant) => variant.is_active)) && (
-              <label>Opção
-                <select value={variantId} onChange={(e) => { setVariantId(e.target.value); setQuantity(1); }}>
-                  {selected.variants?.filter((variant) => variant.is_active).map((variant) => {
-                    const variantAvailable = variant.available_quantity ?? variant.stock_quantity;
-                    const variantPrice = variant.price_cents ?? selected.price_cents;
-                    return (
-                      <option key={variant.id} value={variant.id} disabled={variantAvailable <= 0}>
-                        {variant.name} — {formatMoney(variantPrice, selected.currency)}
-                        {variantAvailable > 0 ? ` · ${variantAvailable} disponível(is)` : " · esgotado"}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
-            )}
-            <label>Quantidade
-              <input
-                type="number"
-                min={1}
-                max={Math.max(1, selectedAvailable)}
-                value={quantity}
-                onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
-              />
-            </label>
-            {quantity > selectedAvailable && selectedAvailable > 0 && (
-              <div className="notice">
-                Quantidade maior que o estoque disponível ({selectedAvailable}).
-                Diminua para adicionar ao carrinho.
-              </div>
-            )}
-            <button
-              className="btn"
-              disabled={busy || selectedAvailable <= 0 || quantity > selectedAvailable}
-              onClick={() => void addToCart(selected)}
-            >
-              <Icon name="cart" size={19} />
-              {busy ? "Adicionando..." : selectedAvailable <= 0 ? "Esgotado" : "Adicionar ao carrinho"}
-            </button>
             <ShippingInfoBlock settings={shopSettings} />
-            <p className="muted small">A finalização é pelo WhatsApp com Pix manual, sem cartão nesta etapa. Antes de pagar, você confere o número oficial e o nome do recebedor no carrinho e em Minhas compras.</p>
             <ConsumerRightsBlock settings={shopSettings} />
-          </div>
-        </Modal>
+          </section>
+        </div>
+
+        {relatedProducts.length > 0 && (
+          <section className="store-section">
+            <div className="store-section-head">
+              <h2>Você também pode gostar</h2>
+            </div>
+            <div className="store-carousel" id="store-related-carousel">
+              {relatedProducts.map(renderProductCard)}
+            </div>
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="store-page">
+      <section className="store-hero">
+        <div>
+          <span className="badge">Loja oficial Movah</span>
+          <h1>Loja Movah</h1>
+          <p>Suplementos, roupas e acessórios para o seu treino.</p>
+        </div>
+        <Icon name="shop" size={54} />
+      </section>
+
+      {exampleCount > 0 && (
+        <div className="notice store-example-notice" role="note">
+          <strong>Produtos marcados como “Exemplo”</strong> estão aqui só para mostrar
+          como a loja fica. Eles têm preço ilustrativo e não estão à venda.
+        </div>
       )}
+      {salesInactiveReason(shopSettings) && (
+        <div className="notice">{salesInactiveReason(shopSettings)} Você pode montar o carrinho; a finalização volta quando o cadastro estiver completo.</div>
+      )}
+
+      <section className="store-tools" aria-label="Buscar e filtrar produtos">
+        <label className="store-search">
+          <Icon name="search" size={20} />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar na Loja Movah"
+            aria-label="Buscar produto"
+          />
+          {search && (
+            <button type="button" aria-label="Limpar busca" onClick={() => setSearch("")}>
+              <Icon name="close" size={18} />
+            </button>
+          )}
+        </label>
+        <label className="store-sort">
+          <span>Ordenar</span>
+          <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordenar produtos">
+            <option value="relevance">Relevância</option>
+            {hasRealSales && <option value="best-sellers">Mais vendidos</option>}
+            <option value="price-asc">Menor preço</option>
+            <option value="price-desc">Maior preço</option>
+            <option value="newest">Novidades</option>
+          </select>
+        </label>
+      </section>
+
+      <nav className="store-category-chips" aria-label="Categorias da loja">
+        <button
+          type="button"
+          className={category === "all" ? "store-chip active" : "store-chip"}
+          onClick={() => setCategory("all")}
+        >
+          Tudo
+        </button>
+        {activeCategories.map((item) => {
+          const count = catalog.filter((product) => product.category_id === item.id).length;
+          if (!count && me.role !== "admin") return null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={category === item.id ? "store-chip active" : "store-chip"}
+              onClick={() => setCategory(item.id)}
+            >
+              {item.name}{count ? ` · ${count}` : ""}
+            </button>
+          );
+        })}
+      </nav>
+
+      {loading ? <Loading inline /> : catalog.length === 0 ? (
+        <Empty title="Nenhum produto disponível">
+          <p>{me.role === "admin" ? "Use a página /admin para cadastrar produtos da loja." : "Quando a Movah publicar produtos, eles aparecerão aqui."}</p>
+        </Empty>
+      ) : visible.length === 0 ? (
+        <Empty title="Nada encontrado">
+          <p>Não achamos produto para essa busca/categoria. Limpe a busca ou escolha outra categoria.</p>
+          <button type="button" className="btn secondary" onClick={() => { setSearch(""); setCategory("all"); }}>
+            Ver todos os produtos
+          </button>
+        </Empty>
+      ) : browsing ? (
+        <>
+          {categorySections.map(({ category: item, items }) => (
+            <section className="store-section" key={item.id}>
+              <div className="store-section-head">
+                <div>
+                  <h2>{item.name}</h2>
+                  {item.description && <p>{item.description}</p>}
+                </div>
+                <div className="store-section-actions">
+                  <button type="button" className="store-see-all" onClick={() => setCategory(item.id)}>
+                    Ver tudo
+                  </button>
+                  <button type="button" aria-label={`Rolar ${item.name} para trás`} onClick={() => scrollCarousel(`store-cat-${item.id}`, -1)}>
+                    <Icon name="chevronLeft" size={20} />
+                  </button>
+                  <button type="button" aria-label={`Rolar ${item.name} para frente`} onClick={() => scrollCarousel(`store-cat-${item.id}`, 1)}>
+                    <Icon name="chevronRight" size={20} />
+                  </button>
+                </div>
+              </div>
+              <div className="store-carousel" id={`store-cat-${item.id}`}>
+                {items.map(renderProductCard)}
+              </div>
+            </section>
+          ))}
+          {uncategorized.length > 0 && (
+            <section className="store-section">
+              <div className="store-section-head"><h2>Mais produtos</h2></div>
+              <div className="store-carousel">{uncategorized.map(renderProductCard)}</div>
+            </section>
+          )}
+          <section className="store-section">
+            <div className="store-section-head">
+              <div>
+                <h2>Todos os produtos</h2>
+                <p>{visible.length} produto(s) na vitrine</p>
+              </div>
+            </div>
+            <div className="store-grid">{visible.map(renderProductCard)}</div>
+          </section>
+        </>
+      ) : (
+        <section className="store-section">
+          <div className="store-section-head">
+            <div>
+              <h2>{normalizedSearch ? `Resultados para “${search.trim()}”` : activeCategories.find((item) => item.id === category)?.name ?? "Produtos"}</h2>
+              <p>{visible.length} produto(s)</p>
+            </div>
+          </div>
+          <div className="store-grid">{visible.map(renderProductCard)}</div>
+        </section>
+      )}
+
+      <section className="store-legal">
+        <Accordion
+          title="Quem vende na Movah"
+          summary={legalIdentityFromSettings(shopSettings).sellerLegalName
+            ? <>Vendido por <strong>{legalIdentityFromSettings(shopSettings).sellerLegalName}</strong>. Toque para ver documento, endereço e contato.</>
+            : "Toque para ver a identificação de quem vende."}
+        >
+          <SellerIdentityBlock identity={legalIdentityFromSettings(shopSettings)} />
+        </Accordion>
+        <ShippingInfoBlock settings={shopSettings} />
+        <ConsumerRightsBlock settings={shopSettings} showSeller={false} />
+      </section>
     </div>
   );
 }
@@ -5495,6 +5822,14 @@ function CartView({ me, onNotice, onError, onCartChanged, onShop, onPurchases }:
   function itemState(item: CartItem): { unavailable: boolean; reason: string; available: number; price: number | null } {
     if (!item.product) {
       return { unavailable: true, reason: "Produto não está mais na loja.", available: 0, price: null };
+    }
+    if (item.product.is_example) {
+      return {
+        unavailable: true,
+        reason: "Produto de exemplo: ele não está à venda. Remova para continuar.",
+        available: 0,
+        price: item.variant?.price_cents ?? item.product.price_cents,
+      };
     }
     if (item.product.status !== "active") {
       return {

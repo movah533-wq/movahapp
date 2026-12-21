@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" role="img" aria-label="Produto de exemplo Movah">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f46e5"/><stop offset=".55" stop-color="#c026d3"/><stop offset="1" stop-color="#fb7185"/></linearGradient>
+<radialGradient id="bg" cx=".72" cy=".18" r="1"><stop offset="0" stop-color="#3b105f"/><stop offset=".55" stop-color="#160a26"/><stop offset="1" stop-color="#050308"/></radialGradient></defs>
+<rect width="800" height="800" fill="url(#bg)"/><circle cx="665" cy="125" r="190" fill="url(#g)" opacity=".24"/><circle cx="105" cy="690" r="210" fill="url(#g)" opacity=".18"/>
+<path d="M0 650C190 560 330 725 520 635S735 545 800 590v210H0Z" fill="url(#g)" opacity=".2"/>
+<rect x="285" y="205" width="230" height="390" rx="42" fill="#17101f" stroke="url(#g)" stroke-width="10"/><rect x="320" y="155" width="160" height="70" rx="22" fill="url(#g)"/><circle cx="400" cy="390" r="82" fill="url(#g)"/><text x="400" y="425" text-anchor="middle" font-size="92" font-weight="900" fill="white">M</text>
+<rect x="292" y="668" width="216" height="52" rx="26" fill="#050308" stroke="url(#g)" stroke-width="4"/>
+<text x="400" y="704" text-anchor="middle" font-family="Arial,sans-serif" font-size="27" font-weight="900" letter-spacing="4" fill="white">EXEMPLO</text>
+<text x="400" y="92" text-anchor="middle" font-family="Arial,sans-serif" font-size="34" font-weight="900" letter-spacing="7" fill="white">CREATINA</text>
+</svg>

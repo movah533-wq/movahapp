@@ -266,6 +266,10 @@ export interface Product {
   available_quantity?: number;
   sku: string | null;
   status: "draft" | "active" | "archived";
+  /** Produto ilustrativo para ver a vitrine: nunca pode ser comprado. */
+  is_example?: boolean;
+  /** Unidades em pedidos pagos/confirmados de verdade. */
+  sold_quantity?: number;
   created_by: string | null;
   created_at: string;
   audience_gender?: AudienceGender;
