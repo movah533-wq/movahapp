@@ -1279,6 +1279,7 @@ export default function SocialApp() {
               onOpenCta={openPostCta}
               onError={showError}
               onNotice={showNotice}
+              onNavigate={navigate}
             />
           )
         )}
@@ -1436,6 +1437,7 @@ export default function SocialApp() {
             onNotice={showNotice}
             onError={showError}
             onCreatePost={() => navigate("create")}
+            onNavigate={navigate}
             onOpenSettings={() => void changeView("settings")}
             onHashtag={(tag) => {
               sessionStorage.setItem(`movah-explore-term:${me.id}`, `#${tag}`);
@@ -1487,6 +1489,7 @@ export default function SocialApp() {
             onNotice={showNotice}
             onError={showError}
             onRead={() => refreshBadges(me.id)}
+            onNavigate={navigate}
             onOpenPost={async (postId, openComments) => {
               const post = await loadPostById(me.id, postId).catch(() => null);
               if (!post) {
@@ -1678,11 +1681,33 @@ function mixAuthors(posts: Post[]): Post[] {
   return result;
 }
 
+// Atalhos discretos pras áreas que ficam no menu lateral: quem chega
+// novo descobre Evolução, Saúde, programas e loja sem caçar no menu.
+function DiscoveryShortcuts({ onNavigate }: { onNavigate: (target: NavTarget) => void }) {
+  const items: Array<{ target: NavTarget; label: string; hint: string; icon: IconName }> = [
+    { target: "evolution", label: "Evolução", hint: "Suas fotos e medidas", icon: "chart" },
+    { target: "health", label: "Saúde", hint: "Água, peso e calorias", icon: "activity" },
+    { target: "programs", label: "Programas", hint: "Treinos pra seguir", icon: "dumbbell" },
+    { target: "shop", label: "Loja", hint: "Suplementos e roupas", icon: "shop" },
+  ];
+  return (
+    <nav className="discovery-shortcuts" aria-label="Descobrir áreas da Movah">
+      {items.map((item) => (
+        <button key={item.target} type="button" className="discovery-shortcut" onClick={() => onNavigate(item.target)}>
+          <span className="discovery-shortcut-icon"><Icon name={item.icon} size={21} /></span>
+          <strong>{item.label}</strong>
+          <small>{item.hint}</small>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 function ExploreView({
   me, posts, busy, hasMore, loadingMore, loadMoreRef, onLoadMore,
   suggestions, onSearchPage, onGoalFilter, onOpenProfile, onOpenReel,
   onOpenProgram, onOpenProduct, onCreate, onReport, onRefreshPost,
-  onOpenCta, onError, onNotice, followStatusById, onFollowChanged, onEngagementChanged,
+  onOpenCta, onError, onNotice, followStatusById, onFollowChanged, onEngagementChanged, onNavigate,
 }: {
   me: Profile;
   posts: Post[];
@@ -1707,6 +1732,7 @@ function ExploreView({
   followStatusById: Record<string, "pending" | "accepted" | null>;
   onFollowChanged: (profileId: string, status: "pending" | "accepted" | null) => void;
   onEngagementChanged: (postId: string, patch: Partial<Post>) => void;
+  onNavigate: (target: NavTarget) => void;
 }) {
   const [term, setTerm] = useState(() =>
     typeof window === "undefined" ? "" : sessionStorage.getItem(`movah-explore-term:${me.id}`) ?? "");
@@ -2021,6 +2047,8 @@ function ExploreView({
         />
         {term && <IconButton icon="close" label="Limpar busca" onClick={clearSearch} />}
       </form>
+
+      {!searching && <DiscoveryShortcuts onNavigate={onNavigate} />}
 
       {searching && (
         <div className="explore-tabs" role="tablist" aria-label="Resultados da busca">
@@ -2970,7 +2998,7 @@ function CreateView({
 
 function ProfileView({
   me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onOpenReel, onNotice, onError, onMessage,
-  onCreatePost, onOpenSettings, onHashtag, onMention, followStatusById, onFollowChanged,
+  onCreatePost, onOpenSettings, onHashtag, onMention, followStatusById, onFollowChanged, onNavigate,
 }: {
   me: Profile;
   profileId: string;
@@ -2988,6 +3016,7 @@ function ProfileView({
   onMention: (username: string) => void;
   followStatusById: Record<string, "pending" | "accepted" | null>;
   onFollowChanged: (profileId: string, status: "pending" | "accepted" | null) => void;
+  onNavigate: (target: NavTarget) => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
@@ -3415,6 +3444,7 @@ function ProfileView({
           </div>
         )}
         {loadError && <SectionError message={loadError} onRetry={() => void load()} />}
+        {isMine && <DiscoveryShortcuts onNavigate={onNavigate} />}
         <div className="tabs icon-tabs" role="tablist" aria-label="Seções do perfil">
           <button role="tab" aria-selected={tab === "posts"} aria-label="Publicações" title="Publicações" className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}><Icon name="grid" /></button>
           {isMine && <button role="tab" aria-selected={tab === "saved"} aria-label="Salvos" title="Salvos" className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}><Icon name="bookmark" filled={tab === "saved"} /></button>}
@@ -7835,7 +7865,7 @@ function MessagesView({
 }
 
 function NotificationsView({
-  me, onOpenProfile, onNotice, onError, onRead,
+  me, onOpenProfile, onNotice, onError, onRead, onNavigate,
   onOpenPost, onOpenConversation, onOpenProgram, onOpenProduct, onOpenPurchases, onOpenStory,
 }: {
   me: Profile;
@@ -7849,6 +7879,7 @@ function NotificationsView({
   onOpenProduct: (productId: string) => Promise<void>;
   onOpenPurchases: () => void;
   onOpenStory: (authorId: string) => Promise<void>;
+  onNavigate: (target: NavTarget) => void;
 }) {
   const router = useRouter();
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
@@ -8111,7 +8142,13 @@ function NotificationsView({
         </section>
       )}
       {notifications.length === 0 && !loadFailed ? (
-        <Empty title="Nenhuma notificação"><p>Curtidas, comentários e novos seguidores aparecerão aqui. Mensagem nova avisa no aparelho e no contador de mensagens.</p></Empty>
+        <Empty title="Nenhuma notificação ainda">
+          <p>Curtidas, comentários e novos seguidores aparecem aqui. Publique seu treino ou siga gente nova pra movimentar.</p>
+          <div className="row" style={{ flexWrap: "wrap", justifyContent: "center" }}>
+            <button type="button" className="btn" onClick={() => onNavigate("create")}><Icon name="create" size={19} />Publicar agora</button>
+            <button type="button" className="btn secondary" onClick={() => onNavigate("explore")}><Icon name="compass" size={19} />Descobrir pessoas</button>
+          </div>
+        </Empty>
       ) : (
         <section className="list">
           {notifications.map((notification) => {

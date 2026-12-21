@@ -32,6 +32,7 @@ interface Props {
 export default function PostCard({ post, me, onOpenProfile, onReport, onChanged, onOpenCta, onOpenReel, onHashtag, onMention, onEngagementChanged, eagerMedia = false, onNotice, onError, initialShowComments = false }: Props) {
   const [index, setIndex] = useState(0);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
+  const [likePop, setLikePop] = useState(false);
   const [likes, setLikes] = useState(post.likes_count ?? 0);
   const [saved, setSaved] = useState(Boolean(post.saved_by_me));
   const [shares, setShares] = useState(post.shares_count ?? 0);
@@ -101,6 +102,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         const { error } = await supabase.from("likes").insert({ post_id: post.id, user_id: me.id });
         if (error) throw error;
         setLiked(true); setLikes((v) => v + 1);
+        setLikePop(true); window.setTimeout(() => setLikePop(false), 450);
         onEngagementChanged?.(post.id, { liked_by_me: true, likes_count: likes + 1 });
       }
     });
@@ -366,6 +368,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
         <div className="post-actions">
           <IconButton
             icon="heart"
+            className={likePop ? "like-pop" : ""}
             label={liked ? "Descurtir" : "Curtir"}
             count={likes}
             active={liked}

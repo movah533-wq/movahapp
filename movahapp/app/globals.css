@@ -5907,3 +5907,171 @@ button.health-tool-card:active { transform: scale(.99); }
 }
 .round-icon-btn { min-width: 44px; min-height: 44px; }
 .icon-action.compact { min-width: 44px; min-height: 44px; }
+
+/* ============================================================
+   Refino visual (aprovado pelo dono): menos caixinha, degradê
+   com parcimônia, hierarquia de texto, vazios que convidam,
+   descoberta das áreas, consistência e micro-respostas.
+   Só acabamento: nenhuma função ou regra muda aqui.
+   ============================================================ */
+
+/* 2. Degradê com parcimônia: fundo e cards neutros e sólidos;
+   o degradê fica pra logo, botão principal, story novo,
+   curtida e destaques. */
+html, body {
+  background: radial-gradient(circle at top left, rgba(59,7,100,.55) 0, var(--bg) 34rem);
+}
+.card {
+  background: #110820;
+  border-color: rgba(216,180,254,.12);
+  box-shadow: 0 10px 34px rgba(0,0,0,.28);
+}
+.nav button.active {
+  background: rgba(168,85,247,.16);
+  color: #ffffff;
+  box-shadow: inset 2px 0 0 #d946ef;
+}
+.tabs button.active {
+  background: rgba(168,85,247,.2);
+  border-color: rgba(168,85,247,.45);
+  color: #ffffff;
+}
+.badge.green {
+  color: #e9d5ff;
+  border-color: rgba(216,180,254,.25);
+  background: rgba(255,255,255,.05);
+}
+.cover { background: linear-gradient(135deg, #2a0a4a, #170a2b); }
+.drawer {
+  background: linear-gradient(180deg, #130822, #07030d 62%);
+}
+.icon-btn.active {
+  background: rgba(168,85,247,.16);
+  border-color: rgba(168,85,247,.4);
+}
+
+/* 1. Feed menos caixinha: post aberto, foto protagonista,
+   mais respiro entre um post e outro. Mídia inteira, sem corte. */
+.main { gap: 1.35rem; }
+.post {
+  background: #0b0516;
+  border-color: rgba(216,180,254,.09);
+  border-radius: 24px;
+  box-shadow: none;
+}
+.post-head { padding: .95rem 1.05rem .7rem; }
+.post-body { padding: .7rem 1.05rem 1.05rem; gap: .55rem; }
+.media-box { background: #05020a; }
+.stories {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: .35rem .15rem .15rem;
+}
+.skeleton-post { box-shadow: none; }
+
+/* 3. Hierarquia de texto: nome manda, tempo sussurra,
+   legenda lê fácil, contador não disputa com o ícone. */
+.username { font-size: 1rem; font-weight: 850; letter-spacing: -.01em; }
+.post-head .muted.small, .muted.small { font-size: .82rem; color: rgba(201,184,221,.78); }
+.caption { font-size: .96rem; line-height: 1.52; }
+.caption strong { font-weight: 850; }
+.icon-action-count { font-size: .85rem; font-weight: 700; color: rgba(233,221,255,.82); }
+.icon-action.active .icon-action-count { color: #f0abfc; }
+h1 { letter-spacing: -.02em; }
+h2 { font-size: 1.22rem; letter-spacing: -.015em; }
+.profile-username { font-size: 1.45rem; font-weight: 900; letter-spacing: -.02em; }
+.profile-display-name { color: var(--muted); font-weight: 650; }
+.stats strong { font-size: 1.12rem; font-weight: 900; }
+.price { letter-spacing: -.02em; }
+
+/* 4. Vazios que convidam: título claro, explicação curta
+   e caminho de ação logo abaixo. */
+.empty {
+  padding: 2.2rem 1.4rem;
+  display: grid;
+  justify-items: center;
+  gap: .35rem;
+  background: #0d0618;
+  box-shadow: none;
+}
+.empty h2 { margin: 0; font-size: 1.18rem; }
+.empty p { margin: 0; max-width: 42ch; line-height: 1.55; color: var(--muted); }
+.empty .row { margin-top: .8rem; }
+.messages-empty { text-align: center; padding: 1.6rem 1rem; display: grid; gap: .35rem; justify-items: center; }
+.messages-empty strong { font-size: 1.05rem; }
+.messages-empty p { margin: 0; color: var(--muted); line-height: 1.5; max-width: 38ch; }
+.evo-empty { text-align: center; display: grid; gap: .4rem; justify-items: center; padding: 1.4rem 1rem; }
+.evo-empty p { max-width: 44ch; line-height: 1.55; }
+
+/* 5. Descoberta das áreas: atalhos discretos no perfil
+   próprio e no Explorar, sem poluir a barra inferior. */
+.discovery-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .6rem;
+  margin: .9rem 0 .2rem;
+}
+.discovery-shortcut {
+  display: grid;
+  justify-items: center;
+  gap: .28rem;
+  padding: .85rem .4rem .75rem;
+  border: 1px solid rgba(216,180,254,.12);
+  border-radius: 18px;
+  background: rgba(255,255,255,.035);
+  color: var(--text);
+  text-align: center;
+  min-height: 44px;
+  transition: background .18s ease, transform .18s ease, border-color .18s ease;
+}
+.discovery-shortcut:hover {
+  background: rgba(168,85,247,.12);
+  border-color: rgba(168,85,247,.35);
+  transform: translateY(-1px);
+}
+.discovery-shortcut:active { transform: scale(.97); }
+.discovery-shortcut-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(168,85,247,.16);
+  color: #e9d5ff;
+}
+.discovery-shortcut strong { font-size: .86rem; font-weight: 850; }
+.discovery-shortcut small { font-size: .72rem; line-height: 1.3; color: rgba(201,184,221,.8); }
+@media (max-width: 430px) {
+  .discovery-shortcut small { display: none; }
+  .discovery-shortcut { padding: .7rem .3rem .6rem; }
+}
+
+/* 6. Consistência fina: mesmos raios, espaçamentos e ícones. */
+.list-item { border-radius: 18px; background: rgba(255,255,255,.03); }
+.grid-item { border-radius: 16px; }
+.panel { border-radius: 22px; }
+.post-actions .icon-action .ui-icon { width: 26px; height: 26px; }
+.explore-section-title { font-size: 1.08rem; font-weight: 900; letter-spacing: -.015em; margin: 1.1rem 0 .6rem; }
+
+/* 7. Micro-respostas: curtir pulsa, botão responde ao toque,
+   seguir muda com transição suave. */
+@keyframes like-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.35) rotate(-6deg); }
+  65% { transform: scale(.92); }
+  100% { transform: scale(1); }
+}
+.icon-action.like-pop .ui-icon { animation: like-pop .45s cubic-bezier(.22,.9,.28,1) both; color: #f43f5e; }
+.btn { transition: transform .15s ease, filter .15s ease, background .2s ease, color .2s ease; }
+.btn:hover:not(:disabled) { filter: brightness(1.08); }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.icon-btn, .tabs button, .nav button { transition: background .18s ease, color .18s ease, transform .15s ease, border-color .18s ease; }
+.icon-btn:active:not(:disabled), .tabs button:active { transform: scale(.96); }
+.toast { box-shadow: 0 16px 44px rgba(0,0,0,.45); }
+@media (prefers-reduced-motion: reduce) {
+  .icon-action.like-pop .ui-icon { animation: none; }
+  .btn, .icon-btn, .tabs button, .discovery-shortcut { transition: none; }
+  .btn:active:not(:disabled), .discovery-shortcut:active,
+  .icon-btn:active:not(:disabled), .tabs button:active { transform: none; }
+}
