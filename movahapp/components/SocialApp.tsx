@@ -1564,7 +1564,7 @@ export default function SocialApp() {
             onOpenProfile={openProfile}
             onReport={(type, id) => setReportTarget({ type, id })}
             canCreate={canPublishReels(me)}
-            onCreate={() => { setCreateInitialMode("reel"); setCreateLocked(false); setCreateKey((key) => key + 1); void changeView("create"); }}
+            onCreate={() => { setCreateInitialMode("reel"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }}
             onRetry={() => void changeView("reels")}
             onOpenCta={openPostCta}
             initialPostId={reelStartId}
@@ -3006,13 +3006,13 @@ function CreateView({
     }
   }
 
+  // Botão + só tem Publicação e Story: o Movah Play já tem acesso
+  // próprio no menu, e adicionar vídeo curto é dentro da tela dele
+  // (modo travado, só admin/autorizado).
   const modeTabs = (
     <div className="create-mode-tabs" role="tablist" aria-label="Tipo de criação">
       <button type="button" role="tab" aria-selected={mode === "feed"} className={mode === "feed" ? "active" : ""} onClick={() => changeMode("feed")}>Publicação</button>
       <button type="button" role="tab" aria-selected={mode === "story"} className={mode === "story" ? "active" : ""} onClick={() => changeMode("story")}>Story</button>
-      {mayPublishReel && (
-        <button type="button" role="tab" aria-selected={mode === "reel"} className={mode === "reel" ? "active" : ""} onClick={() => changeMode("reel")}>Movah Play</button>
-      )}
     </div>
   );
 
