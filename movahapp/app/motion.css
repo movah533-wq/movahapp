@@ -253,7 +253,7 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
   height: min(100cqh, 177.78cqw);
   border: 0; display: block; background: #000;
 }
-.reel-youtube-thumb { object-fit: cover; }
+.reel-youtube-thumb { object-fit: cover; z-index: 1; pointer-events: none; }
 .reel-tap {
   position: absolute; inset: 0; z-index: 2;
   border: 0; padding: 0; background: transparent; cursor: pointer;

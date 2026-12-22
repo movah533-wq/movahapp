@@ -51,6 +51,8 @@ export interface Post {
   post_type: "feed" | "reel";
   /** Movah Play por link: código do vídeo no YouTube (arquivo fica lá). */
   youtube_video_id?: string | null;
+  /** Curadoria externa da Movah: só no Movah Play, fora do feed/Explorar. */
+  is_external_curation?: boolean;
   /** Nulo = fixo. Preenchido = temporário, some ao expirar (24h). */
   expires_at?: string | null;
   allow_comments: boolean;

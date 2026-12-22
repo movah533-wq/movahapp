@@ -366,6 +366,16 @@ function officialApply(postType?: Post["post_type"]) {
   };
 }
 
+/**
+ * Curadoria externa da Movah (vídeos do YouTube selecionados) vive só
+ * no Movah Play: fora do feed e da grade do Explorar, pra não inundar
+ * a tela de quem segue o perfil oficial. Continua no Movah Play, no
+ * perfil @movah, nos salvos e na busca pela hashtag.
+ */
+function excludeExternalCuration(query: PostsQuery): PostsQuery {
+  return query.eq("is_external_curation", false);
+}
+
 function dropFutureOfficial(posts: Post[]): Post[] {
   return posts.filter(
     (post) => !(post.is_official && post.promotion_starts_at && new Date(post.promotion_starts_at) > new Date()),
@@ -382,8 +392,10 @@ export async function loadFeedPage(meId: string, cursor: string | null = null, l
   const authorIds = [meId, ...(follows ?? []).map((f: { following_id: string }) => f.following_id)];
   const cursors = decodeCursors(cursor);
   const [followed, official] = await Promise.all([
-    postsSourcePage(meId, cursors.followed ?? null, limit, (q) => q.in("author_id", authorIds)),
-    postsSourcePage(meId, cursors.official ?? null, limit, officialApply()),
+    postsSourcePage(meId, cursors.followed ?? null, limit, (q) =>
+      excludeExternalCuration(q.in("author_id", authorIds))),
+    postsSourcePage(meId, cursors.official ?? null, limit, (q) =>
+      excludeExternalCuration(officialApply()(q))),
   ]);
   official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
   return mergePostSources(
@@ -414,7 +426,7 @@ export async function loadExplorePage(
     if (!goalAuthorIds.length) return { items: [], hasMore: false, nextCursor: null };
   }
   const scope = (q: PostsQuery) => {
-    let query = q.neq("author_id", meId);
+    let query = excludeExternalCuration(q.neq("author_id", meId));
     if (goalAuthorIds) query = query.in("author_id", goalAuthorIds);
     return query;
   };

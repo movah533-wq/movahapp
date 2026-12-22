@@ -119,6 +119,19 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   const itemRefs = useRef<Array<HTMLElement | null>>([]);
   const videoRefs = useRef<Array<HTMLVideoElement | null>>([]);
 
+  // Aquecer a conexão com o YouTube ao entrar no Movah Play: trocar
+  // de vídeo não espera DNS/TLS de novo.
+  useEffect(() => {
+    for (const href of ["https://www.youtube-nocookie.com", "https://i.ytimg.com"]) {
+      if (document.head.querySelector(`link[data-movah-preconnect="${href}"]`)) continue;
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = href;
+      link.dataset.movahPreconnect = href;
+      document.head.appendChild(link);
+    }
+  }, []);
+
   useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => {
@@ -163,7 +176,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
           return index;
         });
       },
-      { root, threshold: [0.55, 0.75, 0.95] },
+      { root, threshold: [0.35, 0.55, 0.75, 0.95] },
     );
     itemRefs.current.forEach((item) => item && observer.observe(item));
     return () => observer.disconnect();
@@ -339,6 +352,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             me={me}
             index={index}
             active={index === activeIndex}
+            preloadNext={index === activeIndex + 1}
             muted={effectiveMuted}
             manualPaused={manualPaused}
             itemRef={(node) => { itemRefs.current[index] = node; }}
@@ -402,6 +416,8 @@ interface ReelItemProps {
   me: Profile;
   index: number;
   active: boolean;
+  /** Próximo vídeo: já nasce preparado (pausado), pra tocar na hora. */
+  preloadNext: boolean;
   muted: boolean;
   manualPaused: boolean;
   itemRef: (node: HTMLElement | null) => void;
@@ -427,6 +443,7 @@ function ReelItem({
   me,
   index,
   active,
+  preloadNext,
   muted,
   manualPaused,
   itemRef,
@@ -674,6 +691,7 @@ function ReelItem({
           videoId={post.youtube_video_id}
           title={post.caption || "Vídeo do Movah Play"}
           active={active}
+          preload={preloadNext}
           muted={muted}
           paused={manualPaused}
           onTogglePlayback={onTogglePlayback}
@@ -682,7 +700,7 @@ function ReelItem({
           onPlayingChange={setIsPlaying}
           onError={() => setVideoError(true)}
         />
-      ) : media?.media_type === "video" && videoSrc && !videoError && !active ? (
+      ) : media?.media_type === "video" && videoSrc && !videoError && !active && !preloadNext ? (
         // Vizinho não monta player nem baixa vídeo: só a capa leve.
         // O player nasce quando ele vira o vídeo atual e o anterior
         // é liberado — um vídeo de verdade por vez na memória.
@@ -701,7 +719,7 @@ function ReelItem({
           loop
           muted={muted}
           playsInline
-          preload={active ? "auto" : "none"}
+          preload={active || preloadNext ? "auto" : "none"}
           onClick={onTogglePlayback}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
@@ -956,6 +974,7 @@ function YouTubeReel({
   videoId,
   title,
   active,
+  preload,
   muted,
   paused,
   onTogglePlayback,
@@ -967,6 +986,8 @@ function YouTubeReel({
   videoId: string;
   title: string;
   active: boolean;
+  /** Próximo da fila: player já montado e bufferizado, pausado e mudo. */
+  preload: boolean;
   muted: boolean;
   paused: boolean;
   onTogglePlayback: () => void;
@@ -977,6 +998,10 @@ function YouTubeReel({
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
+  // Já começou a tocar de verdade: a miniatura nítida sai da frente.
+  const [started, setStarted] = useState(false);
+  const activeRef = useRef(active);
+  useEffect(() => { activeRef.current = active; }, [active]);
   // Endereço fixo na montagem: mudar autoplay/mute depois é por comando,
   // sem recarregar o vídeo.
   // Só nasce tocando se já é o vídeo ativo e não está pausado:
@@ -997,6 +1022,15 @@ function YouTubeReel({
 
   useEffect(() => {
     if (!ready) return;
+    if (!active && preload) {
+      // Próximo da fila: toca mudo por um instante só pra bufferizar
+      // o começo; ao confirmar que tocou, pausa e volta pro zero
+      // (tratado na mensagem do player). Chegando nele, é play e já
+      // está rodando — sem tela borrada esperando carregar.
+      sendCommand("mute");
+      sendCommand("playVideo");
+      return;
+    }
     sendCommand(muted ? "mute" : "unMute");
     if (!muted) sendCommand("setVolume", [100]);
     if (active && !paused && !document.hidden) sendCommand("playVideo");
@@ -1011,7 +1045,7 @@ function YouTubeReel({
       }, 3000);
       return () => window.clearTimeout(timer);
     }
-  }, [ready, active, paused, muted, sendCommand]);
+  }, [ready, active, preload, paused, muted, sendCommand]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -1036,6 +1070,13 @@ function YouTubeReel({
         if (typeof playerState === "number") {
           playingRef.current = playerState === 1;
           onPlayingChange(playerState === 1);
+          if (playerState === 1 && !activeRef.current) {
+            // Era só o pré-carregamento do próximo: começo já
+            // bufferizado, pausa e volta pro zero pra esperar a vez.
+            sendCommand("pauseVideo");
+            sendCommand("seekTo", [0, true]);
+          }
+          if (playerState === 1 && activeRef.current) setStarted(true);
           // Terminou: repete do começo por comando oficial, sem o
           // modo lista que mostrava anterior/próximo do YouTube.
           if (playerState === 0 && active && !paused && !document.hidden) {
@@ -1057,11 +1098,12 @@ function YouTubeReel({
         /* eslint-disable-next-line @next/next/no-img-element */
         <img className="reel-youtube-backdrop" src={youTubeVerticalThumbnailUrl(videoId)} alt="" aria-hidden="true" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
       )}
-      {/* Player do YouTube só no vídeo atual. Vizinho é miniatura
-          leve: três players vivos ao mesmo tempo estouravam a
-          memória e o app fechava sozinho no Movah Play. Ao trocar,
-          o player anterior desmonta e libera tudo. */}
-      {active ? (
+      {/* No máximo dois players vivos: o atual e o próximo já
+          preparado (pausado, mudo, começo bufferizado). O anterior
+          desmonta e libera a memória — três players tocando era o
+          que fechava o app; um só era o que deixava a troca lenta
+          e borrada. */}
+      {active || preload ? (
         <iframe
           ref={frameRef}
           className="reel-youtube-frame"
@@ -1077,7 +1119,10 @@ function YouTubeReel({
             setReady(true);
           }}
         />
-      ) : (
+      ) : null}
+      {/* Miniatura nítida na frente até o vídeo começar de verdade:
+          nada de tela borrada esperando. Some no primeiro play. */}
+      {!started && (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img className="reel-youtube-frame reel-youtube-thumb" src={youTubeVerticalThumbnailUrl(videoId)} alt="" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
       )}
