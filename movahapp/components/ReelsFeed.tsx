@@ -49,6 +49,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   );
   const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
   const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const activeIndexRef = useRef(initialIndex);
   const [tab, setTab] = useState<"all" | "friends">("all");
   // Aba Amigos: consulta própria paginada, não filtro da aba geral.
   const [friendsPosts, setFriendsPosts] = useState<Post[] | null>(null);
@@ -93,6 +94,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
 
   function switchTab(next: "all" | "friends") {
     setTab(next);
+    activeIndexRef.current = 0;
     setActiveIndex(0);
     setManualPaused(reducedMotion);
     requestAnimationFrame(() => containerRef.current?.scrollTo({ top: 0 }));
@@ -153,6 +155,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     const index = posts.findIndex((post) => post.id === initialPostId);
     if (index < 0) return;
     initialScrolledRef.current = initialPostId;
+    activeIndexRef.current = index;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setActiveIndex(index);
     requestAnimationFrame(() => {
@@ -161,26 +164,51 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     });
   }, [posts, initialPostId]);
 
+  // Foco pela posição da rolagem, não por limiares de visibilidade:
+  // cada vídeo ocupa exatamente a altura da tela, então o vídeo em
+  // foco é o mais perto do topo da rolagem. Passou da metade, o foco
+  // já troca — o anterior pausa e o novo dá play sozinho. O
+  // IntersectionObserver antigo só olhava os itens que cruzavam um
+  // limiar naquele instante e às vezes perdia a troca: a pessoa
+  // chegava no vídeo novo e ele ficava parado até rolar de novo.
   useEffect(() => {
     const root = containerRef.current;
     if (!root || !posts.length) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-        if (!visible) return;
-        const index = Number((visible.target as HTMLElement).dataset.index ?? 0);
-        setActiveIndex((current) => {
-          if (current !== index) setManualPaused(reducedMotionRef.current);
-          return index;
-        });
-      },
-      { root, threshold: [0.35, 0.55, 0.75, 0.95] },
-    );
-    itemRefs.current.forEach((item) => item && observer.observe(item));
-    return () => observer.disconnect();
-  }, [posts]);
+    let raf = 0;
+    let settleTimer = 0;
+    const updateFocus = () => {
+      const height = root.clientHeight;
+      if (!height) return;
+      const index = Math.min(
+        posts.length - 1,
+        Math.max(0, Math.round(root.scrollTop / height)),
+      );
+      if (index !== activeIndexRef.current) {
+        activeIndexRef.current = index;
+        setActiveIndex(index);
+        setManualPaused(reducedMotionRef.current);
+      }
+    };
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(updateFocus);
+      // Parou no meio entre dois vídeos: quando a rolagem assenta
+      // (snap), confere o foco de novo pra ninguém ficar parado.
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(updateFocus, 120);
+    };
+    root.addEventListener("scroll", onScroll, { passive: true });
+    root.addEventListener("scrollend", updateFocus);
+    // Sem conferir já na montagem: o foco inicial (vídeo tocado de
+    // fora) é aplicado pela rolagem inicial, e o scroll dela mesmo
+    // confirma o foco aqui.
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+      root.removeEventListener("scroll", onScroll);
+      root.removeEventListener("scrollend", updateFocus);
+    };
+  }, [posts.length]);
 
   const syncPlayback = useCallback(() => {
     videoRefs.current.forEach((video, index) => {
@@ -268,6 +296,11 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
 
   function move(delta: number) {
     const next = Math.min(posts.length - 1, Math.max(0, activeIndex + delta));
+    if (next !== activeIndexRef.current) {
+      activeIndexRef.current = next;
+      setActiveIndex(next);
+      setManualPaused(reducedMotionRef.current);
+    }
     itemRefs.current[next]?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
   }
 
@@ -721,6 +754,14 @@ function ReelItem({
           playsInline
           preload={active || preloadNext ? "auto" : "none"}
           onClick={onTogglePlayback}
+          onCanPlay={(event) => {
+            if (active && !manualPaused && !document.hidden) {
+              const video = event.currentTarget;
+              video.volume = 1;
+              video.muted = muted;
+              void video.play().catch(() => { if (!muted) onSoundBlocked(); });
+            }
+          }}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onError={() => {
@@ -1022,6 +1063,12 @@ function YouTubeReel({
 
   useEffect(() => {
     if (!ready) return;
+    const handshake = () => {
+      frameRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: "listening", id: videoId }),
+        "https://www.youtube-nocookie.com",
+      );
+    };
     if (!active && preload) {
       // Próximo da fila: toca mudo por um instante só pra bufferizar
       // o começo; ao confirmar que tocou, pausa e volta pro zero
@@ -1035,17 +1082,33 @@ function YouTubeReel({
     if (!muted) sendCommand("setVolume", [100]);
     if (active && !paused && !document.hidden) sendCommand("playVideo");
     else sendCommand("pauseVideo");
+    if (!active || paused) return;
+    // Comando enviado antes de o player aceitar ordens se perde e o
+    // vídeo em foco ficava parado na miniatura. Repete o play (com o
+    // aperto de mão) até o player confirmar que está tocando; se
+    // pausar por fora sem a pessoa pedir, volta a tocar sozinho.
+    // Pausa manual (paused) desliga a repetição na hora.
+    const retry = window.setInterval(() => {
+      if (document.hidden || playingRef.current) return;
+      handshake();
+      sendCommand(muted ? "mute" : "unMute");
+      if (!muted) sendCommand("setVolume", [100]);
+      sendCommand("playVideo");
+    }, 700);
     // Som ligado é o padrão, mas o navegador pode barrar o autoplay
     // com som e deixar o player parado na miniatura. Se não tocar
     // em poucos segundos, avisa pra tocar mudo por enquanto — o
     // primeiro toque da pessoa liga o som sem pausar.
-    if (active && !paused && !muted) {
-      const timer = window.setTimeout(() => {
-        if (!playingRef.current) onSoundBlockedRef.current();
-      }, 3000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [ready, active, preload, paused, muted, sendCommand]);
+    const timer = !muted
+      ? window.setTimeout(() => {
+          if (!playingRef.current) onSoundBlockedRef.current();
+        }, 3000)
+      : 0;
+    return () => {
+      window.clearInterval(retry);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [ready, active, preload, paused, muted, sendCommand, videoId]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
