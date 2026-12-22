@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { loadReelsPage } from "@/lib/data";
 import { countShareOnce } from "@/lib/sharePost";
 import Comments, { RichText } from "@/components/Comments";
 import { friendlyErrorMessage } from "@/lib/auth";
@@ -107,21 +106,9 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   // Direção da última rolagem: o vizinho preparado (bufferizado) é o
   // da direção em que a pessoa está andando — pra frente ou pra trás.
   const [scrollDirection, setScrollDirection] = useState(1);
-  const [tab, setTab] = useState<"all" | "friends">("all");
-  // Aba Amigos: consulta própria paginada, não filtro da aba geral.
-  const [friendsPosts, setFriendsPosts] = useState<Post[] | null>(null);
-  const [friendsCursor, setFriendsCursor] = useState<string | null>(null);
-  const [friendsHasMore, setFriendsHasMore] = useState(false);
-  const [friendsLoading, setFriendsLoading] = useState(false);
-  const [friendsError, setFriendsError] = useState("");
-  const friendsLoadingRef = useRef(false);
-  const posts = useMemo(
-    () => (tab === "friends" ? (friendsPosts ?? []) : shuffledPosts),
-    [tab, friendsPosts, shuffledPosts],
-  );
-  const effectiveHasMore = tab === "all" ? Boolean(hasMore) : friendsHasMore;
-  const loopEnabled = posts.length > 1 && !effectiveHasMore && !loading
-    && !(tab === "friends" && friendsLoading);
+  const posts = shuffledPosts;
+  const effectiveHasMore = Boolean(hasMore);
+  const loopEnabled = posts.length > 1 && !effectiveHasMore && !loading;
   // Loop infinito com três cópias da lista (anterior, atual, próxima):
   // passou do último, entra na cópia seguinte já no primeiro vídeo,
   // sem teleportar nem remontar o player. Ao entrar numa cópia da
@@ -135,53 +122,6 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     [loopEnabled, copyStart, posts],
   );
 
-  const loadFriends = useCallback(async (cursor: string | null) => {
-    if (friendsLoadingRef.current) return;
-    friendsLoadingRef.current = true;
-    setFriendsLoading(true);
-    setFriendsError("");
-    try {
-      const page = await loadReelsPage(me.id, cursor, 10, false, true);
-      setFriendsPosts((current) => {
-        if (!cursor) return page.items;
-        const seen = new Set((current ?? []).map((post) => post.id));
-        return [...(current ?? []), ...page.items.filter((post) => !seen.has(post.id))];
-      });
-      setFriendsCursor(page.nextCursor);
-      setFriendsHasMore(page.hasMore);
-    } catch {
-      setFriendsError("Não foi possível carregar os vídeos de quem você segue agora.");
-    } finally {
-      friendsLoadingRef.current = false;
-      setFriendsLoading(false);
-    }
-  }, [me.id]);
-
-  // Curtida/salvo/contadores valem nas duas abas: quem muda avisa
-  // aqui e a cópia da aba Amigos acompanha na hora.
-  const handleEngagementChanged = useCallback((postId: string, patch: Partial<Post>) => {
-    setFriendsPosts((rows) => rows?.map((post) => (post.id === postId ? { ...post, ...patch } : post)) ?? rows);
-    onEngagementChanged?.(postId, patch);
-  }, [onEngagementChanged]);
-
-  function switchTab(next: "all" | "friends") {
-    setTab(next);
-    activeIndexRef.current = 0;
-    setActiveIndex(0);
-    setCopyStart(-1);
-    prevLoopRef.current = false;
-    setScrollDirection(1);
-    setManualPaused(reducedMotion);
-    // Alinha no vídeo em foco (com loop, a cópia do meio), não no
-    // topo cru — senão a troca de aba desfaz o ajuste do loop.
-    requestAnimationFrame(() => {
-      const root = containerRef.current;
-      if (root) root.scrollTo({ top: activeIndexRef.current * root.clientHeight });
-    });
-    // Amigos recarrega toda vez que entra: vídeo novo de quem a
-    // pessoa segue (ou de quem ela passou a seguir) aparece.
-    if (next === "friends") void loadFriends(null);
-  }
   // Som ligado (alto) por padrão no Movah Play: só fica mudo se a
   // pessoa desativar, e essa escolha fica lembrada no aparelho.
   const [muted, setMuted] = useState(() => {
@@ -419,17 +359,13 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   useEffect(() => {
     const postIndex = posts.length ? activeIndex % posts.length : 0;
     if (postIndex < posts.length - 3) return;
-    const key = `${tab}:${posts.length}`;
+    const key = `all:${posts.length}`;
     if (loadMoreAtRef.current === key) return;
-    if (tab === "all" && hasMore && onLoadMore) {
+    if (hasMore && onLoadMore) {
       loadMoreAtRef.current = key;
       onLoadMore();
-    } else if (tab === "friends" && friendsHasMore && !friendsLoading) {
-      loadMoreAtRef.current = key;
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      void loadFriends(friendsCursor);
     }
-  }, [activeIndex, hasMore, onLoadMore, posts.length, tab, friendsHasMore, friendsLoading, friendsCursor, loadFriends]);
+  }, [activeIndex, hasMore, onLoadMore, posts.length]);
 
   function move(delta: number) {
     const next = Math.min(displayPosts.length - 1, Math.max(0, activeIndex + delta));
@@ -446,29 +382,6 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     return (
       <section className="reels-state" aria-label="Movah Play">
         <Loading inline text="Carregando o Movah Play..." />
-      </section>
-    );
-  }
-
-  if (tab === "friends" && friendsLoading && posts.length === 0) {
-    return (
-      <section className="reels-state" aria-label="Movah Play de amigos">
-        <Loading inline text="Carregando vídeos de quem você segue..." />
-      </section>
-    );
-  }
-
-  if (!friendsLoading && posts.length === 0 && tab === "friends") {
-    return (
-      <section className="reels-state" aria-label="Movah Play de amigos">
-        <Empty title={friendsError ? "Não foi possível carregar" : "Nenhum vídeo de quem você segue ainda"}>
-          <p>{friendsError || "Quando alguém que você segue publicar um vídeo no Movah Play, ele aparece aqui."}</p>
-          <div className="row" style={{ justifyContent: "center" }}>
-            {friendsError
-              ? <button className="btn secondary" onClick={() => void loadFriends(null)}>Tentar novamente</button>
-              : <button className="btn" onClick={() => switchTab("all")}>Ver todos os vídeos</button>}
-          </div>
-        </Empty>
       </section>
     );
   }
@@ -548,11 +461,8 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             onOpenCta={onOpenCta}
             followStatusOverride={followStatusById?.[post.author_id]}
             onFollowChanged={onFollowChanged}
-            onEngagementChanged={handleEngagementChanged}
-            onDeleted={(postId) => {
-              setFriendsPosts((rows) => rows?.filter((row) => row.id !== postId) ?? rows);
-              onDeleted?.(postId);
-            }}
+            onEngagementChanged={onEngagementChanged}
+            onDeleted={onDeleted}
             onHashtag={onHashtag}
             onMention={onMention}
             onNotice={onNotice}
@@ -561,20 +471,13 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
           )
         ))}
       </div>
-      <div className="reels-topbar">
-        {canCreate ? (
+      {canCreate && (
+        <div className="reels-topbar">
           <button type="button" className="reels-create" onClick={onCreate} aria-label="Publicar no Movah Play" title="Publicar no Movah Play">
             <Icon name="plus" size={26} />
           </button>
-        ) : (
-          <span className="reels-topbar-spacer" aria-hidden="true" />
-        )}
-        <div className="reels-tabs" role="tablist" aria-label="Filtrar o Movah Play">
-          <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => switchTab("all")}>Movah Play</button>
-          <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => switchTab("friends")}>Amigos</button>
         </div>
-        <span className="reels-topbar-spacer" aria-hidden="true" />
-      </div>
+      )}
     </section>
   );
 }
