@@ -143,6 +143,8 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { target: "feed", label: "Início" },
       { target: "explore", label: "Explorar" },
       { target: "reels", label: "Movah Play" },
+      { target: "podcasts", label: "Podcasts" },
+      { target: "radio", label: "Rádio Movah" },
       { target: "create", label: "Publicar" },
       { target: "messages", label: "Mensagens" },
       { target: "notifications", label: "Notificações" },
@@ -153,8 +155,6 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { target: "evolution", label: "Evolução" },
       { target: "health", label: "Saúde" },
-      { target: "podcasts", label: "Podcasts" },
-      { target: "radio", label: "Rádio Movah" },
       { target: "challenges", label: "Desafios" },
       { target: "programs", label: "Programas" },
       { target: "shop", label: "Loja" },
