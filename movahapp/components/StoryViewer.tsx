@@ -1,5 +1,6 @@
 "use client";
 
+import { withVariantPaths } from "@/lib/mediaVariants";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Avatar, ConfirmDialog, MovahLoader, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon } from "@/components/icons";
@@ -387,7 +388,7 @@ export default function StoryViewer({
       if (error) throw error;
       const { error: mediaError } = await supabase.storage
         .from("story-media")
-        .remove([story.storage_path]);
+        .remove(withVariantPaths([story.storage_path]));
       setConfirmingDelete(false);
       // Posição seguinte calculada antes de remover da lista.
       const wasLastOverall = groupIndex >= liveGroups.length - 1

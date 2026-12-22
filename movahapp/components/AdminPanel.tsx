@@ -1,10 +1,11 @@
 "use client";
 
+import { uploadMediaWithVariants, withVariantPaths } from "@/lib/mediaVariants";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, VideoThumb } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { FramedFileInput } from "@/components/MediaEditor";
-import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
+import { captureVideoFrame, optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
@@ -464,7 +465,7 @@ export default function AdminPanel({
         });
         if (error) throw error;
         if (mediaPath) {
-          await supabase.storage.from("message-media").remove([mediaPath as string]);
+          await supabase.storage.from("message-media").remove(withVariantPaths([mediaPath as string]));
         }
         onNotice("Mensagem denunciada removida e denúncia resolvida.");
         await load();
@@ -485,7 +486,7 @@ export default function AdminPanel({
       const { error } = await supabase.from(table).delete().eq("id", report.target_id);
       if (error) throw error;
       if (storageBucket && storagePaths.length) {
-        await supabase.storage.from(storageBucket).remove(storagePaths);
+        await supabase.storage.from(storageBucket).remove(withVariantPaths(storagePaths));
       }
       await logAction("delete_reported_content", report.target_type, report.target_id, { report_id: report.id });
       await updateReport(report, "resolved");
@@ -1276,21 +1277,18 @@ function AdminOfficialPosts({
         results.push(result);
         const file = result.file;
         const path = `${me.id}/${postId}/${safeFileName(file.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("post-media")
-          .upload(path, file, { contentType: file.type });
+        const { error: uploadError } = await uploadMediaWithVariants("post-media", path, file);
         if (uploadError) throw uploadError;
         uploadedPaths.push(path);
         let coverPath: string | null = null;
         const chosenCover = file.type.startsWith("video/")
           ? covers[`${selected.name}-${selected.lastModified}-${selected.size}`]
+            ?? await captureVideoFrame(file, 0.1).catch(() => undefined)
           : undefined;
         if (chosenCover) {
           const coverResult = await optimizeMediaForUpload(chosenCover, { maxDimension: 1080, quality: 0.82 });
           coverPath = `${me.id}/${postId}/capa-${safeFileName(coverResult.file.name)}`;
-          const { error: coverError } = await supabase.storage
-            .from("post-media")
-            .upload(coverPath, coverResult.file, { contentType: coverResult.file.type });
+          const { error: coverError } = await uploadMediaWithVariants("post-media", coverPath, coverResult.file);
           if (coverError) throw coverError;
           uploadedPaths.push(coverPath);
         }
@@ -1304,7 +1302,7 @@ function AdminOfficialPosts({
         if (mediaError) throw mediaError;
       }
     } catch (err) {
-      if (uploadedPaths.length) await supabase.storage.from("post-media").remove(uploadedPaths);
+      if (uploadedPaths.length) await supabase.storage.from("post-media").remove(withVariantPaths(uploadedPaths));
       throw err;
     } finally {
       setOptimizing(null);
@@ -1420,7 +1418,7 @@ function AdminOfficialPosts({
       const paths = (post.media ?? []).flatMap((media) => media.cover_path ? [media.storage_path, media.cover_path] : [media.storage_path]);
       const { error } = await supabase.from("posts").delete().eq("id", post.id);
       if (error) throw error;
-      if (paths.length) await supabase.storage.from("post-media").remove(paths);
+      if (paths.length) await supabase.storage.from("post-media").remove(withVariantPaths(paths));
       await logAdminAction(me.id, "delete_official_post", "post", post.id, {
         caption: post.caption.slice(0, 160),
         post_type: post.post_type,
@@ -1446,7 +1444,7 @@ function AdminOfficialPosts({
       const supabase = getSupabase();
       const { error } = await supabase.from("post_media").delete().eq("id", mediaId);
       if (error) throw error;
-      await supabase.storage.from("post-media").remove([storagePath]);
+      await supabase.storage.from("post-media").remove(withVariantPaths([storagePath]));
       await logAdminAction(me.id, "delete_official_post_media", "post", post.id, { media_id: mediaId });
       onNotice("Mídia removida.");
       await reload();
@@ -1788,7 +1786,7 @@ function AdminContent({
       const { error } = await supabase.from(table).delete().eq("id", id);
       if (error) throw error;
       if (storageBucket && storagePaths.length) {
-        await supabase.storage.from(storageBucket).remove(storagePaths);
+        await supabase.storage.from(storageBucket).remove(withVariantPaths(storagePaths));
       }
       await logAdminAction(me.id, `delete_${kind}`, kind, id);
       onNotice("Conteúdo excluído.");
@@ -3123,7 +3121,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
         const result = await optimizeMediaForUpload(cover);
         results.push(result);
         const path = `${programId}/cover/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("program-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", path, result.file, { upsert: true });
         if (uploadError) throw uploadError;
         const { error } = await supabase.from("training_programs").update({ cover_path: path }).eq("id", programId);
         if (error) throw error;
@@ -3682,16 +3680,14 @@ function AdminProgramContent({
         setOptimizing(null);
         results.push(result);
         videoPath = `${program.id}/lessons/${lessonId}/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(videoPath, result.file, { contentType: result.file.type, upsert: true });
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", videoPath, result.file, { upsert: true });
         if (uploadError) throw uploadError;
       }
       if (attachment) {
         const result = await optimizeMediaForUpload(attachment);
         results.push(result);
         attachmentPath = `${program.id}/lessons/${lessonId}/anexo-${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(attachmentPath, result.file, { contentType: result.file.type, upsert: true });
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", attachmentPath, result.file, { upsert: true });
         if (uploadError) throw uploadError;
       }
 
@@ -3758,7 +3754,7 @@ function AdminProgramContent({
       const { error } = await supabase.from("program_lessons").delete().eq("id", item.id);
       if (error) throw error;
       const paths = [content?.video_path, content?.attachment_path].filter(Boolean) as string[];
-      if (paths.length) await supabase.storage.from("program-media").remove(paths);
+      if (paths.length) await supabase.storage.from("program-media").remove(withVariantPaths(paths));
       await logAdminAction(me.id, "delete_program_lesson", "program", program.id, {
         lesson_id: item.id,
         title: item.title,
@@ -4210,7 +4206,7 @@ function AdminProducts({
         const result = await optimizeMediaForUpload(image);
         results.push(result);
         const path = `${productId}/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("product-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
+        const { error: uploadError } = await uploadMediaWithVariants("product-media", path, result.file, { upsert: true });
         if (uploadError) throw uploadError;
         const nextPosition = Math.max(-1, ...(editing?.images ?? []).map((item) => item.position)) + 1;
         const { data: imageRow, error } = await supabase.from("product_images").insert({
@@ -4394,7 +4390,7 @@ function AdminProducts({
       const paths = product.images?.map((item) => item.storage_path).filter((path) => !path.startsWith("examples/")) ?? [];
       const { error } = await supabase.from("products").delete().eq("id", product.id);
       if (error) throw error;
-      if (paths.length) await supabase.storage.from("product-media").remove(paths);
+      if (paths.length) await supabase.storage.from("product-media").remove(withVariantPaths(paths));
       await logAdminAction(me.id, "delete_product", "product", product.id, { name: product.name });
       onNotice("Produto excluído.");
       await reload();
@@ -4523,7 +4519,7 @@ function AdminProducts({
       const supabase = getSupabase();
       const { error } = await supabase.from("product_images").delete().eq("id", imageId);
       if (error) throw error;
-      await supabase.storage.from("product-media").remove([storagePath]);
+      await supabase.storage.from("product-media").remove(withVariantPaths([storagePath]));
       await logAdminAction(me.id, "delete_product_image", "product", product.id, { image_id: imageId });
       onNotice("Imagem excluída.");
       setImageProduct(null);

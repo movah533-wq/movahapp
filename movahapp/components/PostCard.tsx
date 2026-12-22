@@ -1,5 +1,6 @@
 "use client";
 
+import { withVariantPaths } from "@/lib/mediaVariants";
 import { useEffect, useRef, useState } from "react";
 import { friendlyErrorMessage } from "@/lib/auth";
 import { countShareOnce } from "@/lib/sharePost";
@@ -7,7 +8,7 @@ import Comments, { RichText } from "@/components/Comments";
 import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, temporaryPostLabel, type Post, type PostMedia, type Profile } from "@/lib/types";
-import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame } from "@/components/ui";
+import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame, useVariantPoster } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 import { youTubeThumbnailUrl } from "@/lib/youtube";
 
@@ -195,7 +196,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       if (error) throw error;
       setConfirmingDelete(false);
       if (paths.length) {
-        const { error: mediaError } = await supabase.storage.from("post-media").remove(paths);
+        const { error: mediaError } = await supabase.storage.from("post-media").remove(withVariantPaths(paths));
         if (mediaError) {
           // A publicação saiu, mas a mídia ficou: avisa em vez de ignorar.
           onError("A publicação foi excluída, mas a mídia dela não pôde ser apagada agora.");
@@ -481,6 +482,29 @@ function RenewVideo({
   const [src, setSrc] = useState<string | null>(media.url ?? null);
   const renewedRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const poster = useVariantPoster("post-media", media.cover_path, media.cover_url, 720);
+  // Vídeo fora da tela não baixa nada: nem metadado. Perto da tela,
+  // busca o começo pra mostrar o frame e tocar sem espera longa.
+  const [nearViewport, setNearViewport] = useState(false);
+  useEffect(() => {
+    if (nearViewport) return;
+    const element = videoRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "600px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [nearViewport]);
   // Fora do slide atual o vídeo pausa de verdade (não fica tocando escondido).
   useEffect(() => {
     if (!active) videoRef.current?.pause();
@@ -494,12 +518,12 @@ function RenewVideo({
   return (
     <video
       ref={videoRef}
-      src={src}
-      poster={media.cover_url ?? undefined}
+      src={nearViewport ? src : undefined}
+      poster={poster}
       controls={controls}
       muted={muted}
       playsInline
-      preload={preload === "none" ? "metadata" : preload}
+      preload={nearViewport && preload !== "none" ? "metadata" : "none"}
       onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)}
       onError={() => {
         if (renewedRef.current) return;

@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadMediaWithVariants } from "@/lib/mediaVariants";
 import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import { FramedFileInput } from "@/components/MediaEditor";
@@ -207,8 +208,7 @@ export default function AdminChallenges({
         const result = await optimizeMediaForUpload(cover);
         results.push(result);
         const path = `challenges/${challengeId}/cover/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", path, result.file, { upsert: true });
         if (uploadError) throw uploadError;
         const { error } = await supabase.from("challenges")
           .update({ cover_path: path }).eq("id", challengeId);
@@ -946,8 +946,7 @@ function AdminChallengeContent({
     const result = await optimizeMediaForUpload(file);
     results.push(result);
     const finalPath = `${path}/${safeFileName(result.file.name)}`;
-    const { error } = await getSupabase().storage
-      .from("program-media").upload(finalPath, result.file, { contentType: result.file.type, upsert: true });
+    const { error } = await uploadMediaWithVariants("program-media", finalPath, result.file, { upsert: true });
     if (error) throw error;
     return finalPath;
   }

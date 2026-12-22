@@ -8,7 +8,7 @@
  * que o original. GIF animado não é mexido.
  *
  * Vídeo da galeria: quando é grande, re-codifica de verdade no aparelho
- * (canvas + MediaRecorder, até 720p e ~2,5 Mbps), com progresso e
+ * (canvas + MediaRecorder, até 720p e ~1,7 Mbps), com progresso e
  * cancelamento. A re-codificação roda em tempo real, então vídeo longo
  * demais, falha do navegador ou resultado maior caem pro arquivo
  * original — nunca fingimos compressão e nunca travamos o envio.
@@ -21,9 +21,9 @@ export interface OptimizeProgress {
 }
 
 export interface OptimizeOptions {
-  /** Lado maior máximo da foto (px). Padrão 1600; perfil usa 800. */
+  /** Lado maior máximo da foto (px). Padrão 1440; perfil usa 800. */
   maxDimension?: number;
-  /** Qualidade da foto (0–1). Padrão 0.82; evolução usa um pouco mais. */
+  /** Qualidade da foto (0–1). Padrão 0.8; evolução usa um pouco mais. */
   quality?: number;
   /** Tenta re-codificar vídeo grande da galeria. Padrão true. */
   allowVideo?: boolean;
@@ -63,9 +63,9 @@ export interface OptimizeResult {
 }
 
 const VIDEO_MAX_DIMENSION = 1280; // 720p (lado maior)
-const VIDEO_BITS_PER_SECOND = 2_500_000;
+const VIDEO_BITS_PER_SECOND = 1_700_000;
 const AUDIO_BITS_PER_SECOND = 96_000;
-const VIDEO_MIN_BYTES_TO_OPTIMIZE = 8 * 1024 * 1024;
+const VIDEO_MIN_BYTES_TO_OPTIMIZE = 4 * 1024 * 1024;
 const DEFAULT_MAX_VIDEO_SECONDS = 180;
 
 export function formatFileSize(bytes: number): string {
@@ -208,8 +208,8 @@ async function stripGifMetadata(file: File): Promise<OptimizeResult> {
 async function optimizePhoto(file: File, options: OptimizeOptions): Promise<OptimizeResult> {
   if (file.type === "image/gif") return stripGifMetadata(file);
 
-  const maxDimension = options.maxDimension ?? 1600;
-  const quality = options.quality ?? 0.82;
+  const maxDimension = options.maxDimension ?? 1440;
+  const quality = options.quality ?? 0.8;
   const decoded = await decodeImage(file);
   try {
     const { width, height } = decoded;

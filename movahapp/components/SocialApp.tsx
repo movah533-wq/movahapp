@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadMediaWithVariants, withVariantPaths } from "@/lib/mediaVariants";
 import MovahLogo from "@/components/MovahLogo";
 import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
@@ -36,7 +37,7 @@ import PreviewVideo from "@/components/PreviewVideo";
 import { validateMediaFiles } from "@/lib/mediaValidation";
 import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
 import { openOverlay } from "@/lib/overlay";
-import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
+import { captureVideoFrame, optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
 import {
   getProfile,
@@ -2391,7 +2392,7 @@ function ExploreView({
         ) : media?.url ? (
           media.media_type === "video"
             ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
-            : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
+            : <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={360} width={360} height={360} />
         ) : (
           <span className="explore-tile-text">{post.caption || `@${post.author?.username ?? ""}`}</span>
         )}
@@ -3140,7 +3141,7 @@ function CreateView({
         const file = uploadFiles[0];
         const storyId = crypto.randomUUID();
         const path = `${me.id}/${storyId}/${safeFileName(file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("story-media").upload(path, file, { contentType: file.type });
+        const { error: uploadError } = await uploadMediaWithVariants("story-media", path, file);
         if (uploadError) throw uploadError;
         const { error } = await supabase.from("stories").insert({
           id: storyId,
@@ -3150,7 +3151,7 @@ function CreateView({
           caption,
         });
         if (error) {
-          await supabase.storage.from("story-media").remove([path]);
+          await supabase.storage.from("story-media").remove(withVariantPaths([path]));
           throw error;
         }
         await onDone(withOptimizationNotice("Story publicado por 24 horas.", results));
@@ -3166,18 +3167,22 @@ function CreateView({
       try {
         for (const [position, file] of uploadFiles.entries()) {
           const path = `${me.id}/${postId}/${position}-${safeFileName(file.name)}`;
-          const { error: uploadError } = await supabase.storage.from("post-media").upload(path, file, { contentType: file.type });
+          const { error: uploadError } = await uploadMediaWithVariants("post-media", path, file);
           if (uploadError) throw uploadError;
           uploadedPaths.push(path);
           mediaPaths.push(path);
           // Capa escolhida: comprimida como as outras imagens e
           // guardada junto do vídeo (some junto quando ele some).
-          const chosenCover = file.type.startsWith("video/") ? covers[coverKeyFor(files[position])] : undefined;
+          // Sem capa escolhida, o primeiro frame vira a capa: a grade
+          // mostra imagem leve em vez de baixar o vídeo pra miniatura.
+          const chosenCover = file.type.startsWith("video/")
+            ? covers[coverKeyFor(files[position])] ?? await captureVideoFrame(file, 0.1).catch(() => undefined)
+            : undefined;
           if (chosenCover) {
             const coverResult = await optimizeMediaForUpload(chosenCover, { maxDimension: 1080, quality: 0.82 });
             const coverFile = coverResult.file;
             const coverPath = `${me.id}/${postId}/${position}-capa-${safeFileName(coverFile.name)}`;
-            const { error: coverError } = await supabase.storage.from("post-media").upload(coverPath, coverFile, { contentType: coverFile.type });
+            const { error: coverError } = await uploadMediaWithVariants("post-media", coverPath, coverFile);
             if (coverError) throw coverError;
             uploadedPaths.push(coverPath);
             coverPaths[position] = coverPath;
@@ -3219,7 +3224,7 @@ function CreateView({
         ));
       } catch (err) {
         if (uploadedPaths.length) {
-          const { error: cleanupError } = await supabase.storage.from("post-media").remove(uploadedPaths);
+          const { error: cleanupError } = await supabase.storage.from("post-media").remove(withVariantPaths(uploadedPaths));
           if (cleanupError) {
             onError("Não foi possível publicar e a mídia enviada não pôde ser limpa agora. Tente de novo.");
             return;
@@ -4131,7 +4136,7 @@ function ProfileView({
                   : media?.url && (media.media_type === "video"
                     ? <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />
                     : (
-                      <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={540} width={540} height={540} />
+                      <SignedImage bucket="post-media" path={media.storage_path} url={media.url} alt="" transformWidth={360} width={360} height={360} />
                     ))}
                 {(post.post_type === "reel" || (post.media?.length ?? 0) > 1) && (
                   <span className="grid-item-badge"><Icon name={post.post_type === "reel" ? "reels" : "gallery"} /></span>
@@ -4546,7 +4551,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
       const result = await optimizeMediaForUpload(photo, { maxDimension: 1600, quality: 0.88 });
       results.push(result);
       photoPath = `${me.id}/${entryId}/${safeFileName(result.file.name)}`;
-      const { error: uploadError } = await supabase.storage.from("evolution-media").upload(photoPath, result.file, { contentType: result.file.type });
+      const { error: uploadError } = await uploadMediaWithVariants("evolution-media", photoPath, result.file);
       if (uploadError) throw uploadError;
       const measurements: Record<string, number> = {};
       for (const [key, value] of Object.entries({
@@ -4577,7 +4582,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
       onNotice(withOptimizationNotice(form.visibility === "private" ? "Foto salva na sua linha do tempo, privada — só você vê." : "Foto salva e compartilhada conforme sua escolha.", results));
       await load();
     } catch (err) {
-      if (photoPath) await supabase.storage.from("evolution-media").remove([photoPath]);
+      if (photoPath) await supabase.storage.from("evolution-media").remove(withVariantPaths([photoPath]));
       setAddError(errorMessage(err, "Não deu pra salvar agora. Confira a conexão e tente de novo."));
     } finally {
       setBusy(false);
@@ -4624,7 +4629,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
       }
       if (entry.photo_path) {
         const { error: storageError } = await supabase.storage
-          .from("evolution-media").remove([entry.photo_path]);
+          .from("evolution-media").remove(withVariantPaths([entry.photo_path]));
         if (storageError) {
           onError("Não deu pra apagar a foto agora, então o registro continua aí. Tente de novo daqui a pouco.");
           return;
@@ -7935,9 +7940,7 @@ function MessagesView({
       results.push(result);
       attachment = result.file;
       payload.mediaPath = `${payload.conversationId}/${me.id}/${safeFileName(attachment.name)}`;
-      const { error: uploadError } = await supabase.storage
-        .from("message-media")
-        .upload(payload.mediaPath, attachment, { contentType: attachment.type });
+      const { error: uploadError } = await uploadMediaWithVariants("message-media", payload.mediaPath, attachment);
       if (uploadError) {
         payload.mediaPath = null;
         throw uploadError;
@@ -7977,7 +7980,7 @@ function MessagesView({
       if (!existing) throw error;
       row = existing as MessageRow;
       if (payload.mediaPath && row.media_path !== payload.mediaPath) {
-        await supabase.storage.from("message-media").remove([payload.mediaPath]);
+        await supabase.storage.from("message-media").remove(withVariantPaths([payload.mediaPath]));
       }
     }
     if (!row) throw new Error("Não foi possível enviar agora. Tente de novo.");
@@ -8125,7 +8128,7 @@ function MessagesView({
     const payload = pendingSendsRef.current.get(clientId);
     pendingSendsRef.current.delete(clientId);
     if (payload?.mediaPath) {
-      void getSupabase().storage.from("message-media").remove([payload.mediaPath]).catch(() => undefined);
+      void getSupabase().storage.from("message-media").remove(withVariantPaths([payload.mediaPath])).catch(() => undefined);
     }
     if (message.media_url?.startsWith("blob:")) URL.revokeObjectURL(message.media_url);
     setMessages((current) => current.filter((row) => row.client_id !== clientId));
@@ -8191,7 +8194,7 @@ function MessagesView({
     }
     const mediaToRemove = typeof data === "string" && data ? data : null;
     if (mediaToRemove) {
-      const { error: storageError } = await supabase.storage.from("message-media").remove([mediaToRemove]);
+      const { error: storageError } = await supabase.storage.from("message-media").remove(withVariantPaths([mediaToRemove]));
       if (storageError) setLocalError("Mensagem apagada. Ela não aparece mais na conversa.");
     }
     const deletedAt = new Date().toISOString();
@@ -8286,7 +8289,7 @@ function MessagesView({
       await loadConversationsList().catch(() => undefined);
       onNotice("Mensagem encaminhada.");
     } catch (err) {
-      if (copiedPath) await supabase.storage.from("message-media").remove([copiedPath]).catch(() => undefined);
+      if (copiedPath) await supabase.storage.from("message-media").remove(withVariantPaths([copiedPath])).catch(() => undefined);
       setLocalError(errorMessage(err));
     } finally {
       setForwardBusy(false);
@@ -9694,7 +9697,7 @@ function SettingsView({
         const result = await optimizeMediaForUpload(avatar, { maxDimension: 800, quality: 0.85 });
         results.push(result);
         avatarPath = `${me.id}/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage.from("avatars").upload(avatarPath, result.file, { contentType: result.file.type });
+        const { error: uploadError } = await uploadMediaWithVariants("avatars", avatarPath, result.file);
         if (uploadError) throw uploadError;
       }
       const { data, error } = await supabase.from("profiles").update({
@@ -9723,7 +9726,7 @@ function SettingsView({
         }
       }
       if (avatar && me.avatar_path && me.avatar_path !== avatarPath) {
-        await supabase.storage.from("avatars").remove([me.avatar_path]);
+        await supabase.storage.from("avatars").remove(withVariantPaths([me.avatar_path]));
       }
       const updated = (await hydrateProfiles([data as Profile]))[0];
       onProfileUpdated(updated);
@@ -9736,7 +9739,7 @@ function SettingsView({
       ));
     } catch (err) {
       if (!profileSaved && avatar && avatarPath && avatarPath !== me.avatar_path) {
-        await supabase.storage.from("avatars").remove([avatarPath]);
+        await supabase.storage.from("avatars").remove(withVariantPaths([avatarPath]));
       }
       onError(errorMessage(err));
     } finally {

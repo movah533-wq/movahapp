@@ -6,18 +6,22 @@ import { Icon, IconButton } from "@/components/icons";
 import { useListeningPresence, useOpenListeningPresence } from "@/components/ListeningPresence";
 import { isTopOverlay, openOverlay } from "@/lib/overlay";
 import { lockScroll } from "@/lib/scrollLock";
+import { signedUrl, signedUrlBatched, signedUrlIssuedAt } from "@/lib/supabase";
 import {
-  displayImageUrl,
-  markImageTransformUnavailable,
-  signedUrl,
-  signedUrlIssuedAt,
-} from "@/lib/supabase";
+  markVariantMissing,
+  maybeBackfillVariants,
+  variantKnownMissing,
+  variantPath,
+  variantWidthFor,
+} from "@/lib/mediaVariants";
 
 /**
- * Foto do Storage que não quebra com o app aberto: usa versão menor para
- * a tela (com volta automática para a original se a transformação não
- * estiver disponível), renova a URL assinada ao voltar para o app ou se
- * o carregamento falhar, e carrega preguiçosa fora da tela.
+ * Foto do Storage que não quebra com o app aberto e baixa só o
+ * tamanho que a tela mostra: usa a miniatura leve gerada no envio
+ * (360/720/1080 conforme o pedido); se ela não existe (foto antiga),
+ * volta pra original e o dono preenche as miniaturas em segundo
+ * plano. Renova a URL assinada ao voltar pro app ou se falhar, e só
+ * carrega quando está perto da tela.
  */
 export function SignedImage({
   bucket,
@@ -42,7 +46,9 @@ export function SignedImage({
   width?: number;
   height?: number;
 }) {
-  const [src, setSrc] = useState<string | null>(() => displayImageUrl(url, transformWidth));
+  const variantWidth = variantWidthFor(transformWidth);
+  const canVariant = Boolean(bucket && path && url && url.includes("/storage/v1/object/sign/"));
+  const [src, setSrc] = useState<string | null>(canVariant ? null : url ?? null);
   // Só carrega quando está perto da tela (economia de dados de
   // verdade, não só lazy do navegador): fora da vista, nem a URL
   // assinada é usada. Quem é eager (topo da tela) carrega já.
@@ -62,20 +68,45 @@ export function SignedImage({
           observer.disconnect();
         }
       },
-      { rootMargin: "400px" },
+      { rootMargin: "600px" },
     );
     observer.observe(element);
     return () => observer.disconnect();
   }, [nearViewport]);
-  const stageRef = useRef(0); // 0 transformada, 1 original, 2 renovada, 3 desistiu
+  // 0 miniatura, 1 original, 2 original renovada, 3 desistiu
+  const stageRef = useRef(0);
   const issuedAtRef = useRef(0);
+  const originalUrlRef = useRef<string | null>(url ?? null);
 
   useEffect(() => {
     stageRef.current = 0;
+    originalUrlRef.current = url ?? null;
     issuedAtRef.current = (bucket && path ? signedUrlIssuedAt(bucket, path) : null) ?? Date.now();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSrc(displayImageUrl(url, transformWidth));
-  }, [bucket, path, url, transformWidth]);
+    if (!canVariant || !nearViewport) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSrc(canVariant && !nearViewport ? null : url ?? null);
+      return;
+    }
+    if (!bucket || !path || variantKnownMissing(bucket, path, variantWidth)) {
+      stageRef.current = 1;
+      setSrc(url ?? null);
+      return;
+    }
+    let cancelled = false;
+    void signedUrlBatched(bucket, variantPath(path, variantWidth)).then((variantUrl) => {
+      if (cancelled) return;
+      if (variantUrl) {
+        stageRef.current = 0;
+        setSrc(variantUrl);
+      } else {
+        stageRef.current = 1;
+        setSrc(url ?? null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [bucket, path, url, variantWidth, canVariant, nearViewport]);
 
   useEffect(() => {
     if (!bucket || !path) return;
@@ -86,21 +117,22 @@ export function SignedImage({
       void signedUrl(bucket, path, true).then((fresh) => {
         if (fresh) {
           issuedAtRef.current = Date.now();
-          stageRef.current = 0;
-          setSrc(displayImageUrl(fresh, transformWidth));
+          originalUrlRef.current = fresh;
+          stageRef.current = 1;
+          setSrc(fresh);
         }
       });
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [bucket, path, transformWidth]);
+  }, [bucket, path]);
 
-  if (!src) return null;
+  if (!url && !src) return null;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       ref={imgRef}
-      src={nearViewport ? src : undefined}
+      src={nearViewport && src ? src : undefined}
       alt={alt}
       className={className}
       style={style}
@@ -108,14 +140,22 @@ export function SignedImage({
       height={height}
       loading={eager ? "eager" : "lazy"}
       decoding="async"
-      fetchPriority={eager ? "high" : "low"}
+      fetchPriority={eager ? "high" : "auto"}
       draggable={false}
+      onLoad={() => {
+        // Caiu pra original porque a miniatura não existe: se quem
+        // vê é o dono, ela é gerada em segundo plano pra próxima vez.
+        if (stageRef.current >= 1 && bucket && path && originalUrlRef.current) {
+          maybeBackfillVariants(bucket, path, originalUrlRef.current);
+        }
+      }}
       onError={() => {
-        if (stageRef.current === 0 && url && src !== url) {
-          // Transformação indisponível neste plano/aparelho: original já.
-          markImageTransformUnavailable();
+        if (stageRef.current === 0 && bucket && path) {
+          // Miniatura não existe (foto antiga): original já, e não
+          // tenta a mesma miniatura de novo nesta sessão.
+          markVariantMissing(bucket, path, variantWidth);
           stageRef.current = 1;
-          setSrc(url);
+          setSrc(originalUrlRef.current);
           return;
         }
         if (stageRef.current < 2 && bucket && path) {
@@ -123,6 +163,7 @@ export function SignedImage({
           void signedUrl(bucket, path, true).then((fresh) => {
             if (fresh) {
               issuedAtRef.current = Date.now();
+              originalUrlRef.current = fresh;
               setSrc(fresh);
             } else {
               stageRef.current = 3;
@@ -134,6 +175,45 @@ export function SignedImage({
       }}
     />
   );
+}
+
+
+/**
+ * Capa leve de vídeo (poster): miniatura gerada no envio, com volta
+ * pra capa original se ela não existir. Sem capa, undefined.
+ */
+export function useVariantPoster(
+  bucket: string,
+  path: string | null | undefined,
+  fallbackUrl: string | null | undefined,
+  width: 360 | 720 | 1080 = 720,
+): string | undefined {
+  const [poster, setPoster] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!path || !fallbackUrl) return;
+    if (variantKnownMissing(bucket, path, width)) return;
+    let cancelled = false;
+    void signedUrlBatched(bucket, variantPath(path, width)).then((variantUrl) => {
+      if (cancelled) return;
+      if (!variantUrl) {
+        setPoster(fallbackUrl);
+        return;
+      }
+      // Confere se a miniatura existe antes de virar poster: poster
+      // quebrado não tem volta automática no <video>.
+      const probe = new Image();
+      probe.onload = () => { if (!cancelled) setPoster(variantUrl); };
+      probe.onerror = () => {
+        markVariantMissing(bucket, path, width);
+        if (!cancelled) setPoster(fallbackUrl);
+      };
+      probe.src = variantUrl;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [bucket, path, fallbackUrl, width]);
+  return path && !variantKnownMissing(bucket, path, width) ? poster : fallbackUrl ?? undefined;
 }
 
 /**
@@ -196,9 +276,9 @@ export function VideoThumb({
         url={coverUrl}
         alt=""
         className={className}
-        transformWidth={540}
-        width={540}
-        height={540}
+        transformWidth={360}
+        width={360}
+        height={360}
       />
     );
   }

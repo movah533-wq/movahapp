@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadMediaWithVariants } from "@/lib/mediaVariants";
 import { FormEvent, useState } from "react";
 import MovahLogo from "@/components/MovahLogo";
 import { Avatar, Loading } from "@/components/ui";
@@ -52,9 +53,7 @@ export default function Onboarding({
       if (photo) {
         const optimized = await optimizeMediaForUpload(photo, {});
         const path = `${me.id}/${safeFileName(optimized.file.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("avatars")
-          .upload(path, optimized.file, { contentType: optimized.file.type });
+        const { error: uploadError } = await uploadMediaWithVariants("avatars", path, optimized.file);
         if (uploadError) throw uploadError;
         updates.avatar_path = path;
         updates.avatar_external_url = null;

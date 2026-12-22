@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadMediaWithVariants } from "@/lib/mediaVariants";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
@@ -343,8 +344,7 @@ function AdminCreatives({
         const result = await optimizeMediaForUpload(mediaFile);
         results.push(result);
         const path = `ads/${creativeId}/${safeFileName(result.file.name)}`;
-        const { error: uploadError } = await supabase.storage
-          .from("program-media").upload(path, result.file, { contentType: result.file.type, upsert: true });
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", path, result.file, { upsert: true });
         if (uploadError) throw uploadError;
         const update: Record<string, string> = {
           media_path: path,
@@ -354,8 +354,7 @@ function AdminCreatives({
           const coverResult = await optimizeMediaForUpload(videoCover);
           results.push(coverResult);
           const coverPath = `ads/${creativeId}/capa-${safeFileName(coverResult.file.name)}`;
-          const { error: coverError } = await supabase.storage
-            .from("program-media").upload(coverPath, coverResult.file, { contentType: coverResult.file.type, upsert: true });
+          const { error: coverError } = await uploadMediaWithVariants("program-media", coverPath, coverResult.file, { upsert: true });
           if (coverError) throw coverError;
           update.cover_path = coverPath;
         }

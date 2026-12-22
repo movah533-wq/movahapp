@@ -1,5 +1,6 @@
 "use client";
 
+import { withVariantPaths } from "@/lib/mediaVariants";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { countShareOnce } from "@/lib/sharePost";
 import Comments, { RichText } from "@/components/Comments";
@@ -7,7 +8,7 @@ import { friendlyErrorMessage } from "@/lib/auth";
 import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type Post, type Profile } from "@/lib/types";
-import { Avatar, ConfirmDialog, Empty, Loading } from "@/components/ui";
+import { Avatar, ConfirmDialog, Empty, Loading, SignedImage, useVariantPoster } from "@/components/ui";
 import { youTubeEmbedUrl, youTubeThumbnailUrl, youTubeVerticalThumbnailUrl } from "@/lib/youtube";
 import { ActionMenu, Icon } from "@/components/icons";
 
@@ -643,6 +644,7 @@ function ReelItem({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const shareBusyRef = useRef(false);
+  const coverPoster = useVariantPoster("post-media", post.media?.[0]?.cover_path, post.media?.[0]?.cover_url, 720);
 
   // Seguir/desseguir em outra tela reflete aqui na hora (ajuste no render).
   const [seenFollowOverride, setSeenFollowOverride] = useState(followStatusOverride);
@@ -831,7 +833,7 @@ function ReelItem({
       if (error) throw error;
       setConfirmingDelete(false);
       if (paths.length) {
-        const { error: mediaError } = await supabase.storage.from("post-media").remove(paths);
+        const { error: mediaError } = await supabase.storage.from("post-media").remove(withVariantPaths(paths));
         if (mediaError) {
           onError("O vídeo foi excluído, mas a mídia dele não pôde ser apagada agora.");
           onDeleted?.(post.id);
@@ -870,8 +872,16 @@ function ReelItem({
         // O player nasce quando ele vira o vídeo atual e o anterior
         // é liberado — um vídeo de verdade por vez na memória.
         media.cover_url ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img className="reel-video" src={media.cover_url} alt="" aria-hidden="true" loading="lazy" decoding="async" />
+          <SignedImage
+            bucket="post-media"
+            path={media.cover_path}
+            url={media.cover_url}
+            alt=""
+            className="reel-video"
+            transformWidth={720}
+            width={720}
+            height={1280}
+          />
         ) : (
           <div className="reel-video" aria-hidden="true" />
         )
@@ -880,7 +890,7 @@ function ReelItem({
           ref={videoRef}
           className="reel-video"
           src={videoSrc}
-          poster={media.cover_url ?? undefined}
+          poster={coverPoster}
           loop
           muted={muted}
           playsInline
