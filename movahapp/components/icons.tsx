@@ -41,7 +41,8 @@ const PATHS: Record<IconName, ReactNode> = {
   close: <path d="m6 6 12 12M18 6 6 18" />,
   send: <><path d="M21.5 2.5 11 13" /><path d="M21.5 2.5 14.8 21.5l-3.8-8.5-8.5-3.8Z" /></>,
   camera: <><path d="M4 8h2.2l1.7-2.5h8.2L17.8 8H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 8Z" /><circle cx="12" cy="13.5" r="3.6" /></>,
-  gallery: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="9.5" r="1.6" /><path d="m4.5 18 5-5 3.5 3.5 2.5-2.5 4 4" /></>,
+  // Fotos empilhadas (uma atrás da outra): inconfundível com a câmera.
+  gallery: <><path d="M8.5 3.5h10A2.5 2.5 0 0 1 21 6v10" /><rect x="3" y="8" width="15" height="12.5" rx="2.5" /><circle cx="7.8" cy="12" r="1.5" /><path d="m4 19 4.2-4.2 3 3 2.2-2.2 3.6 3.4" /></>,
   video: <><rect x="3" y="6.5" width="12.5" height="11" rx="2.5" /><path d="m15.5 10.8 5.5-3.3v9l-5.5-3.3" /></>,
   play: <path d="m9 7 8 5-8 5Z" fill="currentColor" stroke="none" />,
   pause: <path d="M8 5v14M16 5v14" />,

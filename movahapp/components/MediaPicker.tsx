@@ -803,23 +803,34 @@ export default function MediaPicker({
         {multiple && <small>{files.length}/{maxFiles}</small>}
       </div>
 
-      <div className="media-picker-actions">
-        {allowPhoto && (
-          <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => setCameraMode("photo")} aria-label="Tirar foto com a câmera">
+      {/* Um caminho só, sem duas câmeras lado a lado: Câmera abre a
+          câmera (dentro dela, Foto/Vídeo quando a tela aceita os dois;
+          na Evolução/perfil, só foto) e Galeria escolhe o que já existe. */}
+      <div
+        className="media-picker-actions"
+        style={{ gridTemplateColumns: `repeat(${(allowPhoto || allowVideo ? 1 : 0) + 1}, minmax(0, 1fr))` }}
+      >
+        {(allowPhoto || allowVideo) && (
+          <button
+            type="button"
+            className="media-picker-action"
+            disabled={disabled || full}
+            onClick={() => setCameraMode(allowPhoto ? "photo" : "video")}
+            aria-label={allowPhoto && allowVideo ? "Abrir a câmera para tirar foto ou gravar vídeo" : allowPhoto ? "Tirar foto com a câmera" : `Gravar vídeo de até ${formatTimer(maxVideoSeconds)}`}
+          >
             <span className="media-picker-action-icon"><Icon name="camera" /></span>
-            <span className="media-picker-action-label">Câmera</span>
+            <span className="media-picker-action-label">
+              {variant === "composer" ? "Câmera" : allowPhoto && allowVideo ? "Câmera" : allowPhoto ? "Tirar foto" : "Gravar vídeo"}
+            </span>
+            <small>{allowPhoto && allowVideo ? "Foto ou vídeo agora" : allowPhoto ? "Com a câmera agora" : "Com a câmera agora"}</small>
           </button>
         )}
-        {allowVideo && (
-          <button type="button" className="media-picker-action" disabled={disabled || full} onClick={() => setCameraMode("video")} aria-label={`Gravar vídeo de até ${formatTimer(maxVideoSeconds)}`}>
-            <span className="media-picker-action-icon"><Icon name="video" /></span>
-            <span className="media-picker-action-label">Vídeo</span>
-          </button>
-        )}
-        <button type="button" ref={galleryButtonRef} className="media-picker-action" disabled={disabled || full} onClick={() => galleryRef.current?.click()} aria-label={allowPdf ? "Escolher foto, vídeo ou PDF da galeria" : "Escolher da galeria"}>
+        <button type="button" ref={galleryButtonRef} className="media-picker-action" disabled={disabled || full} onClick={() => galleryRef.current?.click()} aria-label={allowPdf ? "Escolher foto, vídeo ou PDF da galeria" : "Escolher da galeria do aparelho"}>
           <span className="media-picker-action-icon"><Icon name="gallery" /></span>
-          <span className="media-picker-action-label">Galeria</span>
-        </button>      </div>
+          <span className="media-picker-action-label">{variant === "composer" ? "Galeria" : "Escolher da galeria"}</span>
+          <small>{allowPdf ? "Foto, vídeo ou PDF salvo" : allowVideo ? "Foto ou vídeo já salvo" : "Foto já tirada"}</small>
+        </button>
+      </div>
 
       <input
         ref={galleryRef}
