@@ -29,6 +29,14 @@ export interface OptimizeOptions {
   allowVideo?: boolean;
   /** Vídeo mais longo que isso não é re-codificado (tempo real). */
   maxVideoSeconds?: number;
+  /**
+   * Corta o vídeo neste tempo (segundos), ficando só o começo.
+   * Story/Movah Play/publicação passam o limite do modo: vídeo longo
+   * da galeria entra cortado em vez de ser recusado.
+   */
+  trimToSeconds?: number;
+  /** Teto de tamanho do arquivo enviado; acima dele, re-codifica. */
+  maxBytes?: number;
   onProgress?: (progress: OptimizeProgress) => void;
   signal?: AbortSignal;
 }
@@ -284,8 +292,29 @@ function loadVideoMetadata(file: File): Promise<VideoMetadata> {
     video.playsInline = true;
     video.onloadedmetadata = () => {
       const metadata = { duration: video.duration, width: video.videoWidth, height: video.videoHeight };
-      finish();
-      resolve(metadata);
+      if (Number.isFinite(metadata.duration) && metadata.duration > 0) {
+        finish();
+        resolve(metadata);
+        return;
+      }
+      // Duração infinita nos metadados (WebM gravado): pular pro fim
+      // revela a real. Se não revelar, resolve assim mesmo com o
+      // tamanho do frame — quem chama decide pelo corte/limite.
+      const reveal = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          finish();
+          resolve({ ...metadata, duration: video.duration });
+        }
+      };
+      video.ondurationchange = reveal;
+      video.ontimeupdate = reveal;
+      window.setTimeout(() => { finish(); resolve(metadata); }, 2500);
+      try {
+        video.currentTime = Number.MAX_SAFE_INTEGER;
+      } catch {
+        finish();
+        resolve(metadata);
+      }
     };
     video.onerror = () => finish(new Error("metadata"));
     video.src = url;
@@ -380,7 +409,11 @@ async function reencodeVideo(
   file: File,
   metadata: VideoMetadata,
   options: OptimizeOptions,
+  endSeconds?: number,
 ): Promise<File> {
+  const totalSeconds = endSeconds && endSeconds > 0
+    ? endSeconds
+    : Number.isFinite(metadata.duration) ? metadata.duration : 0;
   const url = URL.createObjectURL(file);
   const video = document.createElement("video") as VideoWithFrameCallback;
   video.src = url;
@@ -475,8 +508,8 @@ async function reencodeVideo(
     recorder.start(500);
     drawLoop();
     progressTimer = window.setInterval(() => {
-      const percent = metadata.duration > 0
-        ? Math.min(99, Math.round((video.currentTime / metadata.duration) * 100))
+      const percent = totalSeconds > 0
+        ? Math.min(99, Math.round((video.currentTime / totalSeconds) * 100))
         : 0;
       if (percent !== lastPercent) {
         lastPercent = percent;
@@ -488,15 +521,26 @@ async function reencodeVideo(
     await new Promise<void>((resolve, reject) => {
       const timeout = window.setTimeout(
         () => reject(new Error("too-slow")),
-        metadata.duration * 1400 + 20_000,
+        (totalSeconds || 60) * 1400 + 20_000,
       );
       const onAbort = () => { window.clearTimeout(timeout); reject(new Error("aborted")); };
       options.signal?.addEventListener("abort", onAbort, { once: true });
-      video.onended = () => {
+      const done = () => {
         window.clearTimeout(timeout);
         options.signal?.removeEventListener("abort", onAbort);
         resolve();
       };
+      video.onended = done;
+      // Corte: chegou no limite do modo, para de gravar aqui — entra
+      // só o começo do vídeo, como avisado na escolha.
+      if (endSeconds && endSeconds > 0) {
+        video.ontimeupdate = () => {
+          if (video.currentTime >= endSeconds) {
+            video.pause();
+            done();
+          }
+        };
+      }
       video.onerror = () => {
         window.clearTimeout(timeout);
         options.signal?.removeEventListener("abort", onAbort);
@@ -535,34 +579,57 @@ async function reencodeVideo(
   }
 }
 
+/** Formato que toca pra todo mundo sem converter. */
+function playsEverywhere(file: File): boolean {
+  const type = file.type.toLowerCase().split(";")[0].trim();
+  return type === "video/mp4" || type === "video/webm"
+    || /\.(mp4|m4v|webm)$/i.test(file.name);
+}
+
 async function optimizeVideo(file: File, options: OptimizeOptions): Promise<OptimizeResult> {
   const base: OptimizeResult = {
     file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video",
   };
-  // MOV (iPhone) sempre re-codifica pra MP4/WebM: em vários aparelhos
-  // ele simplesmente não toca. Vídeo pequeno nos outros formatos segue.
-  const isMov = file.type === "video/quicktime" || /\.mov$/i.test(file.name);
-  if (!isMov && file.size < VIDEO_MIN_BYTES_TO_OPTIMIZE) return base;
+  // MOV/3GP/MKV e afins sempre convertem pra MP4/WebM: em vários
+  // aparelhos eles simplesmente não tocam (e o armazenamento nem
+  // aceita). Vídeo pequeno em MP4/WebM segue como está.
+  const needsConversion = !playsEverywhere(file);
+  const oversize = Boolean(options.maxBytes && file.size > options.maxBytes);
+  const trimTo = options.trimToSeconds && options.trimToSeconds > 0
+    ? options.trimToSeconds
+    : undefined;
 
-  let metadata: VideoMetadata;
+  let metadata: VideoMetadata | null = null;
   try {
     metadata = await loadVideoMetadata(file);
   } catch {
-    return { ...base, note: "Não deu pra otimizar este vídeo no aparelho; ele foi enviado no tamanho original." };
+    metadata = null;
   }
-  if (!Number.isFinite(metadata.duration) || metadata.duration <= 0 || !metadata.width || !metadata.height) {
+  const knownDuration = metadata && Number.isFinite(metadata.duration) && metadata.duration > 0
+    ? metadata.duration
+    : null;
+  const needsTrim = Boolean(trimTo && (knownDuration === null || knownDuration > trimTo + 0.5));
+
+  if (!needsConversion && !oversize && !needsTrim
+    && file.size < VIDEO_MIN_BYTES_TO_OPTIMIZE) return base;
+  if (!metadata || !metadata.width || !metadata.height) {
     return { ...base, note: "Não deu pra otimizar este vídeo no aparelho; ele foi enviado no tamanho original." };
   }
   const maxSeconds = options.maxVideoSeconds ?? DEFAULT_MAX_VIDEO_SECONDS;
-  if (metadata.duration > maxSeconds) {
+  const effectiveSeconds = trimTo && needsTrim
+    ? trimTo
+    : knownDuration ?? trimTo ?? 0;
+  if (!needsConversion && !oversize && !needsTrim && effectiveSeconds > maxSeconds) {
     return {
       ...base,
       note: "Vídeo longo demais pra otimizar no aparelho sem demorar; ele foi enviado no tamanho original.",
     };
   }
   // Já está leve pro tempo que tem (bitrate baixo e até 720p): não mexe.
-  const estimatedBytes = metadata.duration * ((VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) / 8) * 1.03;
-  if (!isMov && estimatedBytes > file.size * 0.82 && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
+  const estimatedBytes = effectiveSeconds * ((VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) / 8) * 1.03;
+  if (!needsConversion && !oversize && !needsTrim
+    && estimatedBytes > file.size * 0.82
+    && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
     return base;
   }
   if (options.signal?.aborted) {
@@ -570,8 +637,14 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
   }
 
   try {
-    const optimizedFile = await reencodeVideo(file, metadata, options);
-    if (!isMov && optimizedFile.size >= file.size * 0.98) {
+    const optimizedFile = await reencodeVideo(
+      file,
+      metadata,
+      options,
+      needsTrim ? trimTo : undefined,
+    );
+    if (!needsConversion && !oversize && !needsTrim
+      && optimizedFile.size >= file.size * 0.98) {
       return { ...base, note: "A otimização não deixou o vídeo menor; ele foi enviado no tamanho original." };
     }
     return {
@@ -596,8 +669,9 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
 /**
  * Prepara foto ou vídeo antes do envio. Foto que não re-codifica NÃO
  * sobe no original (ele pode carregar localização da câmera): lança
- * erro claro pra pessoa escolher outra. Vídeo MOV que não converte
- * também para aqui, em vez de publicar algo que não toca pros outros.
+ * erro claro pra pessoa escolher outra. Vídeo em formato que não
+ * toca pra todo mundo (MOV, 3GP, MKV…) e não converte também para
+ * aqui, em vez de publicar algo que não toca pros outros.
  */
 export async function optimizeMediaForUpload(
   file: File,
@@ -618,11 +692,17 @@ export async function optimizeMediaForUpload(
       return { file, originalSize: file.size, finalSize: file.size, optimized: false, kind: "video" };
     }
     const result = await optimizeVideo(file, options);
-    const stillMov = result.file.type === "video/quicktime" || /\.mov$/i.test(result.file.name);
-    if (stillMov) {
+    if (!playsEverywhere(result.file)) {
       throw new Error(
-        `Não consegui converter o vídeo “${file.name}” (MOV) neste aparelho, `
+        `Não consegui converter o vídeo “${file.name}” neste aparelho, `
         + "e ele não tocaria para todo mundo. Grave ou salve o vídeo como MP4 e tente de novo.",
+      );
+    }
+    if (options.maxBytes && result.file.size > options.maxBytes) {
+      const limitMb = Math.round(options.maxBytes / (1024 * 1024));
+      throw new Error(
+        `O vídeo “${file.name}” continua acima de ${limitMb} MB mesmo depois de deixar mais leve. `
+        + "Escolha um vídeo mais curto e tente de novo.",
       );
     }
     return result;

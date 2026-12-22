@@ -672,10 +672,13 @@ export default function MediaPicker({
     return () => inputs.forEach((input) => input.removeEventListener("cancel", onCancel));
   }, []);
   const [localError, setLocalError] = useState("");
+  const [picking, setPicking] = useState(false);
 
+  // Amplo de propósito: a galeria do Android tem vídeo 3GP/MKV/M4V e
+  // arquivo sem tipo; quem reconhece, avisa e converte é a validação.
   const accept = [
-    allowPhoto ? "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" : "",
-    allowVideo ? "video/mp4,video/quicktime,video/webm" : "",
+    allowPhoto ? "image/*" : "",
+    allowVideo ? "video/*" : "",
     allowPdf ? "application/pdf" : "",
   ].filter(Boolean).join(",");
 
@@ -697,18 +700,27 @@ export default function MediaPicker({
 
   const addFiles = useCallback(async (incoming: File[]) => {
     if (!incoming.length) return;
-    const { valid, errors } = await validateMediaFiles(incoming, {
-      allowPhoto,
-      allowVideo,
-      allowPdf,
-      maxVideoSeconds,
-      maxSizeMb,
-      remainingSlots: multiple ? Math.max(0, maxFiles - files.length) : 1,
-    });
-    if (errors.length) reportError(errors.join(" "));
-    if (!valid.length) return;
-    if (!errors.length) setLocalError("");
-    onChange(multiple ? [...files, ...valid] : valid);
+    setPicking(true);
+    try {
+      const { valid, errors, notices } = await validateMediaFiles(incoming, {
+        allowPhoto,
+        allowVideo,
+        allowPdf,
+        maxVideoSeconds,
+        maxSizeMb,
+        remainingSlots: multiple ? Math.max(0, maxFiles - files.length) : 1,
+        compressOversizeVideo: true,
+      });
+      if (errors.length) reportError(errors.join(" "));
+      else if (notices.length) reportError(notices.join(" "));
+      if (!valid.length) return;
+      if (!errors.length && !notices.length) setLocalError("");
+      onChange(multiple ? [...files, ...valid] : valid);
+    } catch {
+      reportError("Não consegui carregar esse arquivo. Tente escolher de novo.");
+    } finally {
+      setPicking(false);
+    }
   }, [allowPdf, allowPhoto, allowVideo, files, maxFiles, maxSizeMb, maxVideoSeconds, multiple, onChange, reportError]);
 
   function handleFallback(mode: CaptureMode | "gallery") {
@@ -785,6 +797,7 @@ export default function MediaPicker({
         }}
       />
 
+      {picking && <div className="media-picker-error" role="status">Carregando seu arquivo…</div>}
       {localError && <div className="error media-picker-error" role="alert">{localError}</div>}
 
       {previews.length > 0 && (

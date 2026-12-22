@@ -1728,6 +1728,7 @@ export default function SocialApp() {
               await changeView("feed");
             }}
             onError={showError}
+            onNotice={showNotice}
           />
         )}
         {view === "profile" && backBar}
@@ -2814,7 +2815,7 @@ function coverKeyFor(file: File): string {
 }
 
 function CreateView({
-  me, initialMode = "feed", lockMode = false, onClose, onDone, onError,
+  me, initialMode = "feed", lockMode = false, onClose, onDone, onError, onNotice,
 }: {
   me: Profile;
   initialMode?: "feed" | "reel" | "story";
@@ -2822,6 +2823,7 @@ function CreateView({
   onClose: () => void;
   onDone: (message: string) => Promise<void>;
   onError: (message: string) => void;
+  onNotice?: (message: string) => void;
 }) {
   // Permissão fresca: busca ao abrir o Criar e ao voltar pra tela —
   // liberação/revogação no Admin vale sem fechar e abrir o app.
@@ -2850,6 +2852,10 @@ function CreateView({
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
   const [cameraHidden, setCameraHidden] = useState(false);
+  // Escolheu na galeria e o arquivo ainda está sendo conferido:
+  // sem esse aviso a tela voltava pra câmera e parecia que o vídeo
+  // "não carregou".
+  const [picking, setPicking] = useState(false);
   // Entrando pelo Movah Play, a câmera NÃO liga sozinha: ligar
   // câmera+microfone no mesmo instante em que o player do vídeo
   // anterior sai estourava a memória e o app fechava. Primeiro a
@@ -3021,20 +3027,34 @@ function CreateView({
   }
 
   async function acceptFiles(incoming: File[], append = false) {
-    const remaining = append ? Math.max(0, maxFiles - files.length) : maxFiles;
-    const { valid, errors } = await validateMediaFiles(incoming, {
-      allowPhoto: mode !== "reel",
-      allowVideo: true,
-      maxVideoSeconds,
-      maxSizeMb,
-      remainingSlots: remaining,
-    });
-    if (errors.length) onError(errors.join(" "));
-    if (!valid.length) return;
-    if (!append) setYoutubeId(null);
-    setFiles((current) => (append ? [...current, ...valid] : valid));
-    if (!append) setSelectedPreview(0);
-    setStep("details");
+    if (!incoming.length) return;
+    setPicking(true);
+    try {
+      const remaining = append ? Math.max(0, maxFiles - files.length) : maxFiles;
+      const { valid, errors, notices } = await validateMediaFiles(incoming, {
+        allowPhoto: mode !== "reel",
+        allowVideo: true,
+        maxVideoSeconds,
+        maxSizeMb,
+        remainingSlots: remaining,
+        // Vídeo longo/grande da galeria entra cortado/comprimido,
+        // com aviso — não é recusado na porta.
+        trimLongVideo: true,
+        compressOversizeVideo: true,
+      });
+      if (errors.length) onError(errors.join(" "));
+      if (notices.length) (onNotice ?? onError)(notices.join(" "));
+      if (!valid.length) return;
+      if (!append) setYoutubeId(null);
+      setFiles((current) => (append ? [...current, ...valid] : valid));
+      if (!append) setSelectedPreview(0);
+      setStep("details");
+    } catch {
+      onError("Não consegui carregar esse arquivo. Tente escolher de novo.");
+    } finally {
+      setPicking(false);
+      setCameraHidden(false);
+    }
   }
 
   function openGallery(append = false) {
@@ -3088,6 +3108,8 @@ function CreateView({
         results.push(await optimizeMediaForUpload(file, {
           signal: controller.signal,
           onProgress: setOptimizing,
+          trimToSeconds: maxVideoSeconds,
+          maxBytes: maxSizeMb * 1024 * 1024,
         }));
       }
       setOptimizing(null);
@@ -3208,7 +3230,7 @@ function CreateView({
         ref={galleryRef}
         className="sr-only"
         type="file"
-        accept={mode === "reel" ? "video/mp4,video/quicktime,video/webm" : "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm"}
+        accept={mode === "reel" ? "video/*" : "image/*,video/*"}
         multiple={mode === "feed"}
         disabled={busy}
         onChange={(event) => {
@@ -3274,6 +3296,11 @@ function CreateView({
                 {!lockMode && modeTabs}
               </>
             )}
+          </div>
+        ) : picking ? (
+          <div className="create-suspended" role="status" aria-live="polite">
+            <MovahLoader />
+            <p>Carregando seu arquivo…</p>
           </div>
         ) : cameraHidden ? (
           <div className="create-suspended">
@@ -3369,7 +3396,7 @@ function CreateView({
               ) : previews[Math.min(selectedPreview, Math.max(0, previews.length - 1))] && (() => {
                 const preview = previews[Math.min(selectedPreview, previews.length - 1)];
                 return preview.file.type.startsWith("video/")
-                  ? <video key={preview.url} src={preview.url} controls playsInline preload="metadata" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} />
+                  ? <video key={preview.url} src={preview.url} controls playsInline autoPlay muted loop preload="auto" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} />
                   // eslint-disable-next-line @next/next/no-img-element
                   : <img key={preview.url} src={preview.url} alt="Prévia da publicação" />;
               })()}
@@ -7841,6 +7868,7 @@ function MessagesView({
       const result = await optimizeMediaForUpload(payload.file, {
         signal: controller.signal,
         onProgress: setOptimizing,
+        maxBytes: 100 * 1024 * 1024,
       });
       setOptimizing(null);
       results.push(result);
