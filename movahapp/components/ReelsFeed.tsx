@@ -36,6 +36,8 @@ interface Props {
   onError: (message: string) => void;
   onLoadMore?: () => void;
   hasMore?: boolean;
+  /** Presença de escuta: vídeo em foco tocando, ou null. */
+  onWatchingChange?: (post: Post | null) => void;
 }
 
 
@@ -68,7 +70,7 @@ function fixLoopBoundary(order: string[], avoidFirst?: string, avoidLast?: strin
   return next;
 }
 
-export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpenProfile, onReport, onCreate, canCreate = false, onRetry, onOpenCta, initialPostId, seedPost, followStatusById, onFollowChanged, onEngagementChanged, onDeleted, onHashtag, onMention, onNotice, onError, onLoadMore, hasMore }: Props) {
+export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpenProfile, onReport, onCreate, canCreate = false, onRetry, onOpenCta, initialPostId, seedPost, followStatusById, onFollowChanged, onEngagementChanged, onDeleted, onHashtag, onMention, onNotice, onError, onLoadMore, hasMore, onWatchingChange }: Props) {
   const allPosts = useMemo(() => {
     const source = seedPost && !pagePosts.some((post) => post.id === seedPost.id)
       ? [seedPost, ...pagePosts]
@@ -396,6 +398,16 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
       videos.forEach((video) => video?.pause());
     };
   }, [syncPlayback]);
+
+  // Presença de escuta: o vídeo em foco, sem pausa manual, é o
+  // que a pessoa está assistindo agora. Saiu da tela, limpa.
+  const onWatchingChangeRef = useRef(onWatchingChange);
+  useEffect(() => { onWatchingChangeRef.current = onWatchingChange; }, [onWatchingChange]);
+  const watchingPost = !manualPaused ? displayPosts[activeIndex]?.post ?? null : null;
+  useEffect(() => {
+    onWatchingChangeRef.current?.(watchingPost);
+  }, [watchingPost]);
+  useEffect(() => () => onWatchingChangeRef.current?.(null), []);
 
   function togglePlayback(index: number) {
     if (index !== activeIndex) {

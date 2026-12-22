@@ -5,6 +5,8 @@ import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import AudioExperience from "@/components/AudioModules";
+import { ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
+import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
 import { formatQuantity, loadRecipeIngredients, type RecipeForList } from "@/lib/shoppingList";
@@ -374,6 +376,67 @@ export default function SocialApp() {
     setReelSeed(post);
     setReelStartId(post.id);
   }, []);
+  // Presença de escuta: o que eu estou ouvindo/assistindo agora
+  // vira anel animado no meu avatar pros outros. Só o agora —
+  // heartbeat renova a validade curta; pausou, some em segundos;
+  // fechou o app, expira sozinho. Desligável nas configurações.
+  const [listeningNow, setListeningNow] = useState<ListeningNow | null>(null);
+  const [audioPlayRequest, setAudioPlayRequest] = useState<{ item: AudioCatalogItem; nonce: number } | null>(null);
+  const listeningKey = listeningNow
+    ? `${listeningNow.source}:${listeningNow.item_id ?? listeningNow.post_id ?? ""}`
+    : "";
+  useEffect(() => {
+    if (!me) return;
+    const supabase = getSupabase();
+    if (!listeningNow) {
+      // Pausou/saiu: um respiro curto (troca de faixa, buffer) e some.
+      const timer = window.setTimeout(() => {
+        void supabase.from("now_listening").delete().eq("user_id", me.id);
+      }, 8000);
+      return () => window.clearTimeout(timer);
+    }
+    let cancelled = false;
+    const publish = async () => {
+      try {
+        const { data: settings } = await supabase
+          .from("user_settings")
+          .select("show_listening_presence")
+          .eq("user_id", me.id)
+          .maybeSingle();
+        if (cancelled) return;
+        if (settings && settings.show_listening_presence === false) {
+          await supabase.from("now_listening").delete().eq("user_id", me.id);
+          return;
+        }
+        await supabase.from("now_listening").upsert({
+          user_id: me.id,
+          ...listeningNow,
+          title: listeningNow.title.slice(0, 220),
+          channel_name: listeningNow.channel_name.slice(0, 140),
+          updated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 75000).toISOString(),
+        });
+      } catch {
+        // Presença nunca pode quebrar a escuta.
+      }
+    };
+    void publish();
+    const heartbeat = window.setInterval(() => { void publish(); }, 25000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(heartbeat);
+    };
+    // listeningKey resume a identidade; listeningNow entra inteiro.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me, listeningKey]);
+  useEffect(() => {
+    if (!me) return;
+    const clear = () => {
+      void getSupabase().from("now_listening").delete().eq("user_id", me.id);
+    };
+    window.addEventListener("pagehide", clear);
+    return () => window.removeEventListener("pagehide", clear);
+  }, [me]);
   const [stories, setStories] = useState<Story[]>([]);
   const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
@@ -1040,6 +1103,39 @@ export default function SocialApp() {
     </div>
   );
 
+  /** Ouvir/assistir junto: entra na mesma música, podcast ou vídeo. */
+  function joinListening(presence: ListeningPresence) {
+    if (!me) return;
+    if (presence.source === "play" && presence.post_id) {
+      void loadPostById(me.id, presence.post_id).then((post) => {
+        if (!post) {
+          showError("Esse vídeo não está mais disponível.");
+          return;
+        }
+        openReel(post);
+        void changeView("reels");
+      }).catch(() => showError("Não foi possível abrir esse vídeo agora."));
+      return;
+    }
+    if (!presence.item_id || !presence.youtube_video_id) return;
+    const item: AudioCatalogItem = {
+      id: presence.item_id,
+      kind: presence.source === "podcast" ? "podcast" : "radio",
+      title: presence.title,
+      channel_name: presence.channel_name,
+      youtube_video_id: presence.youtube_video_id,
+      category: "",
+      duration_label: null,
+      description: "",
+      is_external_curation: true,
+      status: "published",
+      sort_order: 0,
+      created_at: presence.updated_at,
+    };
+    setAudioPlayRequest((current) => ({ item, nonce: (current?.nonce ?? 0) + 1 }));
+    void changeView(item.kind === "podcast" ? "podcasts" : "radio");
+  }
+
   /** Abre direto aquela conversa (notificação de mensagem, perfil). */
   function openSalesDestination(type: "challenge" | "program" | "product", id: string) {
     if (type === "challenge") {
@@ -1344,6 +1440,7 @@ export default function SocialApp() {
 
   return (
     <ConsentGate me={me}>
+    <ListeningPresenceProvider meId={me.id} onJoin={joinListening}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-head">
@@ -1597,6 +1694,14 @@ export default function SocialApp() {
             onError={showError}
             hasMore={postsHasMore}
             onLoadMore={() => void loadMorePosts()}
+            onWatchingChange={(post) => setListeningNow(post ? {
+              source: "play",
+              item_id: null,
+              post_id: post.id,
+              youtube_video_id: post.youtube_video_id ?? null,
+              title: (post.caption || "").split("\n")[0].trim() || "Vídeo no Movah Play",
+              channel_name: post.author ? `@${post.author.username}` : "",
+            } : null)}
           />
         )}
 
@@ -1784,6 +1889,15 @@ export default function SocialApp() {
           suspended={view === "reels"}
           onOpenTab={(tab) => void changeView(tab === "radio" ? "radio" : "podcasts")}
           onError={showError}
+          playRequest={audioPlayRequest}
+          onPlayingChange={(item) => setListeningNow(item ? {
+            source: item.kind,
+            item_id: item.id,
+            post_id: null,
+            youtube_video_id: item.youtube_video_id,
+            title: item.title,
+            channel_name: item.channel_name,
+          } : null)}
         />
         {view === "settings" && backBar}
         {view === "settings" && (
@@ -1871,6 +1985,7 @@ export default function SocialApp() {
         />
       )}
     </div>
+    </ListeningPresenceProvider>
     </ConsentGate>
   );
 }
@@ -9392,6 +9507,7 @@ function SettingsView({
     notify_comments: true,
     notify_follows: true,
     notify_messages: true,
+    show_listening_presence: true,
   });
   const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -9428,6 +9544,7 @@ function SettingsView({
           notify_comments: data.notify_comments,
           notify_follows: data.notify_follows,
           notify_messages: data.notify_messages,
+          show_listening_presence: data.show_listening_presence !== false,
         });
         setSettingsLoaded(true);
       }, () => { if (!cancelled) setSettingsLoadFailed(true); });
@@ -9501,6 +9618,10 @@ function SettingsView({
       if (settingsLoaded) {
         const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: me.id, ...settings });
         if (settingsError) settingsSaved = false;
+        else if (!settings.show_listening_presence) {
+          // Desligou a presença: some do avatar na hora.
+          await supabase.from("now_listening").delete().eq("user_id", me.id);
+        }
       }
       if (avatar && me.avatar_path && me.avatar_path !== avatarPath) {
         await supabase.storage.from("avatars").remove([me.avatar_path]);
@@ -9790,6 +9911,20 @@ function SettingsView({
             <input type="checkbox" checked={soundsOn} onChange={(e) => { setSoundsOn(e.target.checked); setNotificationSoundsEnabled(e.target.checked); }} />
             Sons do aplicativo (abrir e fechar a Movah e notificações: mensagem, curtida, comentário, seguidor)
           </label>
+          <h2>Ouvindo agora</h2>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.show_listening_presence}
+              disabled={!settingsLoaded}
+              onChange={(e) => setSettings({ ...settings, show_listening_presence: e.target.checked })}
+            />
+            Mostrar no meu perfil quando eu estiver ouvindo música ou podcast, ou assistindo ao Movah Play
+          </label>
+          <p className="muted small" style={{ margin: 0 }}>
+            Quem tocar no selo da sua foto vê o que está tocando naquele momento e pode ouvir junto.
+            Só o agora: nada fica guardado como histórico, e pausou, some.
+          </p>
           <div className="row">
             <button
               type="button" className="btn secondary small" disabled={!soundsOn}

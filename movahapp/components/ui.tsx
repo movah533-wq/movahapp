@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import type { Profile } from "@/lib/types";
 import { Icon, IconButton } from "@/components/icons";
+import { useListeningPresence, useOpenListeningPresence } from "@/components/ListeningPresence";
 import { isTopOverlay, openOverlay } from "@/lib/overlay";
 import { lockScroll } from "@/lib/scrollLock";
 import {
@@ -223,20 +224,51 @@ export function Avatar({ profile, size }: { profile?: Profile | null; size?: num
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("");
+  // Presença de escuta: ouvindo Rádio/podcast ou assistindo ao
+  // Play, o avatar ganha anel animado e selo de equalizador.
+  // Tocar no selo mostra o que está tocando e deixa ouvir junto,
+  // sem roubar o toque normal do avatar (perfil, story...).
+  const presence = useListeningPresence(profile?.id);
+  const openPresence = useOpenListeningPresence();
   return (
-    <span className="avatar" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
-      {profile?.avatar_url ? (
-        <SignedImage
-          bucket={profile.avatar_path ? "avatars" : undefined}
-          path={profile.avatar_path}
-          url={profile.avatar_url}
-          alt=""
-          transformWidth={192}
-          width={size ?? 48}
-          height={size ?? 48}
-        />
-      ) : (
-        initials
+    <span className={presence ? "avatar-wrap listening" : "avatar-wrap"}>
+      <span className="avatar" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
+        {profile?.avatar_url ? (
+          <SignedImage
+            bucket={profile.avatar_path ? "avatars" : undefined}
+            path={profile.avatar_path}
+            url={profile.avatar_url}
+            alt=""
+            transformWidth={192}
+            width={size ?? 48}
+            height={size ?? 48}
+          />
+        ) : (
+          initials
+        )}
+      </span>
+      {presence && (
+        <span
+          className="listening-badge"
+          role="button"
+          tabIndex={0}
+          aria-label={`Ouvindo agora: ${presence.title}. Toque para ouvir junto`}
+          title={`Ouvindo agora: ${presence.title}`}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openPresence(presence, profile);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              openPresence(presence, profile);
+            }
+          }}
+        >
+          <span className="listening-eq" aria-hidden="true"><i /><i /><i /></span>
+        </span>
       )}
     </span>
   );

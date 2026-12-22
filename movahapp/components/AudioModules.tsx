@@ -51,6 +51,8 @@ export default function AudioExperience({
   suspended,
   onOpenTab,
   onError,
+  onPlayingChange,
+  playRequest,
 }: {
   /** A tela de Podcasts/Rádio está aberta. */
   active: boolean;
@@ -59,6 +61,10 @@ export default function AudioExperience({
   suspended: boolean;
   onOpenTab: (tab: AudioTab) => void;
   onError: (message: string) => void;
+  /** Presença de escuta: item tocando de verdade, ou null. */
+  onPlayingChange?: (item: AudioCatalogItem | null) => void;
+  /** Ouvir junto: tocar este item agora (nonce muda a cada pedido). */
+  playRequest?: { item: AudioCatalogItem; nonce: number } | null;
 }) {
   const [items, setItems] = useState<AudioCatalogItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -119,6 +125,25 @@ export default function AudioExperience({
     wantPlayRef.current = true;
     setCurrentId(item.id);
   }, [currentId, applySound, sendCommand]);
+
+  // Presença de escuta: só anuncia quando está tocando de verdade
+  // (player confirmou), e limpa ao pausar/fechar/trocar.
+  const onPlayingChangeRef = useRef(onPlayingChange);
+  useEffect(() => { onPlayingChangeRef.current = onPlayingChange; }, [onPlayingChange]);
+  useEffect(() => {
+    onPlayingChangeRef.current?.(playing && current ? current : null);
+  }, [playing, current]);
+  useEffect(() => () => onPlayingChangeRef.current?.(null), []);
+
+  // Ouvir junto: pedido externo pra tocar um item específico.
+  const playRequestNonceRef = useRef(0);
+  useEffect(() => {
+    if (!playRequest || playRequest.nonce === playRequestNonceRef.current) return;
+    playRequestNonceRef.current = playRequest.nonce;
+    const list = (items ?? []).filter((item) => item.kind === playRequest.item.kind);
+    const known = list.find((item) => item.id === playRequest.item.id);
+    playItem(known ?? playRequest.item, known ? list : [playRequest.item, ...list]);
+  }, [playRequest, items, playItem]);
 
   const step = useCallback((delta: number) => {
     if (!queue.length || !currentId) return;
