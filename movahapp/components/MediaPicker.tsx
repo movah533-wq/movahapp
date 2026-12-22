@@ -1,6 +1,7 @@
 "use client";
 
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
 import { lockScroll } from "@/lib/scrollLock";
 import { validateMediaFiles } from "@/lib/mediaValidation";
@@ -464,7 +465,7 @@ export function CameraCapture({
   const progress = Math.min(1, seconds / Math.max(1, maxVideoSeconds));
   const ring = 2 * Math.PI * 34;
 
-  return (
+  const layer = (
     <div className={`camera-layer${embedded ? " embedded" : ""}`} role="dialog" aria-modal="true" aria-label={mode === "photo" ? "Tirar foto" : "Gravar vídeo"}>
       <div className="camera-panel">
         <div className="camera-stage">
@@ -617,6 +618,13 @@ export function CameraCapture({
       </div>
     </div>
   );
+
+  // A câmera solta (mensagens, evolução, perfil) mora direto no corpo
+  // da página: dentro da conversa/modal ela ficava presa ao contêiner
+  // que a abriu, abrindo por baixo com os controles cortados no rodapé.
+  // No estúdio de criação ela continua embutida, que já é tela cheia.
+  if (embedded || typeof document === "undefined") return layer;
+  return createPortal(layer, document.body);
 }
 
 export default function MediaPicker({
