@@ -3045,24 +3045,31 @@ function CreateView({
         compressOversizeVideo: true,
       });
       if (errors.length) onError(errors.join(" "));
-      if (notices.length) (onNotice ?? onError)(notices.join(" "));
-      if (!valid.length) return;
+      if (!valid.length) {
+        if (notices.length) (onNotice ?? onError)(notices.join(" "));
+        return;
+      }
       if (!append) setYoutubeId(null);
       const baseIndex = append ? files.length : 0;
       setFiles((current) => (append ? [...current, ...valid] : valid));
       if (!append) setSelectedPreview(0);
       setStep("details");
       // Vídeo mais longo que o limite: abre direto a escolha do
-      // trecho (barrinhas), em vez de cortar o começo em silêncio.
+      // trecho na linha de miniaturas, em vez de cortar o começo
+      // em silêncio. Nesse caso o aviso não aparece por cima do
+      // editor — a tela dele já explica.
+      let editorOpened = false;
       for (const [offset, file] of valid.entries()) {
         if (!file.type.startsWith("video/")) continue;
         const duration = await probeVideoDuration(file);
         if (duration && duration > maxVideoSeconds + 0.5) {
           setSelectedPreview(baseIndex + offset);
           setEditingIndex(baseIndex + offset);
+          editorOpened = true;
           break;
         }
       }
+      if (!editorOpened && notices.length) (onNotice ?? onError)(notices.join(" "));
     } catch {
       onError("Não consegui carregar esse arquivo. Tente escolher de novo.");
     } finally {

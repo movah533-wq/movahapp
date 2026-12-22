@@ -731,8 +731,10 @@ export default function MediaPicker({
         trimLongVideo: true,
       });
       if (errors.length) reportError(errors.join(" "));
-      else if (notices.length) reportError(notices.join(" "));
-      if (!valid.length) return;
+      if (!valid.length) {
+        if (!errors.length && notices.length) reportError(notices.join(" "));
+        return;
+      }
       if (!errors.length && !notices.length) setLocalError("");
       // Enquadrar na moldura e/ou escolher o trecho do vídeo longo
       // antes de a mídia entrar de vez.
@@ -746,11 +748,13 @@ export default function MediaPicker({
         } else needsEdit.push(false);
       }
       if (needsEdit.some(Boolean)) {
+        // Editor vai abrir: aviso não aparece por cima dos controles.
         setEditCollected(valid.filter((_, index) => !needsEdit[index]));
         setEditQueue(valid.filter((_, index) => needsEdit[index]));
         setEditReplaceIndex(null);
         return;
       }
+      if (!errors.length && notices.length) reportError(notices.join(" "));
       onChange(multiple ? [...files, ...valid] : valid);
     } catch {
       reportError("Não consegui carregar esse arquivo. Tente escolher de novo.");

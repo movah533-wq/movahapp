@@ -276,7 +276,7 @@ export async function validateMediaFiles(
         }
         notices.push(
           `“${file.name}” tem ${formatLimit(Math.round(probe.duration))}: `
-          + `entra só o começo, até ${formatLimit(maxVideoSeconds)}.`,
+          + `escolha o trecho de até ${formatLimit(maxVideoSeconds)} que vai entrar.`,
         );
       }
     }

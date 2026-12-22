@@ -6,8 +6,10 @@
  *   barrinha) dentro da moldura onde a mídia vai aparecer —
  *   foto de perfil (quadrado/redondo), story/Movah Play (9:16),
  *   publicação (retrato/quadrado/original) e capas.
- * - Escolher o trecho do vídeo: barrinhas de começo e fim, com a
- *   prévia tocando só o trecho escolhido, em loop.
+ * - Escolher o trecho do vídeo igual ao Instagram: janela
+ *   destacada na própria linha de miniaturas — arrastar a janela
+ *   inteira escolhe qual pedaço entra, puxar as pontas encurta
+ *   ou alonga dentro do limite. A prévia toca só o trecho, em loop.
  * Ao confirmar, o arquivo já sai cortado/enquadrado e convertido
  * pra formato que toca pra todo mundo (HEIC/HEVC do iPhone viram
  * JPEG/MP4 aqui). O que a pessoa enquadra é o que publica.
@@ -103,12 +105,25 @@ export default function MediaEditor({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<OptimizeProgress | null>(null);
   const [thumbs, setThumbs] = useState<string[]>([]);
+  const [playhead, setPlayhead] = useState(0);
+  const [trimDragging, setTrimDragging] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const trimDragRef = useRef<{
+    mode: "move" | "start" | "end";
+    pointerId: number;
+    startX: number;
+    origStart: number;
+    origEnd: number;
+    width: number;
+    wasPlaying: boolean;
+  } | null>(null);
+  const lastScrubRef = useRef(0);
 
   const limit = maxVideoSeconds && maxVideoSeconds > 0 ? maxVideoSeconds : 180;
   const frameAspect = chosenAspect ?? (natural ? natural.w / natural.h : 1);
@@ -165,6 +180,8 @@ export default function MediaEditor({
       if (Number.isFinite(video.duration) && video.duration > 0) {
         setDuration(video.duration);
         setEnd((current) => (current > 0 ? current : Math.min(video.duration, limit)));
+        // Prévia já tocando o trecho (mudo), igual rede social.
+        void video.play().catch(() => undefined);
         video.ondurationchange = null;
         video.ontimeupdate = null;
         try { video.currentTime = 0; } catch { /* fica onde está */ }
@@ -221,7 +238,8 @@ export default function MediaEditor({
     const video = videoRef.current;
     if (!video || !isVideo) return;
     const onTime = () => {
-      if (end > start && video.currentTime >= end) {
+      setPlayhead(video.currentTime);
+      if (!trimDragRef.current && end > start && video.currentTime >= end) {
         try { video.currentTime = start; } catch { /* segue */ }
         void video.play().catch(() => undefined);
       }
@@ -236,21 +254,112 @@ export default function MediaEditor({
     try { video.currentTime = seconds; } catch { /* deslize continua */ }
   }
 
-  function changeStart(value: number) {
-    const next = Math.max(0, Math.min(value, duration - 0.5));
-    setStart(next);
-    setEnd((current) => {
-      const wanted = current > next ? current : Math.min(duration, next + limit);
-      return Math.min(wanted, next + limit, duration);
-    });
-    seekPreview(next);
+  // --- Escolha do trecho na linha de miniaturas (estilo Instagram) ---
+  const MIN_SEGMENT = 1;
+
+  const scrubPreview = useCallback((seconds: number, force = false) => {
+    const now = performance.now();
+    if (!force && now - lastScrubRef.current < 90) return;
+    lastScrubRef.current = now;
+    const video = videoRef.current;
+    if (video) {
+      try { video.currentTime = seconds; } catch { /* deslize continua */ }
+    }
+    setPlayhead(seconds);
+  }, []);
+
+  const applyTrim = useCallback((nextStart: number, nextEnd: number, scrubTo: number) => {
+    setStart(nextStart);
+    setEnd(nextEnd);
+    scrubPreview(scrubTo);
+  }, [scrubPreview]);
+
+  function onStripPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (busy || duration <= 0) return;
+    const strip = stripRef.current;
+    if (!strip) return;
+    const rect = strip.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    event.preventDefault();
+    strip.setPointerCapture(event.pointerId);
+    const handle = (event.target as HTMLElement).closest<HTMLElement>("[data-trim-handle]")?.dataset.trimHandle;
+    const atSeconds = ((event.clientX - rect.left) / rect.width) * duration;
+    const mode: "move" | "start" | "end" = handle === "start" || handle === "end" ? handle : "move";
+    let origStart = start;
+    let origEnd = end > start ? end : Math.min(duration, limit);
+    if (mode === "move" && (atSeconds < origStart || atSeconds > origEnd)) {
+      // Tocou fora da janela: a janela pula pra lá, centrada no toque,
+      // e já segue arrastando daí.
+      const length = origEnd - origStart;
+      origStart = Math.min(Math.max(0, atSeconds - length / 2), Math.max(0, duration - length));
+      origEnd = origStart + length;
+      applyTrim(origStart, origEnd, origStart);
+    }
+    const video = videoRef.current;
+    const wasPlaying = Boolean(video && !video.paused);
+    video?.pause();
+    trimDragRef.current = {
+      mode, pointerId: event.pointerId, startX: event.clientX,
+      origStart, origEnd, width: rect.width, wasPlaying,
+    };
+    setTrimDragging(true);
+    scrubPreview(mode === "end" ? Math.max(origStart, origEnd - 0.4) : origStart, true);
   }
 
-  function changeEnd(value: number) {
-    const next = Math.min(duration, Math.max(value, start + 0.5, Math.min(duration, start + limit) === start + limit ? value : value));
-    const capped = Math.min(next, start + limit);
-    setEnd(Math.max(start + 0.5, capped));
-    seekPreview(Math.max(start, capped - 0.5));
+  function onStripPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = trimDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || duration <= 0) return;
+    const delta = ((event.clientX - drag.startX) / drag.width) * duration;
+    if (drag.mode === "move") {
+      const length = drag.origEnd - drag.origStart;
+      const nextStart = Math.min(Math.max(0, drag.origStart + delta), Math.max(0, duration - length));
+      applyTrim(nextStart, nextStart + length, nextStart);
+    } else if (drag.mode === "start") {
+      const nextStart = Math.min(
+        Math.max(drag.origStart + delta, Math.max(0, drag.origEnd - limit)),
+        drag.origEnd - MIN_SEGMENT,
+      );
+      applyTrim(nextStart, drag.origEnd, nextStart);
+    } else {
+      const nextEnd = Math.max(
+        Math.min(drag.origEnd + delta, Math.min(duration, drag.origStart + limit)),
+        drag.origStart + MIN_SEGMENT,
+      );
+      applyTrim(drag.origStart, nextEnd, Math.max(drag.origStart, nextEnd - 0.4));
+    }
+  }
+
+  function onStripPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = trimDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    trimDragRef.current = null;
+    setTrimDragging(false);
+    // Soltou: prévia volta a tocar o trecho escolhido, do começo dele
+    // (ou de onde a ponta estava, pra conferir o fim).
+    const video = videoRef.current;
+    scrubPreview(drag.mode === "end" ? Math.max(start, end - 0.4) : start, true);
+    if (drag.wasPlaying) void video?.play().catch(() => undefined);
+  }
+
+  function onTrimKeyDown(mode: "move" | "start" | "end", event: React.KeyboardEvent) {
+    if (busy || duration <= 0) return;
+    const step = event.shiftKey ? 5 : 1;
+    let delta = 0;
+    if (event.key === "ArrowLeft") delta = -step;
+    else if (event.key === "ArrowRight") delta = step;
+    else return;
+    event.preventDefault();
+    if (mode === "move") {
+      const length = end - start;
+      const nextStart = Math.min(Math.max(0, start + delta), Math.max(0, duration - length));
+      applyTrim(nextStart, nextStart + length, nextStart);
+    } else if (mode === "start") {
+      const nextStart = Math.min(Math.max(start + delta, Math.max(0, end - limit)), end - MIN_SEGMENT);
+      applyTrim(nextStart, end, nextStart);
+    } else {
+      const nextEnd = Math.max(Math.min(end + delta, Math.min(duration, start + limit)), start + MIN_SEGMENT);
+      applyTrim(start, nextEnd, Math.max(start, nextEnd - 0.4));
+    }
   }
 
   function togglePlay() {
@@ -443,42 +552,94 @@ export default function MediaEditor({
                   {" "}({formatTime(segmentLength)} de até {formatTime(limit)})
                 </span>
               </div>
-              {thumbs.length > 0 && (
-                <div className="media-editor-filmstrip" aria-hidden="true">
-                  {thumbs.map((thumb, index) => (
+              <div
+                ref={stripRef}
+                className={`media-editor-filmstrip${trimDragging ? " dragging" : ""}`}
+                role="group"
+                aria-label="Linha do tempo do vídeo. Arraste a janela para escolher o trecho e puxe as pontas para encurtar ou alongar."
+                onPointerDown={onStripPointerDown}
+                onPointerMove={onStripPointerMove}
+                onPointerUp={onStripPointerUp}
+                onPointerCancel={onStripPointerUp}
+              >
+                {thumbs.length > 0
+                  ? thumbs.map((thumb, index) => (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img key={index} src={thumb} alt="" />
-                  ))}
+                    <img key={index} src={thumb} alt="" draggable={false} />
+                  ))
+                  : <span className="media-editor-filmstrip-empty" aria-hidden="true" />}
+                <span
+                  className="media-editor-filmstrip-dim"
+                  style={{ left: 0, width: `${(start / duration) * 100}%` }}
+                  aria-hidden="true"
+                />
+                <span
+                  className="media-editor-filmstrip-dim"
+                  style={{ left: `${(end / duration) * 100}%`, right: 0 }}
+                  aria-hidden="true"
+                />
+                {playhead >= start && playhead <= end && (
                   <span
-                    className="media-editor-filmstrip-window"
-                    style={{
-                      left: `${(start / duration) * 100}%`,
-                      width: `${(segmentLength / duration) * 100}%`,
-                    }}
+                    className="media-editor-filmstrip-playhead"
+                    style={{ left: `${(playhead / duration) * 100}%` }}
+                    aria-hidden="true"
                   />
+                )}
+                <div
+                  className="media-editor-filmstrip-window"
+                  style={{
+                    left: `${(start / duration) * 100}%`,
+                    width: `${(segmentLength / duration) * 100}%`,
+                  }}
+                  tabIndex={0}
+                  role="slider"
+                  aria-label="Trecho escolhido. Use as setas para mover o trecho."
+                  aria-valuemin={0}
+                  aria-valuemax={Math.round(duration)}
+                  aria-valuenow={Math.round(start)}
+                  aria-valuetext={`${formatTime(start)} a ${formatTime(end)}`}
+                  onKeyDown={(event) => onTrimKeyDown("move", event)}
+                >
+                  <span
+                    className="media-editor-trim-handle left"
+                    data-trim-handle="start"
+                    tabIndex={0}
+                    role="slider"
+                    aria-label="Começo do trecho. Use as setas para ajustar."
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(duration)}
+                    aria-valuenow={Math.round(start)}
+                    aria-valuetext={formatTime(start)}
+                    onKeyDown={(event) => onTrimKeyDown("start", event)}
+                  >
+                    <i aria-hidden="true" />
+                  </span>
+                  <span
+                    className="media-editor-trim-handle right"
+                    data-trim-handle="end"
+                    tabIndex={0}
+                    role="slider"
+                    aria-label="Fim do trecho. Use as setas para ajustar."
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(duration)}
+                    aria-valuenow={Math.round(end)}
+                    aria-valuetext={formatTime(end)}
+                    onKeyDown={(event) => onTrimKeyDown("end", event)}
+                  >
+                    <i aria-hidden="true" />
+                  </span>
                 </div>
-              )}
-              <label className="media-editor-slider">
-                <span>Começo</span>
-                <input
-                  type="range" min={0} max={Math.max(0, duration - 0.5)} step={0.1} value={start} disabled={busy}
-                  aria-label="Começo do trecho"
-                  onChange={(event) => changeStart(Number(event.target.value))}
-                />
-              </label>
-              <label className="media-editor-slider">
-                <span>Fim</span>
-                <input
-                  type="range" min={0.5} max={duration} step={0.1} value={end} disabled={busy}
-                  aria-label="Fim do trecho"
-                  onChange={(event) => changeEnd(Number(event.target.value))}
-                />
-              </label>
-              {duration > limit && (
-                <p className="media-editor-hint">
-                  Seu vídeo tem {formatTime(duration)}. Arraste as barrinhas e escolha os {formatTime(limit)} que vão entrar.
-                </p>
-              )}
+              </div>
+              <div className="media-editor-trim-times" aria-hidden="true">
+                <span>{formatTime(0)}</span>
+                <strong>{formatTime(start)} – {formatTime(end)}</strong>
+                <span>{formatTime(duration)}</span>
+              </div>
+              <p className="media-editor-hint">
+                {duration > limit
+                  ? `Seu vídeo tem ${formatTime(duration)} e aqui entram até ${formatTime(limit)}. Arraste a janela pra escolher o pedaço e puxe as pontas pra encurtar.`
+                  : "Arraste a janela pra escolher o pedaço e puxe as pontas pra encurtar."}
+              </p>
             </div>
           )}
 
