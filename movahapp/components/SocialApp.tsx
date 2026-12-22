@@ -382,6 +382,8 @@ export default function SocialApp() {
   // fechou o app, expira sozinho. Desligável nas configurações.
   const [listeningNow, setListeningNow] = useState<ListeningNow | null>(null);
   const [audioPlayRequest, setAudioPlayRequest] = useState<{ item: AudioCatalogItem; nonce: number } | null>(null);
+  const listeningNowRef = useRef<ListeningNow | null>(null);
+  useEffect(() => { listeningNowRef.current = listeningNow; }, [listeningNow]);
   const listeningKey = listeningNow
     ? `${listeningNow.source}:${listeningNow.item_id ?? listeningNow.post_id ?? ""}`
     : "";
@@ -414,7 +416,7 @@ export default function SocialApp() {
           title: listeningNow.title.slice(0, 220),
           channel_name: listeningNow.channel_name.slice(0, 140),
           updated_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 75000).toISOString(),
+          expires_at: new Date(Date.now() + 240000).toISOString(),
         });
       } catch {
         // Presença nunca pode quebrar a escuta.
@@ -422,9 +424,14 @@ export default function SocialApp() {
     };
     void publish();
     const heartbeat = window.setInterval(() => { void publish(); }, 25000);
+    // Voltou da tela bloqueada: renova na hora (o relógio de fundo
+    // é estrangulado pelo aparelho enquanto está no bolso).
+    const onVisible = () => { if (!document.hidden) void publish(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(heartbeat);
+      document.removeEventListener("visibilitychange", onVisible);
     };
     // listeningKey resume a identidade; listeningNow entra inteiro.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -432,6 +439,9 @@ export default function SocialApp() {
   useEffect(() => {
     if (!me) return;
     const clear = () => {
+      // Tocando com a tela bloqueada/no bolso: não apaga — a validade
+      // curta limpa sozinha se o app fechar de verdade.
+      if (listeningNowRef.current) return;
       void getSupabase().from("now_listening").delete().eq("user_id", me.id);
     };
     window.addEventListener("pagehide", clear);

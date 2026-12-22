@@ -81,6 +81,11 @@ export default function AudioExperience({
   const readyRef = useRef(false);
   const playingRef = useRef(false);
   const wantPlayRef = useRef(false);
+  // Tela bloqueada/bolso: lembra se estava tocando ao sair da frente
+  // pra retomar sozinho ao voltar, sem reiniciar a faixa.
+  const wasPlayingBeforeHiddenRef = useRef(false);
+  const progressRef = useRef(progress);
+  useEffect(() => { progressRef.current = progress; }, [progress]);
 
   const current = useMemo(
     () => queue.find((item) => item.id === currentId) ?? items?.find((item) => item.id === currentId) ?? null,
@@ -211,7 +216,7 @@ export default function AudioExperience({
   useEffect(() => {
     if (!currentId) return;
     const retry = window.setInterval(() => {
-      if (!wantPlayRef.current || playingRef.current || document.hidden) return;
+      if (!wantPlayRef.current || playingRef.current) return;
       frameRef.current?.contentWindow?.postMessage(
         JSON.stringify({ event: "listening", id: currentId }),
         "https://www.youtube-nocookie.com",
@@ -221,6 +226,83 @@ export default function AudioExperience({
     }, 800);
     return () => window.clearInterval(retry);
   }, [currentId, applySound, sendCommand]);
+
+  // Sessão de mídia do sistema: capa, título e canal na tela
+  // bloqueada e nos controles do fone (tocar/pausar, anterior,
+  // próxima, avançar/voltar). Os comandos vão pro tocador oficial
+  // do YouTube — nada é baixado nem escondido. Se o aparelho pausar
+  // o vídeo ao bloquear a tela (limite do navegador com vídeo
+  // incorporado), ao desbloquear a Movah retoma de onde parou.
+  useEffect(() => {
+    if (!current || !("mediaSession" in navigator)) return;
+    const session = navigator.mediaSession;
+    try {
+      session.metadata = new MediaMetadata({
+        title: current.title,
+        artist: current.channel_name ? `${current.channel_name} no YouTube` : "YouTube",
+        album: current.kind === "podcast" ? "Podcasts Movah" : "Rádio Movah",
+        artwork: [
+          { src: youTubeThumbnailUrl(current.youtube_video_id), sizes: "480x360", type: "image/jpeg" },
+        ],
+      });
+    } catch { /* aparelho sem suporte: segue sem sessão */ }
+    const seek = (delta: number) => {
+      const target = Math.max(0, progressRef.current.current + delta);
+      sendCommand("seekTo", [target, true]);
+    };
+    const handlers: Array<[MediaSessionAction, MediaSessionActionHandler | null]> = [
+      ["play", () => { wantPlayRef.current = true; applySound(); sendCommand("playVideo"); }],
+      ["pause", () => { wantPlayRef.current = false; sendCommand("pauseVideo"); }],
+      ["previoustrack", () => step(-1)],
+      ["nexttrack", () => step(1)],
+      ["seekbackward", (details) => seek(-(details.seekOffset || 10))],
+      ["seekforward", (details) => seek(details.seekOffset || 10)],
+      ["seekto", (details) => { if (typeof details.seekTime === "number") sendCommand("seekTo", [details.seekTime, true]); }],
+      ["stop", () => { wantPlayRef.current = false; sendCommand("pauseVideo"); }],
+    ];
+    for (const [action, handler] of handlers) {
+      try { session.setActionHandler(action, handler); } catch { /* ação não suportada */ }
+    }
+    return () => {
+      for (const [action] of handlers) {
+        try { session.setActionHandler(action, null); } catch { /* idem */ }
+      }
+    };
+  }, [current, step, applySound, sendCommand]);
+
+  // Estado e posição na sessão do sistema (tela bloqueada/fone).
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    const session = navigator.mediaSession;
+    session.playbackState = current ? (playing ? "playing" : "paused") : "none";
+    if (current && progress.duration > 0) {
+      try {
+        session.setPositionState({
+          duration: progress.duration,
+          playbackRate: 1,
+          position: Math.min(progress.current, progress.duration),
+        });
+      } catch { /* posição fora do intervalo: ignora */ }
+    }
+  }, [current, playing, progress]);
+
+  // Bloqueou a tela / guardou no bolso: se estava tocando, tenta
+  // manter; ao desbloquear, retoma de onde parou sem reiniciar.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        wasPlayingBeforeHiddenRef.current = playingRef.current && wantPlayRef.current;
+        return;
+      }
+      if (wasPlayingBeforeHiddenRef.current && wantPlayRef.current && !playingRef.current) {
+        applySound();
+        sendCommand("playVideo");
+      }
+      wasPlayingBeforeHiddenRef.current = false;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [applySound, sendCommand]);
 
   const tabItems = useMemo(
     () => (items ?? []).filter((item) => item.kind === tab),
