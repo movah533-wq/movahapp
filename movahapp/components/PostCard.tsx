@@ -12,6 +12,21 @@ import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame, useVariantPoster }
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 import { youTubeThumbnailUrl } from "@/lib/youtube";
 
+/**
+ * Proporção da mídia no feed, estilo Instagram: a primeira mídia manda
+ * no carrossel inteiro e a moldura fica entre retrato 4:5 e paisagem
+ * 1,91:1. Assim a foto/vídeo ocupa a largura toda, sem barra preta dos
+ * lados, sem retrato alto tomando a tela sem fim e sem paisagem fina
+ * demais. A medida fica guardada na sessão pra voltar ao feed sem a
+ * moldura pular de tamanho.
+ */
+const feedAspectCache = new Map<string, number>();
+
+function clampFeedAspect(width: number, height: number): number | null {
+  if (!width || !height) return null;
+  return Math.min(1.91, Math.max(0.8, width / height));
+}
+
 interface Props {
   post: Post;
   me: Profile;
@@ -57,6 +72,21 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
   const mediaList = post.media ?? [];
   const safeIndex = mediaList.length ? Math.min(index, mediaList.length - 1) : 0;
   const media = mediaList[safeIndex];
+  const firstMediaId = mediaList[0]?.id;
+  const [feedAspect, setFeedAspect] = useState<number | null>(
+    () => (firstMediaId ? feedAspectCache.get(firstMediaId) ?? null : null),
+  );
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFeedAspect(firstMediaId ? feedAspectCache.get(firstMediaId) ?? null : null);
+  }, [firstMediaId]);
+  function rememberFeedAspect(width: number, height: number) {
+    if (!firstMediaId) return;
+    const aspect = clampFeedAspect(width, height);
+    if (!aspect) return;
+    feedAspectCache.set(firstMediaId, aspect);
+    setFeedAspect((current) => (current === aspect ? current : aspect));
+  }
 
   // Quando só este post é atualizado (sem recarregar o feed), os
   // contadores acompanham o dado novo.
@@ -267,6 +297,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
       ) : media ? (
         <div
           className="media-box carousel"
+          style={{ aspectRatio: feedAspect ?? 0.8 }}
           role="group"
           aria-roledescription="carrossel"
           aria-label={mediaList.length > 1 ? `Mídia ${safeIndex + 1} de ${mediaList.length}` : "Mídia da publicação"}
@@ -308,6 +339,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
                       muted={itemIndex !== safeIndex}
                       active={itemIndex === safeIndex}
                       preload={itemIndex === safeIndex ? "metadata" : "none"}
+                      onDimensions={itemIndex === 0 ? rememberFeedAspect : undefined}
                     />
                   ) : (
                     <p className="muted carousel-unavailable">Vídeo indisponível.</p>
@@ -322,6 +354,9 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
                     width={1080}
                     height={1350}
                     eager={eagerMedia && itemIndex === 0}
+                    onLoad={itemIndex === 0
+                      ? (image) => rememberFeedAspect(image.naturalWidth, image.naturalHeight)
+                      : undefined}
                   />
                 ) : (
                   <p className="muted carousel-unavailable">Foto indisponível.</p>
@@ -472,12 +507,14 @@ function RenewVideo({
   muted = false,
   preload = "metadata",
   active = true,
+  onDimensions,
 }: {
   media: PostMedia;
   controls?: boolean;
   muted?: boolean;
   preload?: "none" | "metadata" | "auto";
   active?: boolean;
+  onDimensions?: (width: number, height: number) => void;
 }) {
   const [src, setSrc] = useState<string | null>(media.url ?? null);
   const renewedRef = useRef(false);
@@ -524,7 +561,10 @@ function RenewVideo({
       muted={muted}
       playsInline
       preload={nearViewport && preload !== "none" ? "metadata" : "none"}
-      onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)}
+      onLoadedMetadata={(event) => {
+        onDimensions?.(event.currentTarget.videoWidth, event.currentTarget.videoHeight);
+        primeVideoFrame(event.currentTarget);
+      }}
       onError={() => {
         if (renewedRef.current) return;
         renewedRef.current = true;

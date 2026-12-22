@@ -7126,3 +7126,45 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
   touch-action: manipulation;
 }
 .preview-sound-btn:active { transform: scale(.94); }
+
+/* ===== Feed na largura total, estilo Instagram =====
+   A moldura acompanha a proporção real da primeira mídia, limitada
+   entre retrato 4:5 e paisagem 1,91:1 (a proporção vem do PostCard).
+   A mídia preenche a moldura inteira: nada de barra preta dos lados.
+   Em tela cheia continua inteira, sem corte. */
+.media-box.carousel {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  max-height: min(78dvh, 950px);
+  background: #000;
+}
+.carousel-slide img, .carousel-slide video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  background: #000;
+}
+.media-box img:fullscreen, .media-box video:fullscreen {
+  object-fit: contain;
+  background: #000;
+}
+/* No celular o post encosta nas bordas da tela e a mídia vai de ponta
+   a ponta; cabeçalho e legenda mantêm o respiro interno. */
+@media (max-width: 1024px) {
+  .main > .post, .main > .skeleton-list {
+    margin-inline: -.7rem;
+  }
+  .main > .post {
+    border-inline: 0;
+    border-radius: 0;
+  }
+  .skeleton-post { border-inline: 0; border-radius: 0; }
+  .skeleton-media { margin-inline: -1rem; border-radius: 0; }
+}
+@media (max-width: 430px) {
+  .main > .post, .main > .skeleton-list { margin-inline: -.6rem; }
+}
+@media (max-width: 390px) {
+  .main > .post, .main > .skeleton-list { margin-inline: -.55rem; }
+}

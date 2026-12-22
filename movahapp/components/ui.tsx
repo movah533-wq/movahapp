@@ -34,6 +34,7 @@ export function SignedImage({
   eager = false,
   width,
   height,
+  onLoad,
 }: {
   bucket?: string;
   path?: string | null;
@@ -45,6 +46,7 @@ export function SignedImage({
   eager?: boolean;
   width?: number;
   height?: number;
+  onLoad?: (image: HTMLImageElement) => void;
 }) {
   const variantWidth = variantWidthFor(transformWidth);
   const canVariant = Boolean(bucket && path && url && url.includes("/storage/v1/object/sign/"));
@@ -142,7 +144,8 @@ export function SignedImage({
       decoding="async"
       fetchPriority={eager ? "high" : "auto"}
       draggable={false}
-      onLoad={() => {
+      onLoad={(event) => {
+        onLoad?.(event.currentTarget);
         // Caiu pra original porque a miniatura não existe: se quem
         // vê é o dono, ela é gerada em segundo plano pra próxima vez.
         if (stageRef.current >= 1 && bucket && path && originalUrlRef.current) {
