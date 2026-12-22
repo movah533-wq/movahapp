@@ -7031,8 +7031,16 @@ button.audio-item { cursor: pointer; }
   .listening-sheet { animation: none; }
 }
 
-/* Editor de mídia: enquadrar arrastando e escolher o trecho do vídeo */
-.media-editor-layer { position: fixed; inset: 0; z-index: 220; background: #07050d; display: grid; }
+/* Editor de mídia: enquadrar arrastando e escolher o trecho do vídeo.
+   Por cima de qualquer janela (modal 260, menu 401, câmera 450):
+   ele abre de dentro da Evolução/perfil/capas e, abaixo do modal,
+   ficava escondido atrás — a foto escolhida parecia não voltar.
+   Só o aviso rápido (500) fica acima. */
+.media-editor-layer { position: fixed; inset: 0; z-index: 470; background: #07050d; display: grid; }
+/* Seletor em painel (Evolução, perfil): botão ocupa a coluna toda e
+   o rótulo não corta — o aperto de 58px é só do compositor do chat. */
+.media-picker.panel .media-picker-action { width: auto; min-width: 0; }
+.media-picker.panel .media-picker-action-label { max-width: none; overflow-wrap: break-word; }
 .media-editor-panel { display: grid; grid-template-rows: auto minmax(0,1fr) auto auto; height: 100dvh; max-height: 100dvh; max-width: 760px; width: 100%; margin: 0 auto; overflow: hidden; }
 .media-editor-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: calc(env(safe-area-inset-top, 0px) + .55rem) 1rem .35rem; color: #fff; }
 .media-editor-head strong { font-size: 1rem; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
