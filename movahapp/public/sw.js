@@ -3,7 +3,7 @@
    NUNCA cacheia: dados privados, respostas de API, URLs assinadas de
    mídia, páginas de conta/Admin nem qualquer coisa de outro domínio
    (Supabase incluso). */
-const VERSION = "movah-shell-v43";
+const VERSION = "movah-shell-v44";
 const SHELL = ["/", "/login", "/instalar", "/manifest.webmanifest", "/movah-icon-192-v2.png", "/movah-icon-v2.png"];
 
 self.addEventListener("install", (event) => {

@@ -1920,9 +1920,12 @@ function mixAuthors(posts: Post[]): Post[] {
 
 // Atalhos discretos pras áreas que ficam no menu lateral: quem chega
 // novo descobre Evolução, Saúde, programas e loja sem caçar no menu.
-function DiscoveryShortcuts({ onNavigate }: { onNavigate: (target: NavTarget) => void }) {
+// No perfil a Evolução sai dos atalhos: ela já tem aba própria ao lado
+// de publicações/salvos, então ficam Saúde, Desafios, Programas e Loja
+// numa fileira só.
+function DiscoveryShortcuts({ onNavigate, includeEvolution = true }: { onNavigate: (target: NavTarget) => void; includeEvolution?: boolean }) {
   const items: Array<{ target: NavTarget; label: string; hint: string; icon: IconName }> = [
-    { target: "evolution", label: "Evolução", hint: "Suas fotos e medidas", icon: "chart" },
+    ...(includeEvolution ? [{ target: "evolution" as NavTarget, label: "Evolução", hint: "Suas fotos e medidas", icon: "chart" as IconName }] : []),
     { target: "health", label: "Saúde", hint: "Água, peso e calorias", icon: "activity" },
     { target: "challenges", label: "Desafios", hint: "Participe com a turma", icon: "flame" },
     { target: "programs", label: "Programas", hint: "Treinos pra seguir", icon: "dumbbell" },
@@ -3777,7 +3780,7 @@ function ProfileView({
           </div>
         )}
         {loadError && <SectionError message={loadError} onRetry={() => void load()} />}
-        {isMine && <DiscoveryShortcuts onNavigate={onNavigate} />}
+        {isMine && <DiscoveryShortcuts onNavigate={onNavigate} includeEvolution={false} />}
         <div className="tabs icon-tabs" role="tablist" aria-label="Seções do perfil">
           <button role="tab" aria-selected={tab === "posts"} aria-label="Publicações" title="Publicações" className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}><Icon name="grid" /></button>
           {isMine && <button role="tab" aria-selected={tab === "saved"} aria-label="Salvos" title="Salvos" className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}><Icon name="bookmark" filled={tab === "saved"} /></button>}
