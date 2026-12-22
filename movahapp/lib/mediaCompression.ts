@@ -35,6 +35,16 @@ export interface OptimizeOptions {
    * da galeria entra cortado em vez de ser recusado.
    */
   trimToSeconds?: number;
+  /** Começo do trecho escolhido (segundos). Junto de trimEndSeconds. */
+  trimStartSeconds?: number;
+  /** Fim do trecho escolhido (segundos). */
+  trimEndSeconds?: number;
+  /**
+   * Enquadramento escolhido na moldura: retângulo da mídia original
+   * (0–1 em x/y/width/height) que é o que publica. Sem surpresa:
+   * o que a pessoa enquadra é o que sobe.
+   */
+  crop?: { x: number; y: number; width: number; height: number };
   /** Teto de tamanho do arquivo enviado; acima dele, re-codifica. */
   maxBytes?: number;
   onProgress?: (progress: OptimizeProgress) => void;
@@ -207,15 +217,20 @@ async function optimizePhoto(file: File, options: OptimizeOptions): Promise<Opti
     // Foto SEMPRE re-codifica, mesmo leve/pequena: é isso que remove
     // EXIF/GPS e qualquer metadado da câmera antes de subir.
 
-    const scale = Math.min(1, maxDimension / Math.max(width, height));
+    const crop = options.crop;
+    const srcX = crop ? Math.min(width - 1, Math.max(0, crop.x * width)) : 0;
+    const srcY = crop ? Math.min(height - 1, Math.max(0, crop.y * height)) : 0;
+    const srcW = crop ? Math.min(width - srcX, Math.max(1, crop.width * width)) : width;
+    const srcH = crop ? Math.min(height - srcY, Math.max(1, crop.height * height)) : height;
+    const scale = Math.min(1, maxDimension / Math.max(srcW, srcH));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("foto-invalida");
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = "high";
-    context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+    context.drawImage(decoded.source, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
 
     const candidates: Array<{ blob: Blob; extension: string; type: string }> = [];
     const webp = await canvasToBlob(canvas, "image/webp", quality);
@@ -411,9 +426,10 @@ async function reencodeVideo(
   options: OptimizeOptions,
   endSeconds?: number,
 ): Promise<File> {
-  const totalSeconds = endSeconds && endSeconds > 0
-    ? endSeconds
-    : Number.isFinite(metadata.duration) ? metadata.duration : 0;
+  const startSeconds = Math.max(0, options.trimStartSeconds ?? 0);
+  const totalSeconds = endSeconds && endSeconds > startSeconds
+    ? endSeconds - startSeconds
+    : Number.isFinite(metadata.duration) ? Math.max(0, metadata.duration - startSeconds) : 0;
   const url = URL.createObjectURL(file);
   const video = document.createElement("video") as VideoWithFrameCallback;
   video.src = url;
@@ -423,11 +439,16 @@ async function reencodeVideo(
   video.style.cssText = "position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:0;top:0;";
   document.body.appendChild(video);
 
-  const scale = Math.min(1, VIDEO_MAX_DIMENSION / Math.max(metadata.width, metadata.height));
+  const crop = options.crop;
+  const srcX = crop ? Math.min(metadata.width - 2, Math.max(0, crop.x * metadata.width)) : 0;
+  const srcY = crop ? Math.min(metadata.height - 2, Math.max(0, crop.y * metadata.height)) : 0;
+  const srcW = crop ? Math.min(metadata.width - srcX, Math.max(2, crop.width * metadata.width)) : metadata.width;
+  const srcH = crop ? Math.min(metadata.height - srcY, Math.max(2, crop.height * metadata.height)) : metadata.height;
+  const scale = Math.min(1, VIDEO_MAX_DIMENSION / Math.max(srcW, srcH));
   const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
   const canvas = document.createElement("canvas");
-  canvas.width = even(metadata.width * scale);
-  canvas.height = even(metadata.height * scale);
+  canvas.width = even(srcW * scale);
+  canvas.height = even(srcH * scale);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("canvas");
   if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
@@ -474,7 +495,7 @@ async function reencodeVideo(
   let lastPercent = -1;
   const draw = () => {
     try {
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      context.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
     } catch {
       // Frame ainda não pronto; o próximo desenho cobre.
     }
@@ -503,13 +524,20 @@ async function reencodeVideo(
       video.load();
     });
     if (options.signal?.aborted) throw new Error("aborted");
+    if (startSeconds > 0.05) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 8000);
+        video.onseeked = () => { window.clearTimeout(timer); resolve(); };
+        try { video.currentTime = startSeconds; } catch { window.clearTimeout(timer); resolve(); }
+      });
+    }
 
     draw();
     recorder.start(500);
     drawLoop();
     progressTimer = window.setInterval(() => {
       const percent = totalSeconds > 0
-        ? Math.min(99, Math.round((video.currentTime / totalSeconds) * 100))
+        ? Math.min(99, Math.round(((video.currentTime - startSeconds) / totalSeconds) * 100))
         : 0;
       if (percent !== lastPercent) {
         lastPercent = percent;
@@ -579,6 +607,33 @@ async function reencodeVideo(
   }
 }
 
+/**
+ * Codec dentro do MP4/MOV: HEVC (hvc1/hev1, o padrão do iPhone) e AV1
+ * não tocam em vários Android/navegadores, mesmo com nome .mp4.
+ * Procura a marca do codec no começo/fim do arquivo (moov pode estar
+ * em qualquer um dos dois).
+ */
+async function hasCodecThatNeedsConversion(file: File): Promise<boolean> {
+  try {
+    const head = new Uint8Array(await file.slice(0, 1024 * 1024).arrayBuffer());
+    const tail = file.size > 1024 * 1024
+      ? new Uint8Array(await file.slice(file.size - 1024 * 1024).arrayBuffer())
+      : new Uint8Array();
+    const text = (bytes: Uint8Array) => {
+      let out = "";
+      for (let i = 0; i < bytes.length; i += 8192) {
+        out += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      return out;
+    };
+    const haystack = text(head) + text(tail);
+    return haystack.includes("hvc1") || haystack.includes("hev1")
+      || haystack.includes("av01") || haystack.includes("vp09");
+  } catch {
+    return false;
+  }
+}
+
 /** Formato que toca pra todo mundo sem converter. */
 function playsEverywhere(file: File): boolean {
   const type = file.type.toLowerCase().split(";")[0].trim();
@@ -593,7 +648,8 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
   // MOV/3GP/MKV e afins sempre convertem pra MP4/WebM: em vários
   // aparelhos eles simplesmente não tocam (e o armazenamento nem
   // aceita). Vídeo pequeno em MP4/WebM segue como está.
-  const needsConversion = !playsEverywhere(file);
+  const codecNeedsConversion = await hasCodecThatNeedsConversion(file);
+  const needsConversion = !playsEverywhere(file) || codecNeedsConversion;
   const oversize = Boolean(options.maxBytes && file.size > options.maxBytes);
   const trimTo = options.trimToSeconds && options.trimToSeconds > 0
     ? options.trimToSeconds
@@ -608,18 +664,29 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
   const knownDuration = metadata && Number.isFinite(metadata.duration) && metadata.duration > 0
     ? metadata.duration
     : null;
-  const needsTrim = Boolean(trimTo && (knownDuration === null || knownDuration > trimTo + 0.5));
+  const trimStart = Math.max(0, options.trimStartSeconds ?? 0);
+  const trimEnd = options.trimEndSeconds && options.trimEndSeconds > trimStart
+    ? options.trimEndSeconds
+    : undefined;
+  const chosenSegment = trimStart > 0.05 || Boolean(trimEnd && (knownDuration === null || trimEnd < knownDuration - 0.5));
+  const needsTrim = chosenSegment
+    || Boolean(trimTo && (knownDuration === null || knownDuration > trimTo + 0.5));
+  const needsCrop = Boolean(options.crop
+    && (options.crop.x > 0.001 || options.crop.y > 0.001
+      || options.crop.width < 0.999 || options.crop.height < 0.999));
 
-  if (!needsConversion && !oversize && !needsTrim
+  if (!needsConversion && !oversize && !needsTrim && !needsCrop
     && file.size < VIDEO_MIN_BYTES_TO_OPTIMIZE) return base;
   if (!metadata || !metadata.width || !metadata.height) {
     return { ...base, note: "Não deu pra otimizar este vídeo no aparelho; ele foi enviado no tamanho original." };
   }
   const maxSeconds = options.maxVideoSeconds ?? DEFAULT_MAX_VIDEO_SECONDS;
-  const effectiveSeconds = trimTo && needsTrim
-    ? trimTo
-    : knownDuration ?? trimTo ?? 0;
-  if (!needsConversion && !oversize && !needsTrim && effectiveSeconds > maxSeconds) {
+  const effectiveSeconds = chosenSegment
+    ? (trimEnd ?? knownDuration ?? trimStart + (trimTo ?? 0)) - trimStart
+    : trimTo && needsTrim
+      ? trimTo
+      : knownDuration ?? trimTo ?? 0;
+  if (!needsConversion && !oversize && !needsTrim && !needsCrop && effectiveSeconds > maxSeconds) {
     return {
       ...base,
       note: "Vídeo longo demais pra otimizar no aparelho sem demorar; ele foi enviado no tamanho original.",
@@ -627,7 +694,7 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
   }
   // Já está leve pro tempo que tem (bitrate baixo e até 720p): não mexe.
   const estimatedBytes = effectiveSeconds * ((VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) / 8) * 1.03;
-  if (!needsConversion && !oversize && !needsTrim
+  if (!needsConversion && !oversize && !needsTrim && !needsCrop
     && estimatedBytes > file.size * 0.82
     && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
     return base;
@@ -641,9 +708,9 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
       file,
       metadata,
       options,
-      needsTrim ? trimTo : undefined,
+      chosenSegment ? (trimEnd ?? (trimTo ? trimStart + trimTo : undefined)) : needsTrim ? trimTo : undefined,
     );
-    if (!needsConversion && !oversize && !needsTrim
+    if (!needsConversion && !oversize && !needsTrim && !needsCrop
       && optimizedFile.size >= file.size * 0.98) {
       return { ...base, note: "A otimização não deixou o vídeo menor; ele foi enviado no tamanho original." };
     }
@@ -655,6 +722,14 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
       kind: "video",
     };
   } catch (error) {
+    // MOV do iPhone com H.264 dentro: se este aparelho não conseguiu
+    // re-codificar (Safari antigo), o mesmo conteúdo como MP4 toca
+    // pra todo mundo — melhor que barrar a publicação.
+    if (!codecNeedsConversion && !needsTrim && !needsCrop
+      && /\.(mov|m4v)$/i.test(file.name) && metadata) {
+      const asMp4 = renamedFile(file, file, "mp4", "video/mp4");
+      return { file: asMp4, originalSize: file.size, finalSize: asMp4.size, optimized: true, kind: "video" };
+    }
     const aborted = options.signal?.aborted
       || (error instanceof Error && error.message === "aborted");
     return {
@@ -682,8 +757,8 @@ export async function optimizeMediaForUpload(
       return await optimizePhoto(file, options);
     } catch {
       throw new Error(
-        `Não consegui preparar a foto “${file.name}” com segurança. `
-        + "Se ela veio do iPhone (HEIC), salve como JPG e escolha de novo.",
+        `Não consegui preparar a foto “${file.name}” neste aparelho. `
+        + "Se ela veio do iPhone (HEIC), abra a foto no iPhone e escolha de novo por lá, ou salve como JPG.",
       );
     }
   }

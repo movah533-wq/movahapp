@@ -2,6 +2,7 @@
 
 import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
+import { FramedFileInput } from "@/components/MediaEditor";
 import AdminMoreActions from "@/components/AdminMoreActions";
 import { Accordion } from "@/components/Accordion";
 import {
@@ -500,7 +501,7 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                 <span className="muted small">Aparece na página do desafio, antes de a pessoa entrar.</span>
               </label>
               <label>Capa do desafio
-                <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
+                <FramedFileInput aspect={4 / 5} title="Enquadre a capa do desafio" onChange={setCover} onError={onError} />
                 <span className="muted small">
                   {editing?.cover_url && !cover
                     ? "Já tem capa. Escolha outra foto só se quiser trocar."
@@ -1247,8 +1248,7 @@ function AdminChallengeContent({
                 </>
               )}
               <label>Foto (receita, exercício, exemplo)
-                <input type="file" accept="image/*"
-                  onChange={(e) => setImageFile(e.target.files?.[0] ?? null)} />
+                <FramedFileInput aspect={16 / 9} title="Enquadre a foto do conteúdo" onChange={setImageFile} onError={onError} />
                 <span className="muted small">Vira a capinha deste conteúdo na lista do dia.</span>
               </label>
               <div className="row">

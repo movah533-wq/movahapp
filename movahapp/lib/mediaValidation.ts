@@ -50,6 +50,11 @@ const PHOTO_TYPES = new Map<string, string>([
   ["image/png", "image/png"],
   ["image/webp", "image/webp"],
   ["image/gif", "image/gif"],
+  // iPhone: HEIC/HEIF abre no Safari e a preparação converte pra
+  // JPEG/WebP que toca pra todo mundo. AVIF idem nos navegadores novos.
+  ["image/heic", "image/heic"],
+  ["image/heif", "image/heif"],
+  ["image/avif", "image/avif"],
 ]);
 const PHOTO_EXTENSIONS = new Map<string, string>([
   ["jpg", "image/jpeg"],
@@ -57,6 +62,9 @@ const PHOTO_EXTENSIONS = new Map<string, string>([
   ["png", "image/png"],
   ["webp", "image/webp"],
   ["gif", "image/gif"],
+  ["heic", "image/heic"],
+  ["heif", "image/heif"],
+  ["avif", "image/avif"],
 ]);
 
 /** Tipos de vídeo que a galeria pode entregar → tipo normalizado. */
@@ -192,13 +200,9 @@ export async function validateMediaFiles(
   const notices: string[] = [];
 
   for (const incomingFile of incoming) {
-    if (isHeic(incomingFile)) {
-      errors.push(
-        `“${incomingFile.name}” está em HEIC, formato que não abre para todo mundo na Movah. `
-        + "Na galeria do iPhone, compartilhe/salve a foto como JPG e escolha de novo.",
-      );
-      continue;
-    }
+    // HEIC/HEIF do iPhone entra: no iPhone ele abre e a preparação
+    // converte pra formato que todo mundo vê. Se o aparelho não
+    // conseguir abrir, o erro claro vem na preparação.
     const rawType = incomingFile.type.toLowerCase().split(";")[0].trim();
     const extension = extensionOf(incomingFile);
     // Tipo manda; sem tipo (ou genérico), a extensão reconhece.

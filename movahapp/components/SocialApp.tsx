@@ -31,6 +31,7 @@ import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
 import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
+import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
 import { validateMediaFiles } from "@/lib/mediaValidation";
 import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
 import { openOverlay } from "@/lib/overlay";
@@ -2862,6 +2863,7 @@ function CreateView({
   // pessoa escolhe o caminho; a câmera abre só se ela for gravar.
   const [reelEntry, setReelEntry] = useState(initialMode === "reel");
   const [selectedPreview, setSelectedPreview] = useState(0);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState<null | "close" | "back">(null);
   const [overlayNonce, setOverlayNonce] = useState(0);
   const submitRef = useRef(false);
@@ -3046,9 +3048,21 @@ function CreateView({
       if (notices.length) (onNotice ?? onError)(notices.join(" "));
       if (!valid.length) return;
       if (!append) setYoutubeId(null);
+      const baseIndex = append ? files.length : 0;
       setFiles((current) => (append ? [...current, ...valid] : valid));
       if (!append) setSelectedPreview(0);
       setStep("details");
+      // Vídeo mais longo que o limite: abre direto a escolha do
+      // trecho (barrinhas), em vez de cortar o começo em silêncio.
+      for (const [offset, file] of valid.entries()) {
+        if (!file.type.startsWith("video/")) continue;
+        const duration = await probeVideoDuration(file);
+        if (duration && duration > maxVideoSeconds + 0.5) {
+          setSelectedPreview(baseIndex + offset);
+          setEditingIndex(baseIndex + offset);
+          break;
+        }
+      }
     } catch {
       onError("Não consegui carregar esse arquivo. Tente escolher de novo.");
     } finally {
@@ -3230,7 +3244,7 @@ function CreateView({
         ref={galleryRef}
         className="sr-only"
         type="file"
-        accept={mode === "reel" ? "video/*" : "image/*,video/*"}
+        accept={mode === "reel" ? "video/*,.mov,.mp4,.m4v" : "image/*,video/*,.heic,.heif,.avif,.mov,.mp4,.m4v"}
         multiple={mode === "feed"}
         disabled={busy}
         onChange={(event) => {
@@ -3243,7 +3257,7 @@ function CreateView({
         ref={deviceRef}
         className="sr-only"
         type="file"
-        accept={mode === "reel" ? "video/*" : "image/*,video/*"}
+        accept={mode === "reel" ? "video/*,.mov,.mp4,.m4v" : "image/*,video/*,.heic,.heif,.avif,.mov,.mp4,.m4v"}
         capture="environment"
         disabled={busy}
         onChange={(event) => {
@@ -3407,6 +3421,19 @@ function CreateView({
               )}
             </div>
 
+            {files.length > 0 && (() => {
+              const selected = files[Math.min(selectedPreview, files.length - 1)];
+              const selectedIndex = Math.min(selectedPreview, files.length - 1);
+              return (
+                <div className="create-edit-actions">
+                  <button type="button" className="btn secondary small" disabled={busy} onClick={() => setEditingIndex(selectedIndex)}>
+                    <Icon name="edit" size={16} />
+                    {selected.type.startsWith("video/") ? "Escolher trecho e enquadrar" : "Enquadrar na grade"}
+                  </button>
+                </div>
+              );
+            })()}
+
             {mode === "feed" && (
               <div className="create-thumbs" aria-label="Mídias selecionadas">
                 {previews.map(({ file, url }, index) => (
@@ -3550,6 +3577,28 @@ function CreateView({
             </button>
           </footer>
         </form>
+      )}
+      {editingIndex !== null && files[editingIndex] && (
+        <MediaEditor
+          key={`${files[editingIndex].name}-${files[editingIndex].lastModified}-${editingIndex}`}
+          file={files[editingIndex]}
+          aspect={mode === "feed" ? null : 9 / 16}
+          maxVideoSeconds={maxVideoSeconds}
+          title={mode === "story" ? "Story: trecho e enquadramento" : mode === "reel" ? "Movah Play: trecho e enquadramento" : "Publicação: trecho e enquadramento"}
+          onCancel={() => setEditingIndex(null)}
+          onError={onError}
+          onApply={(edited) => {
+            const index = editingIndex;
+            setFiles((current) => current.map((file, i) => (i === index ? edited : file)));
+            setCovers((current) => {
+              const next = { ...current };
+              delete next[coverKeyFor(files[index])];
+              return next;
+            });
+            setEditingIndex(null);
+            (onNotice ?? onError)("Pronto: é esse trecho e esse enquadramento que vão publicar.");
+          }}
+        />
       )}
       {confirmingDiscard && (
         <ConfirmDialog
@@ -4770,6 +4819,8 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
             </p>
             <MediaPicker
               label="Foto de evolução"
+              frameAspect={3 / 4}
+              frameTitle="Enquadre sua foto de evolução"
               files={photoFiles}
               onChange={(next) => { setPhoto(next[0] ?? null); setAddError(""); }}
               allowPhoto
@@ -9885,6 +9936,9 @@ function SettingsView({
           <div className="row"><Avatar profile={me} size={72} /><div className="grow settings-profile-summary"><strong>@{me.username}</strong><div className="muted">{me.display_name}</div></div></div>
           <MediaPicker
             label="Foto de perfil"
+            frameAspect={1}
+            roundFrame
+            frameTitle="Enquadre sua foto de perfil"
             files={avatarFiles}
             onChange={(next) => setAvatar(next[0] ?? null)}
             allowPhoto

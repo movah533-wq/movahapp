@@ -1,0 +1,546 @@
+"use client";
+
+/**
+ * Editor de mídia antes de publicar, estilo rede social:
+ * - Enquadrar: arrastar e aproximar (pinça, roda do mouse ou
+ *   barrinha) dentro da moldura onde a mídia vai aparecer —
+ *   foto de perfil (quadrado/redondo), story/Movah Play (9:16),
+ *   publicação (retrato/quadrado/original) e capas.
+ * - Escolher o trecho do vídeo: barrinhas de começo e fim, com a
+ *   prévia tocando só o trecho escolhido, em loop.
+ * Ao confirmar, o arquivo já sai cortado/enquadrado e convertido
+ * pra formato que toca pra todo mundo (HEIC/HEVC do iPhone viram
+ * JPEG/MP4 aqui). O que a pessoa enquadra é o que publica.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "@/components/icons";
+import { optimizeMediaForUpload, type OptimizeProgress } from "@/lib/mediaCompression";
+import { lockScroll } from "@/lib/scrollLock";
+
+export interface MediaEditorProps {
+  file: File;
+  /** Proporção da moldura (largura/altura). null = original, com opções. */
+  aspect?: number | null;
+  /** Moldura redonda (foto de perfil). */
+  round?: boolean;
+  /** Limite do trecho em segundos (story 60, Movah Play 90, publicação 180). */
+  maxVideoSeconds?: number;
+  title?: string;
+  onCancel: () => void;
+  onApply: (file: File) => void;
+  onError: (message: string) => void;
+}
+
+function formatTime(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Duração do vídeo (null se o aparelho não revelar). */
+export function probeVideoDuration(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (value: number | null) => {
+      if (settled) return;
+      settled = true;
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), 8000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadedmetadata = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        window.clearTimeout(timer);
+        finish(video.duration);
+        return;
+      }
+      const reveal = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          window.clearTimeout(timer);
+          finish(video.duration);
+        }
+      };
+      video.ondurationchange = reveal;
+      video.ontimeupdate = reveal;
+      window.setTimeout(() => finish(null), 2500);
+      try { video.currentTime = Number.MAX_SAFE_INTEGER; } catch { finish(null); }
+    };
+    video.onerror = () => { window.clearTimeout(timer); finish(null); };
+    video.src = url;
+  });
+}
+
+const ASPECT_OPTIONS: Array<{ label: string; value: number | null }> = [
+  { label: "Original", value: null },
+  { label: "Quadrado", value: 1 },
+  { label: "Retrato", value: 4 / 5 },
+  { label: "Tela cheia", value: 9 / 16 },
+];
+
+export default function MediaEditor({
+  file, aspect = null, round = false, maxVideoSeconds, title, onCancel, onApply, onError,
+}: MediaEditorProps) {
+  const isVideo = file.type.startsWith("video/");
+  const url = useMemo(() => URL.createObjectURL(file), [file]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const [duration, setDuration] = useState(0);
+  const [chosenAspect, setChosenAspect] = useState<number | null>(aspect);
+  const [zoom, setZoom] = useState(1);
+  const [rawOffset, setRawOffset] = useState<{ x: number; y: number } | null>(null);
+  const [frameSize, setFrameSize] = useState({ w: 320, h: 320 });
+  const [start, setStart] = useState(0);
+  const [end, setEnd] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<OptimizeProgress | null>(null);
+  const [thumbs, setThumbs] = useState<string[]>([]);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
+  const dragRef = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const limit = maxVideoSeconds && maxVideoSeconds > 0 ? maxVideoSeconds : 180;
+  const frameAspect = chosenAspect ?? (natural ? natural.w / natural.h : 1);
+
+  useEffect(() => lockScroll(), []);
+
+  // Mede a moldura de verdade (celular, computador, girar a tela).
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) setFrameSize({ w: rect.width, h: rect.height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [frameAspect]);
+
+  const layout = useMemo(() => {
+    if (!natural) return null;
+    const baseScale = Math.max(frameSize.w / natural.w, frameSize.h / natural.h);
+    const scale = baseScale * zoom;
+    const dw = natural.w * scale;
+    const dh = natural.h * scale;
+    return { baseScale, scale, dw, dh };
+  }, [natural, frameSize, zoom]);
+
+  const clampOffset = useCallback((next: { x: number; y: number }, lay = layout) => {
+    if (!lay) return next;
+    return {
+      x: Math.min(0, Math.max(frameSize.w - lay.dw, next.x)),
+      y: Math.min(0, Math.max(frameSize.h - lay.dh, next.y)),
+    };
+  }, [layout, frameSize]);
+
+  // Sem arrasto ainda, fica centralizado; depois, o arrasto manda,
+  // sempre preso dentro da moldura.
+  const offset = clampOffset(rawOffset ?? (layout
+    ? { x: (frameSize.w - layout.dw) / 2, y: (frameSize.h - layout.dh) / 2 }
+    : { x: 0, y: 0 }));
+  const setOffset = setRawOffset;
+
+  function onImageLoad(event: React.SyntheticEvent<HTMLImageElement>) {
+    const img = event.currentTarget;
+    if (img.naturalWidth > 0) setNatural({ w: img.naturalWidth, h: img.naturalHeight });
+  }
+
+  function onVideoMetadata(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget;
+    if (video.videoWidth > 0) setNatural({ w: video.videoWidth, h: video.videoHeight });
+    const reveal = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        setDuration(video.duration);
+        setEnd((current) => (current > 0 ? current : Math.min(video.duration, limit)));
+        video.ondurationchange = null;
+        video.ontimeupdate = null;
+        try { video.currentTime = 0; } catch { /* fica onde está */ }
+      }
+    };
+    if (Number.isFinite(video.duration) && video.duration > 0) reveal();
+    else {
+      video.ondurationchange = reveal;
+      video.ontimeupdate = reveal;
+      try { video.currentTime = Number.MAX_SAFE_INTEGER; } catch { /* sem duração */ }
+    }
+  }
+
+  // Miniaturas da linha do tempo pra pessoa enxergar as cenas.
+  useEffect(() => {
+    if (!isVideo || duration <= 0) return;
+    let cancelled = false;
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.src = url;
+    const canvas = document.createElement("canvas");
+    const shots: string[] = [];
+    const count = 8;
+    let index = 0;
+    const next = () => {
+      if (cancelled || index >= count) {
+        if (!cancelled) setThumbs(shots);
+        video.removeAttribute("src");
+        video.load();
+        return;
+      }
+      const at = (duration * (index + 0.5)) / count;
+      video.onseeked = () => {
+        try {
+          canvas.width = 96;
+          canvas.height = Math.max(54, Math.round(96 * (video.videoHeight / Math.max(1, video.videoWidth))));
+          canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+          shots.push(canvas.toDataURL("image/jpeg", 0.6));
+        } catch { /* miniatura é enfeite; segue sem ela */ }
+        index += 1;
+        next();
+      };
+      try { video.currentTime = at; } catch { index = count; next(); }
+    };
+    video.onloadedmetadata = next;
+    video.onerror = () => undefined;
+    return () => { cancelled = true; video.removeAttribute("src"); video.load(); };
+  }, [isVideo, duration, url]);
+
+  // Prévia toca só o trecho escolhido, em loop.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !isVideo) return;
+    const onTime = () => {
+      if (end > start && video.currentTime >= end) {
+        try { video.currentTime = start; } catch { /* segue */ }
+        void video.play().catch(() => undefined);
+      }
+    };
+    video.addEventListener("timeupdate", onTime);
+    return () => video.removeEventListener("timeupdate", onTime);
+  }, [isVideo, start, end]);
+
+  function seekPreview(seconds: number) {
+    const video = videoRef.current;
+    if (!video) return;
+    try { video.currentTime = seconds; } catch { /* deslize continua */ }
+  }
+
+  function changeStart(value: number) {
+    const next = Math.max(0, Math.min(value, duration - 0.5));
+    setStart(next);
+    setEnd((current) => {
+      const wanted = current > next ? current : Math.min(duration, next + limit);
+      return Math.min(wanted, next + limit, duration);
+    });
+    seekPreview(next);
+  }
+
+  function changeEnd(value: number) {
+    const next = Math.min(duration, Math.max(value, start + 0.5, Math.min(duration, start + limit) === start + limit ? value : value));
+    const capped = Math.min(next, start + limit);
+    setEnd(Math.max(start + 0.5, capped));
+    seekPreview(Math.max(start, capped - 0.5));
+  }
+
+  function togglePlay() {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      if (video.currentTime < start || video.currentTime >= end) seekPreview(start);
+      void video.play().catch(() => undefined);
+      setPlaying(true);
+    } else {
+      video.pause();
+      setPlaying(false);
+    }
+  }
+
+  function onPointerDown(event: React.PointerEvent) {
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointersRef.current.size === 2) {
+      const [a, b] = [...pointersRef.current.values()];
+      pinchRef.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom };
+      dragRef.current = null;
+    } else {
+      dragRef.current = { x: event.clientX, y: event.clientY, offsetX: offset.x, offsetY: offset.y };
+    }
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    if (!pointersRef.current.has(event.pointerId)) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [a, b] = [...pointersRef.current.values()];
+      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchRef.current.distance > 0) {
+        setZoom(Math.min(4, Math.max(1, pinchRef.current.zoom * (distance / pinchRef.current.distance))));
+      }
+      return;
+    }
+    const drag = dragRef.current;
+    if (!drag) return;
+    setOffset(clampOffset({
+      x: drag.offsetX + (event.clientX - drag.x),
+      y: drag.offsetY + (event.clientY - drag.y),
+    }));
+  }
+
+  function onPointerUp(event: React.PointerEvent) {
+    pointersRef.current.delete(event.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) dragRef.current = null;
+  }
+
+  async function apply() {
+    if (busy) return;
+    setBusy(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const crop = natural && layout
+        ? {
+            x: Math.max(0, -offset.x / layout.scale / natural.w),
+            y: Math.max(0, -offset.y / layout.scale / natural.h),
+            width: Math.min(1, frameSize.w / layout.scale / natural.w),
+            height: Math.min(1, frameSize.h / layout.scale / natural.h),
+          }
+        : undefined;
+      const segment = isVideo && duration > 0 && (start > 0.05 || end < duration - 0.5);
+      const result = await optimizeMediaForUpload(file, {
+        crop,
+        trimStartSeconds: segment ? start : undefined,
+        trimEndSeconds: segment ? end : undefined,
+        trimToSeconds: limit,
+        maxBytes: 200 * 1024 * 1024,
+        signal: controller.signal,
+        onProgress: setProgress,
+      });
+      onApply(result.file);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Não consegui preparar essa mídia. Tente de novo.");
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  }
+
+  const segmentLength = Math.max(0, end - start);
+  const showTrim = isVideo && duration > 0;
+
+  const layer = (
+    <div className="media-editor-layer" role="dialog" aria-modal="true" aria-label={title ?? "Ajustar mídia"}>
+      <div className="media-editor-panel">
+        <header className="media-editor-head">
+          <button type="button" className="camera-glass-btn" disabled={busy} onClick={onCancel} aria-label="Cancelar ajuste">
+            <Icon name="close" />
+          </button>
+          <strong>{title ?? (isVideo ? "Escolha o trecho e enquadre" : "Enquadre do seu jeito")}</strong>
+          <button type="button" className="create-publish-link" disabled={busy || !natural} onClick={() => void apply()}>
+            {busy ? "Preparando…" : "Usar assim"}
+          </button>
+        </header>
+
+        <div className="media-editor-stage">
+          <div
+            ref={frameRef}
+            className={`media-editor-frame${round ? " round" : ""}`}
+            style={{ aspectRatio: String(frameAspect) }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onWheel={(event) => setZoom((current) => Math.min(4, Math.max(1, current * (event.deltaY < 0 ? 1.08 : 0.92))))}
+            role="application"
+            aria-label="Arraste para enquadrar. Use a barrinha abaixo para aproximar."
+          >
+            {layout && (isVideo ? (
+              <video
+                ref={videoRef}
+                src={url}
+                muted
+                playsInline
+                preload="auto"
+                onLoadedMetadata={onVideoMetadata}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                style={{
+                  width: layout.dw, height: layout.dh,
+                  transform: `translate(${offset.x}px, ${offset.y}px)`,
+                }}
+              />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={url}
+                alt="Imagem para enquadrar"
+                draggable={false}
+                onLoad={onImageLoad}
+                style={{
+                  width: layout.dw, height: layout.dh,
+                  transform: `translate(${offset.x}px, ${offset.y}px)`,
+                }}
+              />
+            ))}
+            {!natural && (isVideo ? (
+              <video src={url} muted playsInline preload="metadata" onLoadedMetadata={onVideoMetadata} className="media-editor-loading-video" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={url} alt="" onLoad={onImageLoad} className="media-editor-loading-video" />
+            ))}
+            <span className="media-editor-grid" aria-hidden="true" />
+          </div>
+          <p className="media-editor-hint">Arraste pra posicionar e aproxime com dois dedos ou a barrinha. É assim que vai aparecer.</p>
+        </div>
+
+        <div className="media-editor-controls">
+          {aspect === null && (
+            <div className="media-editor-aspects" role="tablist" aria-label="Proporção da moldura">
+              {ASPECT_OPTIONS.map((option) => (
+                <button
+                  key={option.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={chosenAspect === option.value}
+                  className={chosenAspect === option.value ? "active" : ""}
+                  disabled={busy}
+                  onClick={() => { setChosenAspect(option.value); setZoom(1); setRawOffset(null); }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <label className="media-editor-slider">
+            <span>Aproximar</span>
+            <input
+              type="range" min={1} max={4} step={0.01} value={zoom} disabled={busy}
+              aria-label="Aproximar ou afastar"
+              onChange={(event) => setZoom(Number(event.target.value))}
+            />
+          </label>
+
+          {showTrim && (
+            <div className="media-editor-trim">
+              <div className="media-editor-trim-head">
+                <button type="button" className="media-editor-play" disabled={busy} onClick={togglePlay} aria-label={playing ? "Pausar prévia" : "Tocar o trecho escolhido"}>
+                  <Icon name={playing ? "pause" : "play"} filled={!playing} />
+                </button>
+                <span>
+                  Trecho: <strong>{formatTime(start)} – {formatTime(end)}</strong>
+                  {" "}({formatTime(segmentLength)} de até {formatTime(limit)})
+                </span>
+              </div>
+              {thumbs.length > 0 && (
+                <div className="media-editor-filmstrip" aria-hidden="true">
+                  {thumbs.map((thumb, index) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={index} src={thumb} alt="" />
+                  ))}
+                  <span
+                    className="media-editor-filmstrip-window"
+                    style={{
+                      left: `${(start / duration) * 100}%`,
+                      width: `${(segmentLength / duration) * 100}%`,
+                    }}
+                  />
+                </div>
+              )}
+              <label className="media-editor-slider">
+                <span>Começo</span>
+                <input
+                  type="range" min={0} max={Math.max(0, duration - 0.5)} step={0.1} value={start} disabled={busy}
+                  aria-label="Começo do trecho"
+                  onChange={(event) => changeStart(Number(event.target.value))}
+                />
+              </label>
+              <label className="media-editor-slider">
+                <span>Fim</span>
+                <input
+                  type="range" min={0.5} max={duration} step={0.1} value={end} disabled={busy}
+                  aria-label="Fim do trecho"
+                  onChange={(event) => changeEnd(Number(event.target.value))}
+                />
+              </label>
+              {duration > limit && (
+                <p className="media-editor-hint">
+                  Seu vídeo tem {formatTime(duration)}. Arraste as barrinhas e escolha os {formatTime(limit)} que vão entrar.
+                </p>
+              )}
+            </div>
+          )}
+
+          {busy && (
+            <div className="media-editor-progress" role="status">
+              <span>{progress?.label ?? "Preparando…"}</span>
+              <button type="button" className="btn secondary small" onClick={() => abortRef.current?.abort()}>
+                Cancelar
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (typeof document === "undefined") return layer;
+  return createPortal(layer, document.body);
+}
+
+/**
+ * Campo de arquivo que já abre o enquadramento na moldura onde a
+ * imagem/vídeo vai aparecer (capa de programa/desafio/produto,
+ * anúncio). Cancelar mantém o arquivo como veio.
+ */
+export function FramedFileInput({
+  aspect, title, accept = "image/*,.heic,.heif,.avif", maxVideoSeconds, onChange, onError,
+}: {
+  aspect: number;
+  title: string;
+  accept?: string;
+  maxVideoSeconds?: number;
+  onChange: (file: File | null) => void;
+  onError: (message: string) => void;
+}) {
+  const [framing, setFraming] = useState<File | null>(null);
+  return (
+    <>
+      <input
+        type="file"
+        accept={accept}
+        onChange={(event) => {
+          const selected = event.target.files?.[0] ?? null;
+          event.target.value = "";
+          if (!selected) { onChange(null); return; }
+          if (selected.type.startsWith("image/") || selected.type.startsWith("video/")
+            || /\.(heic|heif|avif|mov|mp4|m4v)$/i.test(selected.name)) {
+            setFraming(selected);
+          } else onChange(selected);
+        }}
+      />
+      {framing && (
+        <MediaEditor
+          file={framing}
+          aspect={aspect}
+          maxVideoSeconds={maxVideoSeconds}
+          title={title}
+          onCancel={() => { onChange(framing); setFraming(null); }}
+          onError={onError}
+          onApply={(edited) => { onChange(edited); setFraming(null); }}
+        />
+      )}
+    </>
+  );
+}

@@ -7030,3 +7030,37 @@ button.audio-item { cursor: pointer; }
   .listening-eq i,
   .listening-sheet { animation: none; }
 }
+
+/* Editor de mídia: enquadrar arrastando e escolher o trecho do vídeo */
+.media-editor-layer { position: fixed; inset: 0; z-index: 220; background: #07050d; display: grid; }
+.media-editor-panel { display: grid; grid-template-rows: auto minmax(0,1fr) auto; height: 100dvh; max-width: 760px; width: 100%; margin: 0 auto; }
+.media-editor-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: calc(env(safe-area-inset-top, 0px) + .7rem) 1rem .6rem; color: #fff; }
+.media-editor-head strong { font-size: 1rem; text-align: center; }
+.media-editor-stage { display: grid; place-items: center; align-content: center; gap: .6rem; padding: .4rem 1rem; min-height: 0; }
+.media-editor-frame { position: relative; overflow: hidden; background: #000; border-radius: 18px; width: min(100%, calc((100dvh - 340px) * 1.2)); max-height: calc(100dvh - 340px); touch-action: none; cursor: grab; }
+.media-editor-frame:active { cursor: grabbing; }
+.media-editor-frame.round { border-radius: 50%; width: min(78vw, 340px); }
+.media-editor-frame > img, .media-editor-frame > video { position: absolute; left: 0; top: 0; max-width: none; object-fit: fill; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+.media-editor-loading-video { width: 100% !important; height: 100% !important; object-fit: contain !important; }
+.media-editor-grid { position: absolute; inset: 0; pointer-events: none; background:
+  linear-gradient(to right, transparent calc(33.33% - 1px), rgba(255,255,255,.28) 33.33%, transparent calc(33.33% + 1px)),
+  linear-gradient(to right, transparent calc(66.66% - 1px), rgba(255,255,255,.28) 66.66%, transparent calc(66.66% + 1px)),
+  linear-gradient(to bottom, transparent calc(33.33% - 1px), rgba(255,255,255,.28) 33.33%, transparent calc(33.33% + 1px)),
+  linear-gradient(to bottom, transparent calc(66.66% - 1px), rgba(255,255,255,.28) 66.66%, transparent calc(66.66% + 1px));
+  box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); border-radius: inherit; }
+.media-editor-hint { color: rgba(255,255,255,.72); font-size: .85rem; text-align: center; margin: 0; max-width: 520px; }
+.media-editor-controls { display: grid; gap: .55rem; padding: .6rem 1rem calc(env(safe-area-inset-bottom, 0px) + .9rem); color: #fff; }
+.media-editor-aspects { display: flex; gap: .45rem; flex-wrap: wrap; justify-content: center; }
+.media-editor-aspects button { min-height: 44px; padding: .45rem .95rem; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.07); color: #fff; font: inherit; font-weight: 750; cursor: pointer; }
+.media-editor-aspects button.active { background: linear-gradient(90deg,#7c3aed,#d946ef,#f97316); border-color: transparent; }
+.media-editor-slider { display: grid; grid-template-columns: 74px minmax(0,1fr); align-items: center; gap: .7rem; color: rgba(255,255,255,.85); font-size: .88rem; font-weight: 750; }
+.media-editor-slider input[type="range"] { width: 100%; min-height: 44px; accent-color: #d946ef; }
+.media-editor-trim { display: grid; gap: .35rem; }
+.media-editor-trim-head { display: flex; align-items: center; gap: .7rem; }
+.media-editor-play { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg,#7c3aed,#d946ef,#f97316); cursor: pointer; flex: none; }
+.media-editor-filmstrip { position: relative; display: flex; height: 52px; border-radius: 10px; overflow: hidden; background: #171221; }
+.media-editor-filmstrip img { flex: 1; min-width: 0; object-fit: cover; opacity: .55; }
+.media-editor-filmstrip-window { position: absolute; top: 0; bottom: 0; border: 3px solid #d946ef; border-radius: 10px; box-shadow: 0 0 0 999px rgba(0,0,0,.45); pointer-events: none; }
+.media-editor-progress { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.create-edit-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.media-picker-edit { position: absolute; right: .45rem; bottom: .45rem; z-index: 2; }

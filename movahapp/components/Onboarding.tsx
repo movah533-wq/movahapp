@@ -124,6 +124,9 @@ export default function Onboarding({
               </div>
               <MediaPicker
                 label="Foto de perfil (opcional)"
+                frameAspect={1}
+                roundFrame
+                frameTitle="Enquadre sua foto de perfil"
                 files={photo ? [photo] : []}
                 onChange={(files) => setPhoto(files[0] ?? null)}
                 allowPhoto

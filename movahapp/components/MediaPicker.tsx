@@ -6,6 +6,7 @@ import { Icon } from "@/components/icons";
 import { lockScroll } from "@/lib/scrollLock";
 import { validateMediaFiles } from "@/lib/mediaValidation";
 import { VideoThumb } from "@/components/ui";
+import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
 
 export type CaptureMode = "photo" | "video";
 type FacingMode = "user" | "environment";
@@ -24,6 +25,14 @@ export interface MediaPickerProps {
   disabled?: boolean;
   variant?: "panel" | "composer";
   onError?: (message: string) => void;
+  /**
+   * Moldura onde a mídia vai aparecer (1 = perfil quadrado,
+   * 9/16 = story, 4/5 = retrato). Com moldura, escolher abre o
+   * enquadramento arrastando/aproximando, igual rede social.
+   */
+  frameAspect?: number;
+  roundFrame?: boolean;
+  frameTitle?: string;
 }
 
 function formatBytes(bytes: number) {
@@ -656,6 +665,9 @@ export default function MediaPicker({
   disabled = false,
   variant = "panel",
   onError,
+  frameAspect,
+  roundFrame = false,
+  frameTitle,
 }: MediaPickerProps) {
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -673,11 +685,17 @@ export default function MediaPicker({
   }, []);
   const [localError, setLocalError] = useState("");
   const [picking, setPicking] = useState(false);
+  // Fila do editor (enquadrar/escolher trecho): arquivo novo com
+  // moldura ou vídeo mais longo que o limite passa por ele antes
+  // de entrar; cancelar mantém o arquivo como veio.
+  const [editQueue, setEditQueue] = useState<File[]>([]);
+  const [editCollected, setEditCollected] = useState<File[]>([]);
+  const [editReplaceIndex, setEditReplaceIndex] = useState<number | null>(null);
 
   // Amplo de propósito: a galeria do Android tem vídeo 3GP/MKV/M4V e
   // arquivo sem tipo; quem reconhece, avisa e converte é a validação.
   const accept = [
-    allowPhoto ? "image/*" : "",
+    allowPhoto ? "image/*,.heic,.heif,.avif" : "",
     allowVideo ? "video/*" : "",
     allowPdf ? "application/pdf" : "",
   ].filter(Boolean).join(",");
@@ -710,18 +728,55 @@ export default function MediaPicker({
         maxSizeMb,
         remainingSlots: multiple ? Math.max(0, maxFiles - files.length) : 1,
         compressOversizeVideo: true,
+        trimLongVideo: true,
       });
       if (errors.length) reportError(errors.join(" "));
       else if (notices.length) reportError(notices.join(" "));
       if (!valid.length) return;
       if (!errors.length && !notices.length) setLocalError("");
+      // Enquadrar na moldura e/ou escolher o trecho do vídeo longo
+      // antes de a mídia entrar de vez.
+      const needsEdit: boolean[] = [];
+      for (const file of valid) {
+        if (frameAspect !== undefined && (file.type.startsWith("image/") || file.type.startsWith("video/"))) {
+          needsEdit.push(true);
+        } else if (file.type.startsWith("video/")) {
+          const duration = await probeVideoDuration(file);
+          needsEdit.push(Boolean(duration && duration > maxVideoSeconds + 0.5));
+        } else needsEdit.push(false);
+      }
+      if (needsEdit.some(Boolean)) {
+        setEditCollected(valid.filter((_, index) => !needsEdit[index]));
+        setEditQueue(valid.filter((_, index) => needsEdit[index]));
+        setEditReplaceIndex(null);
+        return;
+      }
       onChange(multiple ? [...files, ...valid] : valid);
     } catch {
       reportError("Não consegui carregar esse arquivo. Tente escolher de novo.");
     } finally {
       setPicking(false);
     }
-  }, [allowPdf, allowPhoto, allowVideo, files, maxFiles, maxSizeMb, maxVideoSeconds, multiple, onChange, reportError]);
+  }, [allowPdf, allowPhoto, allowVideo, files, frameAspect, maxFiles, maxSizeMb, maxVideoSeconds, multiple, onChange, reportError]);
+
+  function advanceEditor(result: File) {
+    if (editReplaceIndex !== null) {
+      onChange(files.map((file, index) => (index === editReplaceIndex ? result : file)));
+      setEditReplaceIndex(null);
+      setEditQueue([]);
+      return;
+    }
+    const collected = [...editCollected, result];
+    const rest = editQueue.slice(1);
+    if (rest.length) {
+      setEditCollected(collected);
+      setEditQueue(rest);
+      return;
+    }
+    setEditCollected([]);
+    setEditQueue([]);
+    onChange(multiple ? [...files, ...collected] : collected.slice(0, 1));
+  }
 
   function handleFallback(mode: CaptureMode | "gallery") {
     setCameraMode(null);
@@ -820,6 +875,18 @@ export default function MediaPicker({
                   <small>PDF</small>
                 </span>
               )}
+              {(file.type.startsWith("image/") || file.type.startsWith("video/")) && (
+                <button
+                  type="button"
+                  className="media-picker-remove media-picker-edit"
+                  disabled={disabled}
+                  aria-label={`Enquadrar ${file.name}`}
+                  title="Enquadrar / escolher trecho"
+                  onClick={() => { setEditReplaceIndex(index); setEditQueue([file]); }}
+                >
+                  <Icon name="edit" />
+                </button>
+              )}
               <button
                 type="button"
                 className="media-picker-remove"
@@ -832,6 +899,20 @@ export default function MediaPicker({
             </div>
           ))}
         </div>
+      )}
+
+      {editQueue.length > 0 && (
+        <MediaEditor
+          key={`${editQueue[0].name}-${editQueue[0].lastModified}-${editQueue.length}`}
+          file={editQueue[0]}
+          aspect={frameAspect ?? null}
+          round={roundFrame}
+          maxVideoSeconds={maxVideoSeconds}
+          title={frameTitle}
+          onCancel={() => advanceEditor(editQueue[0])}
+          onApply={advanceEditor}
+          onError={reportError}
+        />
       )}
 
       {cameraMode && (

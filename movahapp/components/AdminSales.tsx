@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
+import { FramedFileInput } from "@/components/MediaEditor";
 import AdminMoreActions from "@/components/AdminMoreActions";
 import { Accordion } from "@/components/Accordion";
 import {
@@ -577,8 +578,8 @@ A cópia nasce desligada, com a mesma foto/vídeo e os mesmos lugares. Você rev
               <span className="muted small">Uma ou duas frases explicando a oferta.</span>
             </label>
             <label>Foto ou vídeo do anúncio
-              <input type="file" accept="image/*,video/*"
-                onChange={(e) => { setMediaFile(e.target.files?.[0] ?? null); setVideoCover(null); }} />
+              <FramedFileInput aspect={4 / 5} title="Enquadre o anúncio" accept="image/*,video/*,.heic,.heif,.avif,.mov"
+                onChange={(file) => { setMediaFile(file); setVideoCover(null); }} onError={onError} />
               <span className="muted small">
                 {editing?.media_url && !mediaFile
                   ? "Já tem foto/vídeo. Escolha outro só se quiser trocar."

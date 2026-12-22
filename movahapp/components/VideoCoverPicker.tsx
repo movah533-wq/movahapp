@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { VideoThumb, primeVideoFrame } from "@/components/ui";
 import { captureVideoFrame } from "@/lib/mediaCompression";
-import { isHeic } from "@/lib/mediaValidation";
+import MediaEditor from "@/components/MediaEditor";
 
 /**
  * Capa do vídeo, escolhida pela pessoa na hora de adicionar:
@@ -29,6 +29,7 @@ export default function VideoCoverPicker({
   const [durationUnknown, setDurationUnknown] = useState(false);
   const [moment, setMoment] = useState(0);
   const [capturing, setCapturing] = useState(false);
+  const [framing, setFraming] = useState<File | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
 
@@ -61,19 +62,15 @@ export default function VideoCoverPicker({
 
   function pickGalleryImage(selected: File | undefined) {
     if (!selected) return;
-    if (isHeic(selected)) {
-      onError(
-        `“${selected.name}” está em HEIC, formato que não abre para todo mundo na Movah. `
-        + "Na galeria do iPhone, compartilhe/salve a foto como JPG e escolha de novo — "
-        + "ou escolha um momento do vídeo pra capa.",
-      );
+    const type = selected.type.toLowerCase();
+    const ext = (selected.name.split(".").pop() ?? "").toLowerCase();
+    const isImage = type.startsWith("image/") || ["jpg","jpeg","png","webp","gif","heic","heif","avif"].includes(ext);
+    if (!isImage) {
+      onError("A capa precisa ser uma foto da galeria. Escolha uma imagem.");
       return;
     }
-    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(selected.type.toLowerCase())) {
-      onError("A capa precisa ser uma imagem JPG, PNG, WebP ou GIF. Escolha uma foto da galeria.");
-      return;
-    }
-    onChange(selected);
+    // Enquadra na moldura da capa (9:16) e converte HEIC do iPhone.
+    setFraming(selected);
     setChoosingMoment(false);
   }
 
@@ -128,7 +125,7 @@ export default function VideoCoverPicker({
         ref={galleryRef}
         className="sr-only"
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
+        accept="image/*,.heic,.heif,.avif"
         disabled={disabled}
         aria-label="Escolher imagem da galeria para a capa"
         onChange={(event) => {
@@ -137,6 +134,16 @@ export default function VideoCoverPicker({
         }}
       />
 
+      {framing && (
+        <MediaEditor
+          file={framing}
+          aspect={9 / 16}
+          title="Enquadre a capa do vídeo"
+          onCancel={() => setFraming(null)}
+          onError={onError}
+          onApply={(edited) => { onChange(edited); setFraming(null); }}
+        />
+      )}
       {choosingMoment && videoUrl && (
         <div className="video-cover-moment">
           <video

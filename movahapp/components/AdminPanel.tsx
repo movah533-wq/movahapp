@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Avatar, Empty, Loading, MediaOptimizeProgress, Modal, VideoThumb } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
+import { FramedFileInput } from "@/components/MediaEditor";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
@@ -3322,7 +3323,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
           {step === 1 && (
             <>
               <label>Capa do programa (foto que aparece na vitrine)
-                <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
+                <FramedFileInput aspect={3 / 2} title="Enquadre a capa do programa" onChange={setCover} onError={onError} />
               </label>
               {(coverPreviewUrl || editing?.cover_url) && (
                 <div className="admin-thumb admin-ux-preview-cover">
@@ -4558,7 +4559,7 @@ function AdminProducts({
           {step === 0 && (
             <>
               <label>{editing ? "Adicionar foto do produto" : "Foto do produto"}
-                <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files?.[0] ?? null)} />
+                <FramedFileInput aspect={1} title="Enquadre a foto do produto" onChange={setImage} onError={onError} />
               </label>
               {(imagePreviewUrl || (editing?.images?.length ?? 0) > 0) && (
                 <div className="admin-thumb admin-ux-preview-cover">
