@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadReelsPage } from "@/lib/data";
 import { countShareOnce } from "@/lib/sharePost";
 import Comments, { RichText } from "@/components/Comments";
@@ -48,8 +48,16 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     [pagePosts, seedPost],
   );
   const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
-  const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const activeIndexRef = useRef(initialIndex);
+  // Loop só quando a lista já carregou inteira (sem próxima página):
+  // antes disso, o "último" ainda não é o último de verdade e voltar
+  // pro primeiro pularia vídeos que nem chegaram.
+  const initialLoop = allPosts.length > 1 && !hasMore && !loading;
+  const initialSlot = initialLoop ? allPosts.length + initialIndex : initialIndex;
+  const [activeIndex, setActiveIndex] = useState(initialSlot);
+  const activeIndexRef = useRef(initialSlot);
+  // Direção da última rolagem: o vizinho preparado (bufferizado) é o
+  // da direção em que a pessoa está andando — pra frente ou pra trás.
+  const [scrollDirection, setScrollDirection] = useState(1);
   const [tab, setTab] = useState<"all" | "friends">("all");
   // Aba Amigos: consulta própria paginada, não filtro da aba geral.
   const [friendsPosts, setFriendsPosts] = useState<Post[] | null>(null);
@@ -61,6 +69,21 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   const posts = useMemo(
     () => (tab === "friends" ? (friendsPosts ?? []) : allPosts),
     [tab, friendsPosts, allPosts],
+  );
+  const effectiveHasMore = tab === "all" ? Boolean(hasMore) : friendsHasMore;
+  const loopEnabled = posts.length > 1 && !effectiveHasMore && !loading
+    && !(tab === "friends" && friendsLoading);
+  // Loop infinito com três cópias da lista (anterior, atual, próxima):
+  // passou do último, entra na cópia seguinte já no primeiro vídeo,
+  // sem teleportar nem remontar o player. Ao entrar numa cópia da
+  // ponta, a janela de cópias anda um passo e a rolagem é compensada
+  // na mesma medida — visualmente nada muda, só o loop continua.
+  const [copyStart, setCopyStart] = useState(-1);
+  const displayPosts = useMemo(
+    () => (loopEnabled
+      ? [copyStart, copyStart + 1, copyStart + 2].flatMap((copy) => posts.map((post) => ({ post, copy })))
+      : posts.map((post) => ({ post, copy: 0 }))),
+    [loopEnabled, copyStart, posts],
   );
 
   const loadFriends = useCallback(async (cursor: string | null) => {
@@ -96,8 +119,16 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     setTab(next);
     activeIndexRef.current = 0;
     setActiveIndex(0);
+    setCopyStart(-1);
+    prevLoopRef.current = false;
+    setScrollDirection(1);
     setManualPaused(reducedMotion);
-    requestAnimationFrame(() => containerRef.current?.scrollTo({ top: 0 }));
+    // Alinha no vídeo em foco (com loop, a cópia do meio), não no
+    // topo cru — senão a troca de aba desfaz o ajuste do loop.
+    requestAnimationFrame(() => {
+      const root = containerRef.current;
+      if (root) root.scrollTo({ top: activeIndexRef.current * root.clientHeight });
+    });
     // Amigos recarrega toda vez que entra: vídeo novo de quem a
     // pessoa segue (ou de quem ela passou a seguir) aparece.
     if (next === "friends") void loadFriends(null);
@@ -152,8 +183,9 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   const initialScrolledRef = useRef<string | null>(null);
   useEffect(() => {
     if (!initialPostId || initialScrolledRef.current === initialPostId) return;
-    const index = posts.findIndex((post) => post.id === initialPostId);
-    if (index < 0) return;
+    const postIndex = posts.findIndex((post) => post.id === initialPostId);
+    if (postIndex < 0) return;
+    const index = loopEnabled ? posts.length + postIndex : postIndex;
     initialScrolledRef.current = initialPostId;
     activeIndexRef.current = index;
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -162,7 +194,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
       itemRefs.current[index]?.scrollIntoView({ block: "start" });
       if (index === 0) containerRef.current?.scrollTo({ top: 0 });
     });
-  }, [posts, initialPostId]);
+  }, [posts, initialPostId, loopEnabled]);
 
   // Foco pela posição da rolagem, não por limiares de visibilidade:
   // cada vídeo ocupa exatamente a altura da tela, então o vídeo em
@@ -173,17 +205,18 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   // chegava no vídeo novo e ele ficava parado até rolar de novo.
   useEffect(() => {
     const root = containerRef.current;
-    if (!root || !posts.length) return;
+    if (!root || !displayPosts.length) return;
     let raf = 0;
     let settleTimer = 0;
     const updateFocus = () => {
       const height = root.clientHeight;
       if (!height) return;
       const index = Math.min(
-        posts.length - 1,
+        displayPosts.length - 1,
         Math.max(0, Math.round(root.scrollTop / height)),
       );
       if (index !== activeIndexRef.current) {
+        setScrollDirection(index > activeIndexRef.current ? 1 : -1);
         activeIndexRef.current = index;
         setActiveIndex(index);
         setManualPaused(reducedMotionRef.current);
@@ -208,7 +241,61 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
       root.removeEventListener("scroll", onScroll);
       root.removeEventListener("scrollend", updateFocus);
     };
-  }, [posts.length]);
+  }, [displayPosts.length]);
+
+  // Loop: ligar/desligar e andar a janela de cópias. Tudo em
+  // useLayoutEffect (antes de pintar) pra compensação da rolagem
+  // nunca aparecer como pulo na tela.
+  const prevLoopRef = useRef(initialLoop);
+  useLayoutEffect(() => {
+    const len = posts.length;
+    const root = containerRef.current;
+    const height = root?.clientHeight ?? 0;
+    if (loopEnabled !== prevLoopRef.current) {
+      const wasLoop = prevLoopRef.current;
+      prevLoopRef.current = loopEnabled;
+      if (len <= 1) return;
+      if (loopEnabled && !wasLoop) {
+        // Entraram as cópias vizinhas: o vídeo atual virou o da
+        // cópia do meio. Desloca foco e rolagem na mesma medida.
+        if (activeIndexRef.current < len) {
+          const next = activeIndexRef.current + len;
+          activeIndexRef.current = next;
+          setActiveIndex(next);
+          if (root && height) root.scrollTo({ top: root.scrollTop + len * height });
+        }
+      } else if (!loopEnabled && wasLoop) {
+        setCopyStart(-1);
+        if (activeIndexRef.current >= len) {
+          const next = activeIndexRef.current - len;
+          activeIndexRef.current = next;
+          setActiveIndex(next);
+          if (root && height) root.scrollTo({ top: Math.max(0, root.scrollTop - len * height) });
+        }
+      }
+      return;
+    }
+    if (!loopEnabled || len <= 1) return;
+    const slot = activeIndex;
+    if (slot >= len * 3) {
+      // Lista encolheu (exclusão): volta pra cópia do meio.
+      const next = len + (slot % len);
+      activeIndexRef.current = next;
+      setActiveIndex(next);
+      if (root && height) root.scrollTo({ top: next * height });
+      return;
+    }
+    const copyPos = Math.floor(slot / len);
+    if (copyPos === 1) return;
+    // Entrou numa cópia da ponta (loopou): anda a janela de cópias
+    // e compensa a rolagem. O vídeo em foco é o mesmo antes e
+    // depois, com o mesmo player — nada remonta, nada pisca.
+    const next = copyPos === 0 ? slot + len : slot - len;
+    activeIndexRef.current = next;
+    setActiveIndex(next);
+    setCopyStart((start) => start + (copyPos === 0 ? -1 : 1));
+    if (root && height) root.scrollTo({ top: root.scrollTop + (copyPos === 0 ? len : -len) * height });
+  }, [activeIndex, loopEnabled, posts.length]);
 
   const syncPlayback = useCallback(() => {
     videoRefs.current.forEach((video, index) => {
@@ -262,7 +349,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     }
     // Vídeo do YouTube: quem pausa/continua é a Movah, por comando
     // oficial ao player incorporado — nenhum controle do YouTube.
-    if (posts[index]?.youtube_video_id) {
+    if (displayPosts[index]?.post.youtube_video_id) {
       setManualPaused((value) => !value);
       return;
     }
@@ -281,7 +368,8 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
 
   const loadMoreAtRef = useRef("");
   useEffect(() => {
-    if (activeIndex < posts.length - 3) return;
+    const postIndex = posts.length ? activeIndex % posts.length : 0;
+    if (postIndex < posts.length - 3) return;
     const key = `${tab}:${posts.length}`;
     if (loadMoreAtRef.current === key) return;
     if (tab === "all" && hasMore && onLoadMore) {
@@ -295,8 +383,9 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   }, [activeIndex, hasMore, onLoadMore, posts.length, tab, friendsHasMore, friendsLoading, friendsCursor, loadFriends]);
 
   function move(delta: number) {
-    const next = Math.min(posts.length - 1, Math.max(0, activeIndex + delta));
+    const next = Math.min(displayPosts.length - 1, Math.max(0, activeIndex + delta));
     if (next !== activeIndexRef.current) {
+      setScrollDirection(delta > 0 ? 1 : -1);
       activeIndexRef.current = next;
       setActiveIndex(next);
       setManualPaused(reducedMotionRef.current);
@@ -365,14 +454,14 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
           if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
         }}
       >
-        {posts.map((post, index) => (
+        {displayPosts.map(({ post, copy }, index) => (
           // Só o vídeo atual e os vizinhos imediatos existem de
           // verdade na tela. Os demais são só o espaço reservado:
           // montar dezenas de players/miniaturas estourava a
           // memória do celular e o app fechava sozinho no Play.
           Math.abs(index - activeIndex) > 1 ? (
             <article
-              key={post.id}
+              key={`${copy}:${post.id}`}
               className="reel-item"
               ref={(node) => { itemRefs.current[index] = node; }}
               data-index={index}
@@ -380,12 +469,12 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             />
           ) : (
           <ReelItem
-            key={post.id}
+            key={`${copy}:${post.id}`}
             post={post}
             me={me}
             index={index}
             active={index === activeIndex}
-            preloadNext={index === activeIndex + 1}
+            preloadNext={index === activeIndex + scrollDirection}
             muted={effectiveMuted}
             manualPaused={manualPaused}
             itemRef={(node) => { itemRefs.current[index] = node; }}
@@ -436,9 +525,6 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
           <button type="button" role="tab" aria-selected={tab === "friends"} className={tab === "friends" ? "active" : ""} onClick={() => switchTab("friends")}>Amigos</button>
         </div>
         <span className="reels-topbar-spacer" aria-hidden="true" />
-      </div>
-      <div className="reels-counter" aria-live="polite">
-        {Math.min(activeIndex + 1, posts.length)} / {posts.length}
       </div>
     </section>
   );
@@ -1057,6 +1143,12 @@ function YouTubeReel({
     );
   }, []);
 
+  const disableCaptions = useCallback(() => {
+    sendCommand("unloadModule", ["captions"]);
+    sendCommand("unloadModule", ["cc"]);
+    sendCommand("setOption", ["captions", "track", {}]);
+  }, [sendCommand]);
+
   const playingRef = useRef(false);
   const onSoundBlockedRef = useRef(onSoundBlocked);
   useEffect(() => { onSoundBlockedRef.current = onSoundBlocked; }, [onSoundBlocked]);
@@ -1069,6 +1161,7 @@ function YouTubeReel({
         "https://www.youtube-nocookie.com",
       );
     };
+    disableCaptions();
     if (!active && preload) {
       // Próximo da fila: toca mudo por um instante só pra bufferizar
       // o começo; ao confirmar que tocou, pausa e volta pro zero
@@ -1091,6 +1184,7 @@ function YouTubeReel({
     const retry = window.setInterval(() => {
       if (document.hidden || playingRef.current) return;
       handshake();
+      disableCaptions();
       sendCommand(muted ? "mute" : "unMute");
       if (!muted) sendCommand("setVolume", [100]);
       sendCommand("playVideo");
@@ -1108,7 +1202,7 @@ function YouTubeReel({
       window.clearInterval(retry);
       if (timer) window.clearTimeout(timer);
     };
-  }, [ready, active, preload, paused, muted, sendCommand, videoId]);
+  }, [ready, active, preload, paused, muted, sendCommand, disableCaptions, videoId]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -1121,6 +1215,11 @@ function YouTubeReel({
         return;
       }
       if (!data) return;
+      if (data.event === "onApiChange") {
+        // Módulo de legenda carregou: desliga na hora.
+        disableCaptions();
+        return;
+      }
       if (data.event === "onError") {
         onError();
         return;
@@ -1151,7 +1250,7 @@ function YouTubeReel({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onError, onPlayingChange, onProgress, active, paused, sendCommand]);
+  }, [onError, onPlayingChange, onProgress, active, paused, sendCommand, disableCaptions]);
 
   return (
     <div className="reel-youtube">

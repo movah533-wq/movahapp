@@ -68,7 +68,8 @@ export function youTubeEmbedUrl(videoId: string, options: { autoplay: boolean; m
     fs: "0",
     disablekb: "1",
     iv_load_policy: "3",
-    // Legenda do YouTube desligada: quem manda na tela é a Movah.
+    // Legenda do YouTube fora: cc_load_policy=0 não força mostrar;
+    // desligar de verdade é o comando unloadModule no ReelsFeed.
     cc_load_policy: "0",
     modestbranding: "1",
     enablejsapi: "1",

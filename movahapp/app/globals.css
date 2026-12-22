@@ -396,21 +396,6 @@ pre { overflow: auto; background: rgba(0,0,0,.35); padding: 1rem; border-radius:
   background: linear-gradient(90deg, #7c3aed, #d946ef, #f97316);
   transition: width .12s linear;
 }
-.reels-counter {
-  position: absolute;
-  top: 1rem;
-  left: 1rem;
-  z-index: 6;
-  padding: .38rem .65rem;
-  border: 1px solid rgba(255,255,255,.2);
-  border-radius: 999px;
-  background: rgba(5,3,8,.48);
-  color: #fff;
-  font-size: .78rem;
-  font-weight: 900;
-  backdrop-filter: blur(12px);
-  pointer-events: none;
-}
 .reel-comments {
   position: absolute;
   left: 0;
@@ -3578,7 +3563,6 @@ html, body { overflow-y: auto; }
   text-shadow: 0 2px 12px rgba(0,0,0,.85); border-bottom: 3px solid transparent;
 }
 .reels-tabs button.active { color: #fff; border-bottom-color: #fff; }
-.reels-counter { top: 4.6rem; }
 .reel-actions { right: .35rem; bottom: 1.6rem; gap: 1.15rem; }
 .reel-actions > button, .reel-actions .icon-action {
   min-width: 54px; min-height: 54px; gap: .22rem;
@@ -3603,9 +3587,10 @@ html, body { overflow-y: auto; }
     border: 0; border-radius: 0; box-shadow: none;
     height: calc(100dvh - var(--mobile-topbar-h) - var(--safe-top) - 54px);
   }
-  .reel-info { bottom: 6.2rem; }
-  .reel-actions { bottom: 6.4rem; }
-  .reel-progress { bottom: 5.4rem; }
+  /* Autor/legenda bem perto do rodapé, sem tampar o centro do vídeo. */
+  .reel-info { bottom: .85rem; gap: .45rem; }
+  .reel-actions { bottom: 1rem; }
+  .reel-progress { bottom: 0; }
 }
 
 /* Mensagens: lista em escala grande, busca em pílula, não lida destacada */
