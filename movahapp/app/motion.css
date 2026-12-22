@@ -247,13 +247,40 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
   filter: blur(28px) saturate(1.3) brightness(.55);
 }
 .reel-youtube-frame {
-  position: absolute; inset: 0; margin: auto;
-  /* Largura e altura da tela inteira, sem barras laterais. */
-  width: 100%;
-  height: 100%;
+  position: absolute; left: 0; top: 0;
+  /* Largura total da tela, igual à foto do feed: o quadro do
+     tocador nasce na proporção 9:16 do vídeo vertical e ocupa
+     100% da largura, então o YouTube não sobra barra preta dos
+     lados. Sem deformar: o que passa da altura da área do vídeo
+     é cortado o mínimo, quase tudo embaixo — o topo (título e
+     canal) e a marquinha do YouTube continuam visíveis, nada é
+     coberto. Em tela mais alta que 9:16 o quadro centraliza e o
+     fundo borrado completa em cima/embaixo. */
+  width: 100cqw;
+  height: 177.78cqw;
   border: 0; display: block; background: #000;
 }
-.reel-youtube-thumb { object-fit: cover; z-index: 1; pointer-events: none; }
+@container (min-aspect-ratio: 9/16) {
+  /* Área mais larga que o vídeo: quadro mais alto que a área,
+     ancorado quase no topo (corte maior embaixo). */
+  .reel-youtube-frame { top: calc((100cqh - 177.78cqw) * .15); }
+}
+@container (max-aspect-ratio: 9/16) {
+  /* Área mais alta que o vídeo: quadro centralizado na vertical. */
+  .reel-youtube-frame { top: calc((100cqh - 177.78cqw) / 2); }
+}
+.reel-youtube-thumb { object-fit: cover; object-position: center top; z-index: 1; pointer-events: none; }
+/* Computador/tablet: a moldura acompanha a altura pra ficar perto
+   de 9:16 — vídeo na largura inteira da moldura sem corte grande
+   em tela baixa. No celular a largura é a da tela, sempre. */
+@media (min-width: 1025px) {
+  .reels-shell { width: min(540px, 100%, calc((100dvh - 2.2rem) * .5625)); }
+}
+@media (min-width: 761px) and (max-width: 1024px) {
+  .reels-shell {
+    width: min(560px, 100%, calc((100dvh - var(--mobile-topbar-h) - var(--mobile-nav-h) - var(--safe-top) - var(--top-breath, 0px) - var(--safe-bottom) - 52px) * .5625));
+  }
+}
 .reel-tap {
   position: absolute; inset: 0; z-index: 2;
   border: 0; padding: 0; background: transparent; cursor: pointer;
