@@ -100,7 +100,15 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     // pessoa segue (ou de quem ela passou a seguir) aparece.
     if (next === "friends") void loadFriends(null);
   }
-  const [muted, setMuted] = useState(true);
+  // Som ligado (alto) por padrão no Movah Play: só fica mudo se a
+  // pessoa desativar, e essa escolha fica lembrada no aparelho.
+  const [muted, setMuted] = useState(() => {
+    try { return window.localStorage.getItem("movah-play-muted") === "1"; } catch { return false; }
+  });
+  // Navegador pode bloquear som automático: nesse caso o vídeo toca
+  // mudo por enquanto e o primeiro toque liga o som, sem pausar.
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const effectiveMuted = muted || soundBlocked;
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [manualPaused, setManualPaused] = useState(() =>
@@ -164,16 +172,23 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   const syncPlayback = useCallback(() => {
     videoRefs.current.forEach((video, index) => {
       if (!video) return;
-      video.muted = muted;
+      video.volume = 1;
+      video.muted = effectiveMuted;
       if (index === activeIndex && !manualPaused && !document.hidden) {
         void video.play().catch(() => {
-          // Navegadores podem bloquear autoplay com som; o botão de play continua disponível.
+          if (!effectiveMuted) {
+            // Som automático bloqueado: toca mudo por enquanto e o
+            // primeiro toque da pessoa liga o som sem pausar.
+            setSoundBlocked(true);
+            video.muted = true;
+            void video.play().catch(() => undefined);
+          }
         });
       } else {
         video.pause();
       }
     });
-  }, [activeIndex, manualPaused, muted]);
+  }, [activeIndex, manualPaused, effectiveMuted, setSoundBlocked]);
 
   useEffect(() => {
     syncPlayback();
@@ -191,6 +206,19 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
       itemRefs.current[index]?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
       return;
     }
+    // Primeiro toque depois do bloqueio de som automático: só liga
+    // o som (alto), sem pausar o vídeo à toa.
+    if (soundBlocked && !muted) {
+      setSoundBlocked(false);
+      setManualPaused(false);
+      const current = videoRefs.current[index];
+      if (current) {
+        current.volume = 1;
+        current.muted = false;
+        void current.play().catch(() => undefined);
+      }
+      return;
+    }
     // Vídeo do YouTube: quem pausa/continua é a Movah, por comando
     // oficial ao player incorporado — nenhum controle do YouTube.
     if (posts[index]?.youtube_video_id) {
@@ -201,7 +229,8 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
     if (!video) return;
     if (video.paused) {
       setManualPaused(false);
-      video.muted = muted;
+      video.volume = 1;
+      video.muted = effectiveMuted;
       void video.play().catch(() => onError("Não foi possível reproduzir este vídeo agora."));
     } else {
       setManualPaused(true);
@@ -310,13 +339,23 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             me={me}
             index={index}
             active={index === activeIndex}
-            muted={muted}
+            muted={effectiveMuted}
             manualPaused={manualPaused}
             itemRef={(node) => { itemRefs.current[index] = node; }}
             videoRef={(node) => { videoRefs.current[index] = node; }}
             onTogglePlayback={() => togglePlayback(index)}
+            onSoundBlocked={() => setSoundBlocked(true)}
             onToggleMuted={() => {
-              setMuted((value) => !value);
+              if (soundBlocked && !muted) {
+                // Botão mostrando mudo por bloqueio do navegador:
+                // tocar liga o som, não desliga a preferência.
+                setSoundBlocked(false);
+              } else {
+                const next = !muted;
+                setMuted(next);
+                setSoundBlocked(false);
+                try { window.localStorage.setItem("movah-play-muted", next ? "1" : "0"); } catch { /* preferência só no aparelho */ }
+              }
               setManualPaused(false);
             }}
             onOpenProfile={onOpenProfile}
@@ -369,6 +408,7 @@ interface ReelItemProps {
   videoRef: (node: HTMLVideoElement | null) => void;
   onTogglePlayback: () => void;
   onToggleMuted: () => void;
+  onSoundBlocked: () => void;
   onOpenProfile: (profileId: string) => void;
   onReport: (targetType: string, targetId: string) => void;
   onOpenCta?: (post: Post) => void;
@@ -393,6 +433,7 @@ function ReelItem({
   videoRef,
   onTogglePlayback,
   onToggleMuted,
+  onSoundBlocked,
   onOpenProfile,
   onReport,
   onOpenCta,
@@ -636,6 +677,7 @@ function ReelItem({
           muted={muted}
           paused={manualPaused}
           onTogglePlayback={onTogglePlayback}
+          onSoundBlocked={onSoundBlocked}
           onProgress={(value) => setProgress((current) => (Math.abs(current - value) < 1 ? current : value))}
           onPlayingChange={setIsPlaying}
           onError={() => setVideoError(true)}
@@ -917,6 +959,7 @@ function YouTubeReel({
   muted,
   paused,
   onTogglePlayback,
+  onSoundBlocked,
   onProgress,
   onPlayingChange,
   onError,
@@ -927,6 +970,7 @@ function YouTubeReel({
   muted: boolean;
   paused: boolean;
   onTogglePlayback: () => void;
+  onSoundBlocked: () => void;
   onProgress: (percent: number) => void;
   onPlayingChange: (playing: boolean) => void;
   onError: () => void;
@@ -938,7 +982,7 @@ function YouTubeReel({
   // Só nasce tocando se já é o vídeo ativo e não está pausado:
   // iframe vizinho (pré-carregado) nunca autoplay antes da vez dele.
   // Ao virar ativo, o comando playVideo abaixo toca.
-  const [src] = useState(() => youTubeEmbedUrl(videoId, { autoplay: active && !paused, muted: true }));
+  const [src] = useState(() => youTubeEmbedUrl(videoId, { autoplay: active && !paused, muted }));
 
   const sendCommand = useCallback((func: string, args: unknown[] = []) => {
     frameRef.current?.contentWindow?.postMessage(
@@ -947,11 +991,26 @@ function YouTubeReel({
     );
   }, []);
 
+  const playingRef = useRef(false);
+  const onSoundBlockedRef = useRef(onSoundBlocked);
+  useEffect(() => { onSoundBlockedRef.current = onSoundBlocked; }, [onSoundBlocked]);
+
   useEffect(() => {
     if (!ready) return;
     sendCommand(muted ? "mute" : "unMute");
+    if (!muted) sendCommand("setVolume", [100]);
     if (active && !paused && !document.hidden) sendCommand("playVideo");
     else sendCommand("pauseVideo");
+    // Som ligado é o padrão, mas o navegador pode barrar o autoplay
+    // com som e deixar o player parado na miniatura. Se não tocar
+    // em poucos segundos, avisa pra tocar mudo por enquanto — o
+    // primeiro toque da pessoa liga o som sem pausar.
+    if (active && !paused && !muted) {
+      const timer = window.setTimeout(() => {
+        if (!playingRef.current) onSoundBlockedRef.current();
+      }, 3000);
+      return () => window.clearTimeout(timer);
+    }
   }, [ready, active, paused, muted, sendCommand]);
 
   useEffect(() => {
@@ -975,6 +1034,7 @@ function YouTubeReel({
           onProgress(Math.min(100, (currentTime / duration) * 100));
         }
         if (typeof playerState === "number") {
+          playingRef.current = playerState === 1;
           onPlayingChange(playerState === 1);
           // Terminou: repete do começo por comando oficial, sem o
           // modo lista que mostrava anterior/próximo do YouTube.

@@ -39,12 +39,14 @@ export function youTubeThumbnailUrl(videoId: string): string {
 }
 
 /**
- * Miniatura na proporção original (Shorts vem 9:16, preenchendo a
- * tela do Movah Play sem faixa lateral nem corte feio). Nem todo
- * vídeo tem essa versão: quem usa troca pra hqdefault no erro.
+ * Miniatura do vídeo no Movah Play. A versão vertical (oardefault)
+ * não existe pra muitos Shorts e o YouTube devolve uma imagem
+ * cinza de reserva no lugar — a tela ficava cinza borrada. A
+ * hqdefault existe pra todo vídeo público; quem mostra usa
+ * object-fit: cover pra preencher a tela sem distorcer.
  */
 export function youTubeVerticalThumbnailUrl(videoId: string): string {
-  return `https://i.ytimg.com/vi/${videoId}/oardefault.jpg`;
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
 
 /**
