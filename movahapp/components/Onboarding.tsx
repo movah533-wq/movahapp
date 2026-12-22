@@ -127,6 +127,7 @@ export default function Onboarding({
                 frameAspect={1}
                 roundFrame
                 frameTitle="Enquadre sua foto de perfil"
+                frameConfirmLabel="Usar esta foto"
                 files={photo ? [photo] : []}
                 onChange={(files) => setPhoto(files[0] ?? null)}
                 allowPhoto

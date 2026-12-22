@@ -33,6 +33,7 @@ export interface MediaPickerProps {
   frameAspect?: number;
   roundFrame?: boolean;
   frameTitle?: string;
+  frameConfirmLabel?: string;
 }
 
 function formatBytes(bytes: number) {
@@ -668,6 +669,7 @@ export default function MediaPicker({
   frameAspect,
   roundFrame = false,
   frameTitle,
+  frameConfirmLabel,
 }: MediaPickerProps) {
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -913,6 +915,7 @@ export default function MediaPicker({
           round={roundFrame}
           maxVideoSeconds={maxVideoSeconds}
           title={frameTitle}
+          confirmLabel={frameConfirmLabel}
           onCancel={() => advanceEditor(editQueue[0])}
           onApply={advanceEditor}
           onError={reportError}

@@ -29,6 +29,8 @@ export interface MediaEditorProps {
   /** Limite do trecho em segundos (story 60, Movah Play 90, publicação 180). */
   maxVideoSeconds?: number;
   title?: string;
+  /** Texto do botão grande de confirmar, fixo no rodapé do editor. */
+  confirmLabel?: string;
   onCancel: () => void;
   onApply: (file: File) => void;
   onError: (message: string) => void;
@@ -87,7 +89,7 @@ const ASPECT_OPTIONS: Array<{ label: string; value: number | null }> = [
 ];
 
 export default function MediaEditor({
-  file, aspect = null, round = false, maxVideoSeconds, title, onCancel, onApply, onError,
+  file, aspect = null, round = false, maxVideoSeconds, title, confirmLabel = "Usar assim", onCancel, onApply, onError,
 }: MediaEditorProps) {
   const isVideo = file.type.startsWith("video/");
   const url = useMemo(() => URL.createObjectURL(file), [file]);
@@ -456,16 +458,14 @@ export default function MediaEditor({
             <Icon name="close" />
           </button>
           <strong>{title ?? (isVideo ? "Escolha o trecho e enquadre" : "Enquadre do seu jeito")}</strong>
-          <button type="button" className="create-publish-link" disabled={busy || !natural} onClick={() => void apply()}>
-            {busy ? "Preparando…" : "Usar assim"}
-          </button>
+          <span className="media-editor-head-spacer" aria-hidden="true" />
         </header>
 
         <div className="media-editor-stage">
           <div
             ref={frameRef}
             className={`media-editor-frame${round ? " round" : ""}`}
-            style={{ aspectRatio: String(frameAspect) }}
+            style={{ aspectRatio: String(frameAspect), "--frame-aspect": frameAspect } as React.CSSProperties}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -510,10 +510,12 @@ export default function MediaEditor({
             ))}
             <span className="media-editor-grid" aria-hidden="true" />
           </div>
-          <p className="media-editor-hint">Arraste pra posicionar e aproxime com dois dedos ou a barrinha. É assim que vai aparecer.</p>
         </div>
 
         <div className="media-editor-controls">
+          {!showTrim && (
+            <p className="media-editor-hint">Arraste pra posicionar e aproxime com dois dedos ou a barrinha. É assim que vai aparecer.</p>
+          )}
           {aspect === null && (
             <div className="media-editor-aspects" role="tablist" aria-label="Proporção da moldura">
               {ASPECT_OPTIONS.map((option) => (
@@ -636,22 +638,30 @@ export default function MediaEditor({
                 <span>{formatTime(duration)}</span>
               </div>
               <p className="media-editor-hint">
-                {duration > limit
-                  ? `Seu vídeo tem ${formatTime(duration)} e aqui entram até ${formatTime(limit)}. Arraste a janela pra escolher o pedaço e puxe as pontas pra encurtar.`
-                  : "Arraste a janela pra escolher o pedaço e puxe as pontas pra encurtar."}
+                Arraste a janela pra escolher o pedaço e puxe as pontas pra encurtar.
               </p>
             </div>
           )}
 
-          {busy && (
-            <div className="media-editor-progress" role="status">
-              <span>{progress?.label ?? "Preparando…"}</span>
-              <button type="button" className="btn secondary small" onClick={() => abortRef.current?.abort()}>
-                Cancelar
-              </button>
-            </div>
-          )}
         </div>
+
+        <footer className="media-editor-footer">
+          <button
+            type="button"
+            className="media-editor-cancel"
+            onClick={() => { if (busy) abortRef.current?.abort(); else onCancel(); }}
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="media-editor-confirm"
+            disabled={busy || !natural}
+            onClick={() => void apply()}
+          >
+            {busy ? (progress?.label ?? "Preparando…") : confirmLabel}
+          </button>
+        </footer>
       </div>
     </div>
   );
@@ -697,6 +707,7 @@ export function FramedFileInput({
           aspect={aspect}
           maxVideoSeconds={maxVideoSeconds}
           title={title}
+          confirmLabel="Usar esta imagem"
           onCancel={() => { onChange(framing); setFraming(null); }}
           onError={onError}
           onApply={(edited) => { onChange(edited); setFraming(null); }}

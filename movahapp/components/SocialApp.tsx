@@ -3592,6 +3592,7 @@ function CreateView({
           aspect={mode === "feed" ? null : 9 / 16}
           maxVideoSeconds={maxVideoSeconds}
           title={mode === "story" ? "Story: trecho e enquadramento" : mode === "reel" ? "Movah Play: trecho e enquadramento" : "Publicação: trecho e enquadramento"}
+          confirmLabel="Confirmar e continuar"
           onCancel={() => setEditingIndex(null)}
           onError={onError}
           onApply={(edited) => {
@@ -4828,6 +4829,7 @@ function EvolutionView({ me, profile, onNotice, onError }: { me: Profile; profil
               label="Foto de evolução"
               frameAspect={3 / 4}
               frameTitle="Enquadre sua foto de evolução"
+              frameConfirmLabel="Usar esta foto"
               files={photoFiles}
               onChange={(next) => { setPhoto(next[0] ?? null); setAddError(""); }}
               allowPhoto
@@ -9946,6 +9948,7 @@ function SettingsView({
             frameAspect={1}
             roundFrame
             frameTitle="Enquadre sua foto de perfil"
+            frameConfirmLabel="Usar esta foto"
             files={avatarFiles}
             onChange={(next) => setAvatar(next[0] ?? null)}
             allowPhoto

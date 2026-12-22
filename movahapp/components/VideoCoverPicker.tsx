@@ -139,6 +139,7 @@ export default function VideoCoverPicker({
           file={framing}
           aspect={9 / 16}
           title="Enquadre a capa do vídeo"
+          confirmLabel="Usar esta capa"
           onCancel={() => setFraming(null)}
           onError={onError}
           onApply={(edited) => { onChange(edited); setFraming(null); }}
