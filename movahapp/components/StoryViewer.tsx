@@ -108,7 +108,7 @@ export default function StoryViewer({
   const [likeBusy, setLikeBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
-  const [viewers, setViewers] = useState<Array<{ profile: Profile; viewedAt: string }> | null>(null);
+  const [viewers, setViewers] = useState<Array<{ profile: Profile; viewedAt: string; liked: boolean }> | null>(null);
   const [viewersTotal, setViewersTotal] = useState<number | null>(null);
   const [viewersError, setViewersError] = useState("");
   const [viewersHasMore, setViewersHasMore] = useState(false);
@@ -194,7 +194,10 @@ export default function StoryViewer({
       onViewed(story.id);
       void getSupabase()
         .from("story_views")
-        .upsert({ story_id: story.id, viewer_id: me.id });
+        .upsert(
+          { story_id: story.id, viewer_id: me.id },
+          { onConflict: "story_id,viewer_id", ignoreDuplicates: true },
+        );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story?.id]);
@@ -570,13 +573,18 @@ export default function StoryViewer({
             <p className="story-viewers-empty">Ninguém viu este story ainda.</p>
           ) : (
             <ul className="story-viewers-list">
-              {viewers.map(({ profile, viewedAt }) => (
+              {viewers.map(({ profile, viewedAt, liked }) => (
                 <li key={profile.id}>
                   <Avatar profile={profile} size={40} />
                   <span className="grow">
                     <strong>@{profile.username}</strong>
                     <span className="story-viewer-name">{profile.display_name}</span>
                   </span>
+                  {liked && (
+                    <span className="story-viewer-liked" aria-label="Curtiu seu story" title="Curtiu">
+                      <Icon name="heart" size={18} filled />
+                    </span>
+                  )}
                   <span className="story-viewer-time">{timeAgo(viewedAt)}</span>
                 </li>
               ))}

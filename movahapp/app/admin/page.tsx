@@ -98,6 +98,15 @@ const SECTIONS: Array<{
     icon: <><path d="m12 3 2.7 5.5L21 9.4l-4.5 4.3 1 6.3-5.5-3-5.5 3 1-6.3L3 9.4l6.3-.9Z" /></>,
   },
   {
+    id: "audio",
+    group: "Divulgação",
+    label: "Podcasts e Rádio Movah",
+    shortLabel: "Podcasts",
+    description: "Episódios de podcast e música pra treinar, por link do YouTube com crédito do canal.",
+    adminOnly: true,
+    icon: <><path d="M4.5 15v-2.5a7.5 7.5 0 0 1 15 0V15" /><rect x="3.5" y="14" width="4" height="6.5" rx="1.8" /><rect x="16.5" y="14" width="4" height="6.5" rx="1.8" /></>,
+  },
+  {
     id: "users",
     group: "Pessoas e comunidade",
     label: "Usuários",

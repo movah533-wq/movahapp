@@ -101,7 +101,7 @@ export async function buildMyDataExport(me: Profile): Promise<{
       supabase.from("blocks").select("*").eq("blocker_id", me.id).order("created_at", { ascending: true }).range(from, to)),
     byUser("stories", "author_id"),
     section("stories_que_vi", (from, to) =>
-      supabase.from("story_views").select("*").eq("viewer_id", me.id).order("created_at", { ascending: true }).range(from, to)),
+      supabase.from("story_views").select("*").eq("viewer_id", me.id).order("viewed_at", { ascending: true }).range(from, to)),
     byUser("evolution_entries", "user_id", "recorded_on"),
     byUser("health_consents", "user_id", "user_id"),
     byUser("health_profiles", "user_id", "user_id"),

@@ -1,0 +1,662 @@
+"use client";
+
+/**
+ * Podcasts e Rádio Movah — mesmo estilo do Movah Play: só o link do
+ * YouTube guardado, tocador oficial incorporado (marquinha mínima
+ * dele visível, nada coberto), crédito do canal e controles da
+ * Movah. Um tocador vivo por vez; ele continua tocando ao navegar
+ * pelo app numa barrinha embaixo, quando o navegador permite.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "@/components/icons";
+import { Empty, Loading } from "@/components/ui";
+import { getSupabase } from "@/lib/supabase";
+import { checkYouTubeVideo, parseYouTubeVideoId, youTubeEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
+import type { AudioCatalogItem } from "@/lib/types";
+
+export type AudioTab = "podcast" | "radio";
+
+const COLUMNS =
+  "id, kind, title, channel_name, youtube_video_id, category, duration_label, description, is_external_curation, status, sort_order, created_at";
+
+export async function loadAudioItems(): Promise<AudioCatalogItem[]> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("audio_catalog_items")
+    .select(COLUMNS)
+    .eq("status", "published")
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: false })
+    .limit(400);
+  if (error) throw error;
+  return (data ?? []) as AudioCatalogItem[];
+}
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
+  return `${hours > 0 ? `${hours}:` : ""}${mm}:${String(rest).padStart(2, "0")}`;
+}
+
+const MUTE_KEY = "movah-audio-mudo";
+
+export default function AudioExperience({
+  active,
+  tab,
+  suspended,
+  onOpenTab,
+  onError,
+}: {
+  /** A tela de Podcasts/Rádio está aberta. */
+  active: boolean;
+  tab: AudioTab;
+  /** Outra tela com som próprio (Movah Play) está na frente: pausa. */
+  suspended: boolean;
+  onOpenTab: (tab: AudioTab) => void;
+  onError: (message: string) => void;
+}) {
+  const [items, setItems] = useState<AudioCatalogItem[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [category, setCategory] = useState<string>("Todas");
+  const [queue, setQueue] = useState<AudioCatalogItem[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(
+    () => typeof window !== "undefined" && window.localStorage.getItem(MUTE_KEY) === "1",
+  );
+  const [volume, setVolume] = useState(100);
+  const [progress, setProgress] = useState<{ current: number; duration: number }>({ current: 0, duration: 0 });
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const readyRef = useRef(false);
+  const playingRef = useRef(false);
+  const wantPlayRef = useRef(false);
+
+  const current = useMemo(
+    () => queue.find((item) => item.id === currentId) ?? items?.find((item) => item.id === currentId) ?? null,
+    [queue, items, currentId],
+  );
+
+  useEffect(() => {
+    let alive = true;
+    loadAudioItems()
+      .then((rows) => { if (alive) setItems(rows); })
+      .catch(() => { if (alive) { setItems([]); setLoadError("Não foi possível carregar agora. Tente de novo em instantes."); } });
+    return () => { alive = false; };
+  }, []);
+
+
+  const sendCommand = useCallback((func: string, args: unknown[] = []) => {
+    frameRef.current?.contentWindow?.postMessage(
+      JSON.stringify({ event: "command", func, args }),
+      "https://www.youtube-nocookie.com",
+    );
+  }, []);
+
+  const applySound = useCallback(() => {
+    if (muted) sendCommand("mute");
+    else {
+      sendCommand("unMute");
+      sendCommand("setVolume", [volume]);
+    }
+  }, [muted, volume, sendCommand]);
+
+  const playItem = useCallback((item: AudioCatalogItem, list: AudioCatalogItem[]) => {
+    setQueue(list.length ? list : [item]);
+    if (item.id === currentId) {
+      wantPlayRef.current = true;
+      applySound();
+      sendCommand("playVideo");
+      return;
+    }
+    readyRef.current = false;
+    playingRef.current = false;
+    setProgress({ current: 0, duration: 0 });
+    wantPlayRef.current = true;
+    setCurrentId(item.id);
+  }, [currentId, applySound, sendCommand]);
+
+  const step = useCallback((delta: number) => {
+    if (!queue.length || !currentId) return;
+    const index = queue.findIndex((item) => item.id === currentId);
+    const next = queue[(index + delta + queue.length) % queue.length];
+    if (next) playItem(next, queue);
+  }, [queue, currentId, playItem]);
+
+  const togglePlay = useCallback(() => {
+    if (!current) return;
+    if (playingRef.current) {
+      wantPlayRef.current = false;
+      sendCommand("pauseVideo");
+    } else {
+      wantPlayRef.current = true;
+      applySound();
+      sendCommand("playVideo");
+    }
+  }, [current, applySound, sendCommand]);
+
+  // Movah Play na frente: pausa o áudio pra não tocar dois sons juntos.
+  useEffect(() => {
+    if (suspended && playingRef.current) {
+      wantPlayRef.current = false;
+      sendCommand("pauseVideo");
+    }
+  }, [suspended, sendCommand]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== "https://www.youtube-nocookie.com") return;
+      if (event.source !== frameRef.current?.contentWindow) return;
+      let data: { event?: string; info?: { currentTime?: number; duration?: number; playerState?: number } } | null = null;
+      try {
+        data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+      if (!data) return;
+      if (data.event === "onError") {
+        onError("Esse vídeo não tocou aqui. Pulei pra você tentar outro.");
+        return;
+      }
+      if (data.event === "infoDelivery" && data.info) {
+        const { currentTime, duration, playerState } = data.info;
+        if (typeof currentTime === "number" && typeof duration === "number" && duration > 0) {
+          setProgress({ current: currentTime, duration });
+        }
+        if (typeof playerState === "number") {
+          playingRef.current = playerState === 1;
+          setPlaying(playerState === 1);
+          if (playerState === 0) {
+            // Terminou: próxima da fila (rádio continua; podcast avança).
+            step(1);
+          }
+        }
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onError, step]);
+
+  // Comando enviado antes de o player aceitar ordens se perde:
+  // repete o play até confirmar que está tocando.
+  useEffect(() => {
+    if (!currentId) return;
+    const retry = window.setInterval(() => {
+      if (!wantPlayRef.current || playingRef.current || document.hidden) return;
+      frameRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: "listening", id: currentId }),
+        "https://www.youtube-nocookie.com",
+      );
+      applySound();
+      sendCommand("playVideo");
+    }, 800);
+    return () => window.clearInterval(retry);
+  }, [currentId, applySound, sendCommand]);
+
+  const tabItems = useMemo(
+    () => (items ?? []).filter((item) => item.kind === tab),
+    [items, tab],
+  );
+  const categories = useMemo(() => {
+    const seen: string[] = [];
+    for (const item of tabItems) {
+      if (item.category && !seen.includes(item.category)) seen.push(item.category);
+    }
+    return ["Todas", ...seen];
+  }, [tabItems]);
+  // Categoria de outra aba não filtra nada aqui (volta pra "Todas").
+  const effectiveCategory = categories.includes(category) ? category : "Todas";
+  const visible = effectiveCategory === "Todas" ? tabItems : tabItems.filter((item) => item.category === effectiveCategory);
+
+  const toggleMute = () => {
+    setMuted((value) => {
+      const next = !value;
+      try { window.localStorage.setItem(MUTE_KEY, next ? "1" : "0"); } catch { /* vale só nesta visita */ }
+      if (next) sendCommand("mute");
+      else {
+        sendCommand("unMute");
+        sendCommand("setVolume", [volume]);
+      }
+      return next;
+    });
+  };
+
+  const player = current ? (
+    <div className={active ? "audio-player card" : "audio-docked"}>
+      <div className="audio-player-frame">
+        <iframe
+          key={current.id}
+          ref={frameRef}
+          src={youTubeEmbedUrl(current.youtube_video_id, { autoplay: true, muted })}
+          title={current.title}
+          allow="autoplay; encrypted-media; picture-in-picture"
+          referrerPolicy="strict-origin-when-cross-origin"
+          onLoad={() => {
+            readyRef.current = true;
+            frameRef.current?.contentWindow?.postMessage(
+              JSON.stringify({ event: "listening", id: current.id }),
+              "https://www.youtube-nocookie.com",
+            );
+            applySound();
+            if (wantPlayRef.current) sendCommand("playVideo");
+          }}
+        />
+      </div>
+      {active && (
+      <div className="audio-player-info">
+        <strong>{current.title}</strong>
+        <span className="muted">
+          {current.channel_name ? `${current.channel_name} no YouTube` : "YouTube"}
+          {current.is_external_curation ? " · Curadoria externa" : ""}
+          {current.category ? ` · ${current.category}` : ""}
+        </span>
+        <div className="audio-progress" aria-hidden="true">
+          <span style={{ width: `${progress.duration > 0 ? Math.min(100, (progress.current / progress.duration) * 100) : 0}%` }} />
+        </div>
+        <span className="muted audio-time">
+          {formatTime(progress.current)}{progress.duration > 0 ? ` / ${formatTime(progress.duration)}` : ""}
+        </span>
+        <div className="audio-controls">
+          <button type="button" className="round-icon-btn" onClick={() => step(-1)} aria-label="Anterior">
+            <Icon name="skipPrev" size={20} />
+          </button>
+          <button type="button" className="btn audio-play-btn" onClick={togglePlay} aria-label={playing ? "Pausar" : "Tocar"}>
+            <Icon name={playing ? "pause" : "play"} size={22} />
+          </button>
+          <button type="button" className="round-icon-btn" onClick={() => step(1)} aria-label="Próximo">
+            <Icon name="skipNext" size={20} />
+          </button>
+          <button type="button" className="round-icon-btn" onClick={toggleMute} aria-label={muted ? "Ligar som" : "Silenciar"}>
+            <Icon name={muted ? "mute" : "volume"} size={20} />
+          </button>
+          <input
+            className="audio-volume"
+            type="range"
+            min={0}
+            max={100}
+            value={muted ? 0 : volume}
+            aria-label="Volume"
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              setVolume(value);
+              if (value > 0 && muted) setMuted(false);
+              sendCommand(value === 0 ? "mute" : "unMute");
+              if (value > 0) sendCommand("setVolume", [value]);
+            }}
+          />
+        </div>
+      </div>
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <>
+      {/* Tocador único, sempre montado no mesmo lugar: na tela de
+          Podcasts/Rádio ele é grande; navegando, encolhe pra barrinha
+          sem reiniciar. O player do YouTube fica visível, como pedem
+          as regras de incorporação — nada escondido nem coberto. */}
+      {player}
+      {active && (
+        <section className="audio-view">
+          <div className="audio-tabs" role="tablist" aria-label="Podcasts e Rádio Movah">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "podcast"}
+              className={tab === "podcast" ? "audio-tab active" : "audio-tab"}
+              onClick={() => onOpenTab("podcast")}
+            >
+              <Icon name="mic" size={19} /> Podcasts
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "radio"}
+              className={tab === "radio" ? "audio-tab active" : "audio-tab"}
+              onClick={() => onOpenTab("radio")}
+            >
+              <Icon name="music" size={19} /> Rádio Movah
+            </button>
+          </div>
+          <p className="muted audio-intro">
+            {tab === "podcast"
+              ? "Episódios de treino, nutrição e saúde pra ouvir onde estiver. Conteúdo externo do YouTube, com crédito do canal."
+              : "Música pra treinar, por clima. Conteúdo externo do YouTube, com crédito do canal."}
+          </p>
+
+          {categories.length > 1 && (
+            <div className="audio-chips">
+              {categories.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={effectiveCategory === name ? "badge green audio-chip" : "badge audio-chip"}
+                  onClick={() => setCategory(name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {items === null ? (
+            <Loading inline text={tab === "podcast" ? "Carregando podcasts..." : "Carregando a Rádio Movah..."} />
+          ) : loadError ? (
+            <Empty title="Não carregou">
+              <p>{loadError}</p>
+            </Empty>
+          ) : visible.length === 0 ? (
+            <Empty title={tab === "podcast" ? "Nenhum episódio por aqui ainda" : "Nenhuma música por aqui ainda"}>
+              <p>Volte daqui a pouco que a Movah está preparando a seleção.</p>
+            </Empty>
+          ) : (
+            <ul className="audio-list">
+              {visible.map((item) => {
+                const isCurrent = item.id === currentId;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={isCurrent ? "audio-item card current" : "audio-item card"}
+                      onClick={() => (isCurrent ? togglePlay() : playItem(item, visible))}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={youTubeThumbnailUrl(item.youtube_video_id)} alt="" loading="lazy" />
+                      <span className="audio-item-text">
+                        <strong>{item.title}</strong>
+                        <span className="muted">
+                          {item.channel_name ? `${item.channel_name} no YouTube` : "YouTube"}
+                          {item.category ? ` · ${item.category}` : ""}
+                          {item.duration_label ? ` · ${item.duration_label}` : ""}
+                        </span>
+                      </span>
+                      <span className="audio-item-play" aria-hidden="true">
+                        <Icon name={isCurrent && playing ? "pause" : "play"} size={20} />
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {!active && current && (
+        <div className="audio-mini card" role="region" aria-label="Tocando agora">
+          <span className="audio-mini-spacer" aria-hidden="true" />
+          <button type="button" className="audio-mini-main" onClick={() => onOpenTab(current.kind)}>
+            <span className="audio-item-text">
+              <strong>{current.title}</strong>
+              <span className="muted">{current.kind === "podcast" ? "Podcast" : "Rádio Movah"} · {current.channel_name}</span>
+            </span>
+          </button>
+          <button type="button" className="round-icon-btn" onClick={togglePlay} aria-label={playing ? "Pausar" : "Tocar"}>
+            <Icon name={playing ? "pause" : "play"} size={20} />
+          </button>
+          <button type="button" className="round-icon-btn" onClick={() => step(1)} aria-label="Próximo">
+            <Icon name="skipNext" size={20} />
+          </button>
+          <button
+            type="button"
+            className="round-icon-btn"
+            aria-label="Parar e fechar"
+            onClick={() => {
+              wantPlayRef.current = false;
+              sendCommand("pauseVideo");
+              setCurrentId(null);
+              setPlaying(false);
+              playingRef.current = false;
+            }}
+          >
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Cadastro simples no Admin: cola o link do YouTube, a Movah confere
+ * se toca incorporado e preenche título/canal. Lista com publicar,
+ * arquivar, apagar e apagar a curadoria externa em leva.
+ */
+export function AdminAudioManager({
+  onNotice,
+  onError,
+}: {
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [items, setItems] = useState<AudioCatalogItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<AudioTab>("podcast");
+  const [link, setLink] = useState("");
+  const [category, setCategory] = useState("");
+  const [title, setTitle] = useState("");
+  const [channel, setChannel] = useState("");
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from("audio_catalog_items")
+        .select(COLUMNS)
+        .order("kind", { ascending: true })
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: false })
+        .limit(500);
+      if (error) throw error;
+      setItems((data ?? []) as AudioCatalogItem[]);
+    } catch {
+      onError("Não foi possível carregar podcasts e músicas agora.");
+    } finally {
+      setLoading(false);
+    }
+  }, [onError]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void reload();
+  }, [reload]);
+
+  async function addItem() {
+    const videoId = parseYouTubeVideoId(link);
+    if (!videoId) {
+      onError("Cole um link válido do YouTube.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const check = await checkYouTubeVideo(videoId);
+      if (!check.ok) {
+        onError(check.message);
+        return;
+      }
+      const supabase = getSupabase();
+      const { data: auth } = await supabase.auth.getUser();
+      const { error } = await supabase.from("audio_catalog_items").insert({
+        kind,
+        title: title.trim() || check.title || "Sem título",
+        channel_name: channel.trim(),
+        youtube_video_id: videoId,
+        category: category.trim(),
+        is_external_curation: true,
+        status: "published",
+        created_by: auth.user?.id ?? null,
+      });
+      if (error) throw error;
+      setLink("");
+      setTitle("");
+      setChannel("");
+      onNotice(kind === "podcast" ? "Episódio publicado nos Podcasts." : "Música publicada na Rádio Movah.");
+      await reload();
+    } catch {
+      onError("Não foi possível salvar. Confira se esse link já não está cadastrado.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateItem(item: AudioCatalogItem, patch: Partial<AudioCatalogItem>) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase
+        .from("audio_catalog_items")
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq("id", item.id);
+      if (error) throw error;
+      await reload();
+    } catch {
+      onError("Não foi possível atualizar agora.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteItem(item: AudioCatalogItem) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.from("audio_catalog_items").delete().eq("id", item.id);
+      if (error) throw error;
+      onNotice("Item apagado.");
+      await reload();
+    } catch {
+      onError("Não foi possível apagar agora.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteCuration(target: AudioTab) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase
+        .from("audio_catalog_items")
+        .delete()
+        .eq("kind", target)
+        .eq("is_external_curation", true);
+      if (error) throw error;
+      onNotice(target === "podcast" ? "Curadoria de podcasts apagada." : "Curadoria da Rádio Movah apagada.");
+      await reload();
+    } catch {
+      onError("Não foi possível apagar a curadoria agora.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const podcasts = items.filter((item) => item.kind === "podcast");
+  const radio = items.filter((item) => item.kind === "radio");
+
+  function renderList(list: AudioCatalogItem[], empty: string) {
+    if (!list.length) return <p className="muted">{empty}</p>;
+    return (
+      <ul className="audio-list">
+        {list.map((item) => (
+          <li key={item.id} className="audio-item card">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={youTubeThumbnailUrl(item.youtube_video_id)} alt="" loading="lazy" />
+            <span className="audio-item-text">
+              <strong>{item.title}</strong>
+              <span className="muted">
+                {item.channel_name || "YouTube"}{item.category ? ` · ${item.category}` : ""}
+                {item.is_external_curation ? " · Curadoria externa" : ""}
+                {item.status !== "published" ? ` · ${item.status === "draft" ? "Rascunho" : "Arquivado"}` : ""}
+              </span>
+            </span>
+            <span className="audio-admin-actions">
+              {item.status === "published" ? (
+                <button type="button" className="btn secondary small" disabled={busy} onClick={() => void updateItem(item, { status: "archived" })}>
+                  Arquivar
+                </button>
+              ) : (
+                <button type="button" className="btn secondary small" disabled={busy} onClick={() => void updateItem(item, { status: "published" })}>
+                  Publicar
+                </button>
+              )}
+              <button type="button" className="btn danger small" disabled={busy} onClick={() => void deleteItem(item)}>
+                Apagar
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <div className="audio-admin">
+      <section className="card panel">
+        <h3>Adicionar podcast ou música</h3>
+        <p className="muted">
+          Cole o link do YouTube. A Movah confere se o vídeo toca aqui dentro e publica com o crédito do canal.
+        </p>
+        <div className="form">
+          <label>
+            Onde entra
+            <select value={kind} onChange={(event) => setKind(event.target.value as AudioTab)}>
+              <option value="podcast">Podcasts</option>
+              <option value="radio">Rádio Movah (música pra treinar)</option>
+            </select>
+          </label>
+          <label>
+            Link do YouTube
+            <input value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://www.youtube.com/watch?v=..." />
+          </label>
+          <label>
+            {kind === "podcast" ? "Tema (ex.: Treino, Nutrição, Saúde)" : "Clima (ex.: Pesado, Corrida, Foco)"}
+            <input value={category} onChange={(event) => setCategory(event.target.value)} placeholder={kind === "podcast" ? "Treino" : "Pesado"} />
+          </label>
+          <label>
+            Título (opcional — usa o do YouTube)
+            <input value={title} onChange={(event) => setTitle(event.target.value)} />
+          </label>
+          <label>
+            Canal (opcional)
+            <input value={channel} onChange={(event) => setChannel(event.target.value)} />
+          </label>
+          <button type="button" className="btn" disabled={busy || !link.trim()} onClick={() => void addItem()}>
+            {busy ? "Conferindo..." : "Conferir e publicar"}
+          </button>
+        </div>
+      </section>
+
+      {loading ? (
+        <Loading inline text="Carregando podcasts e músicas..." />
+      ) : (
+        <>
+          <section className="card panel">
+            <h3>Podcasts ({podcasts.length})</h3>
+            {renderList(podcasts, "Nenhum episódio cadastrado.")}
+            {podcasts.some((item) => item.is_external_curation) && (
+              <button type="button" className="btn danger small" disabled={busy} onClick={() => void deleteCuration("podcast")}>
+                Apagar curadoria externa de podcasts
+              </button>
+            )}
+          </section>
+          <section className="card panel">
+            <h3>Rádio Movah ({radio.length})</h3>
+            {renderList(radio, "Nenhuma música cadastrada.")}
+            {radio.some((item) => item.is_external_curation) && (
+              <button type="button" className="btn danger small" disabled={busy} onClick={() => void deleteCuration("radio")}>
+                Apagar curadoria externa da rádio
+              </button>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

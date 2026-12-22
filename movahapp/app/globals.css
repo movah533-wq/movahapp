@@ -3365,7 +3365,7 @@ input, textarea, select { min-width: 0; }
 
 /* Rolagem: feed e telas rolam com o dedo; só imersivas travam (via lockScroll) */
 html, body { overflow-y: auto; }
-.shell, .main { touch-action: pan-y; }
+.shell, .main { touch-action: pan-x pan-y; }
 .media-box img, .media-box video { touch-action: pan-y; -webkit-user-drag: none; }
 @media (max-width: 760px) {
   .media-box { min-height: 0; }
@@ -6904,3 +6904,71 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   padding-bottom: calc(1.1rem + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 .camera-controls { flex: 0 0 auto; }
+
+/* Quem viu o story: tela cheia sólida e legível. */
+.story-viewers {
+  inset: 0; max-height: none; border-radius: 0; border-top: 0;
+  padding: calc(1rem + env(safe-area-inset-top)) 1.1rem calc(1rem + env(safe-area-inset-bottom));
+}
+.story-viewer-liked { color: #f472b6; display: inline-flex; flex: 0 0 auto; }
+
+/* Carrosséis do Explorar: arrastar pro lado com dedo/mouse sem
+   travar a rolagem da página; tocar abre o item. */
+.explore-reels-rail, .explore-official-rail, .explore-people-rail,
+.explore-tags-rail, .explore-goals, .stories, .challenges-track {
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  cursor: grab;
+}
+.explore-reels-rail:active, .explore-official-rail:active,
+.explore-tags-rail:active { cursor: grabbing; }
+.explore-reel-tile img, .explore-reel-tile video,
+.explore-official-cover img { -webkit-user-drag: none; pointer-events: none; }
+.explore-tags-rail { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .35rem; scrollbar-width: none; }
+.explore-tags-rail::-webkit-scrollbar { display: none; }
+.explore-tags-rail .hashtag-chip { flex: 0 0 auto; }
+
+/* Podcasts e Rádio Movah */
+.audio-view { display: grid; gap: .9rem; align-content: start; }
+.audio-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.audio-tab { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; padding: .8rem 1rem; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--muted); font-weight: 850; }
+.audio-tab.active { background: linear-gradient(135deg, #7c3aed, #d946ef 48%, #f97316); color: #fff; border-color: transparent; }
+.audio-intro { margin: 0; line-height: 1.5; }
+.audio-chips { display: flex; gap: .45rem; overflow-x: auto; padding-bottom: .2rem; scrollbar-width: none; }
+.audio-chips::-webkit-scrollbar { display: none; }
+.audio-chip { flex: 0 0 auto; cursor: pointer; }
+.audio-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.audio-item { width: 100%; display: flex; align-items: center; gap: .8rem; padding: .6rem; text-align: left; color: var(--text); }
+button.audio-item { cursor: pointer; }
+.audio-item img { width: 104px; aspect-ratio: 16/9; object-fit: cover; border-radius: 12px; flex: 0 0 auto; background: #000; }
+.audio-item.current { border-color: rgba(217,70,239,.65); box-shadow: 0 0 0 1px rgba(217,70,239,.35), var(--shadow); }
+.audio-item-text { display: grid; gap: .25rem; min-width: 0; flex: 1; }
+.audio-item-text strong { line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.audio-item-text .muted { font-size: .86rem; line-height: 1.35; }
+.audio-item-play { width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(135deg, #7c3aed, #d946ef 48%, #f97316); color: #fff; }
+.audio-player { overflow: hidden; }
+.audio-player-frame { aspect-ratio: 16/9; background: #000; }
+.audio-player-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.audio-player-info { display: grid; gap: .45rem; padding: .9rem 1rem 1rem; }
+.audio-progress { height: 5px; border-radius: 999px; background: rgba(255,255,255,.12); overflow: hidden; }
+.audio-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #7c3aed, #d946ef, #f97316); transition: width .4s linear; }
+.audio-time { font-size: .85rem; }
+.audio-controls { display: flex; align-items: center; gap: .6rem; }
+.audio-play-btn { width: 54px; height: 54px; border-radius: 50%; padding: 0; flex: 0 0 auto; }
+.audio-volume { flex: 1; min-width: 70px; accent-color: #d946ef; padding: 0; border: 0; background: transparent; }
+.audio-docked { position: fixed; left: .7rem; bottom: calc(var(--mobile-nav-h, 58px) + var(--safe-bottom, 0px) + 30px); width: 118px; aspect-ratio: 16/9; z-index: 61; border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+.audio-docked .audio-player-frame { width: 100%; height: 100%; }
+.audio-mini { position: fixed; left: 50%; transform: translateX(-50%); width: min(calc(100% - 1.2rem), 720px); bottom: calc(var(--mobile-nav-h, 58px) + var(--safe-bottom, 0px) + 22px); z-index: 60; display: flex; align-items: center; gap: .55rem; padding: .5rem .6rem; background: rgba(16,7,30,.94); backdrop-filter: blur(16px); }
+.audio-mini-spacer { width: 118px; flex: 0 0 auto; }
+.audio-mini-main { flex: 1; min-width: 0; display: flex; text-align: left; background: transparent; border: 0; color: var(--text); padding: 0; }
+.audio-admin { display: grid; gap: 1rem; }
+.audio-admin-actions { display: flex; gap: .45rem; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+@media (min-width: 901px) {
+  .audio-docked { bottom: 1rem; }
+  .audio-mini { bottom: 1rem; }
+}
+@media (max-width: 560px) {
+  .audio-item img { width: 88px; }
+  .audio-docked { width: 96px; }
+  .audio-mini-spacer { width: 96px; }
+}

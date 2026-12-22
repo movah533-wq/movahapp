@@ -1003,3 +1003,19 @@ export interface ShoppingListItem {
   substitute_name: string;
   position: number;
 }
+
+/** Podcast ou faixa da Rádio Movah: só o link do YouTube, crédito do canal. */
+export interface AudioCatalogItem {
+  id: string;
+  kind: "podcast" | "radio";
+  title: string;
+  channel_name: string;
+  youtube_video_id: string;
+  category: string;
+  duration_label: string | null;
+  description: string;
+  is_external_curation: boolean;
+  status: "draft" | "published" | "archived";
+  sort_order: number;
+  created_at: string;
+}

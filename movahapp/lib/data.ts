@@ -852,7 +852,7 @@ export async function loadStoryViewers(
   storyId: string,
   offset = 0,
   limit = 100,
-): Promise<Page<{ profile: Profile; viewedAt: string }> & { total: number }> {
+): Promise<Page<{ profile: Profile; viewedAt: string; liked: boolean }> & { total: number }> {
   const { data, error, count } = await getSupabase()
     .from("story_views")
     .select("viewer_id,viewed_at", { count: "exact" })
@@ -863,11 +863,24 @@ export async function loadStoryViewers(
   const allRows = (data ?? []) as Array<{ viewer_id: string; viewed_at: string }>;
   const hasMore = allRows.length > limit;
   const rows = allRows.slice(0, limit);
-  const profiles = await getProfiles(rows.map((row) => row.viewer_id));
+  const [profiles, likesResult] = await Promise.all([
+    getProfiles(rows.map((row) => row.viewer_id)),
+    getSupabase().from("story_likes").select("user_id").eq("story_id", storyId),
+  ]);
+  const likedBy = new Set(
+    ((likesResult.data ?? []) as Array<{ user_id: string }>).map((row) => row.user_id),
+  );
   return {
     items: rows
-      .map((row) => ({ profile: profiles.get(row.viewer_id), viewedAt: row.viewed_at }))
-      .filter((entry): entry is { profile: Profile; viewedAt: string } => Boolean(entry.profile)),
+      .map((row) => ({
+        profile: profiles.get(row.viewer_id),
+        viewedAt: row.viewed_at,
+        liked: likedBy.has(row.viewer_id),
+      }))
+      .filter(
+        (entry): entry is { profile: Profile; viewedAt: string; liked: boolean } =>
+          Boolean(entry.profile),
+      ),
     hasMore,
     nextCursor: hasMore ? String(offset + limit) : null,
     total: count ?? rows.length,

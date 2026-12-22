@@ -4,6 +4,7 @@ import MovahLogo from "@/components/MovahLogo";
 import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
+import AudioExperience from "@/components/AudioModules";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
 import { formatQuantity, loadRecipeIngredients, type RecipeForList } from "@/lib/shoppingList";
@@ -127,7 +128,7 @@ function isSupplementProduct(product: { name: string; description?: string | nul
   return /suplemento|whey|creatina|proteína|proteina|pré-treino|pre-treino|termogênico|termogenico|vitamina|colágeno|colageno|bcaa|glutamina|hipercalórico|hipercalorico/.test(text);
 }
 
-type View = "feed" | "explore" | "reels" | "create" | "shopping" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health";
+type View = "feed" | "explore" | "reels" | "create" | "shopping" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health" | "podcasts" | "radio";
 type NavTarget = View | "evolution" | "admin";
 type NavItem = { target: NavTarget; label: string };
 
@@ -148,6 +149,8 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { target: "evolution", label: "Evolução" },
       { target: "health", label: "Saúde" },
+      { target: "podcasts", label: "Podcasts" },
+      { target: "radio", label: "Rádio Movah" },
       { target: "challenges", label: "Desafios" },
       { target: "programs", label: "Programas" },
       { target: "shop", label: "Loja" },
@@ -177,7 +180,7 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
     feed: "home", explore: "compass", reels: "reels", create: "create",
     shopping: "shop", challenges: "flame", programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
     messages: "message", notifications: "bell", profile: "profile",
-    settings: "settings", admin: "shield", evolution: "chart", health: "activity",
+    settings: "settings", admin: "shield", evolution: "chart", health: "activity", podcasts: "mic", radio: "music",
     menu: "menu", close: "close",
   };
   return <Icon name={names[target]} size={22} className="nav-icon" />;
@@ -205,6 +208,8 @@ const VIEW_HASH: Record<View, string> = {
   profile: "#/perfil",
   settings: "#/configuracoes",
   health: "#/saude",
+  podcasts: "#/podcasts",
+  radio: "#/radio",
 };
 
 const VIEW_LABEL: Record<View, string> = {
@@ -223,6 +228,8 @@ const VIEW_LABEL: Record<View, string> = {
   profile: "Perfil",
   settings: "Configurações",
   health: "Saúde",
+  podcasts: "Podcasts",
+  radio: "Rádio Movah",
 };
 
 /** Sem tela anterior no histórico (abriu direto aqui): volta pra tela-mãe. */
@@ -236,6 +243,8 @@ const VIEW_FALLBACK: Partial<Record<View, View>> = {
   profile: "feed",
   settings: "profile",
   health: "feed",
+  podcasts: "explore",
+  radio: "explore",
   messages: "feed",
   notifications: "feed",
 };
@@ -1768,6 +1777,14 @@ export default function SocialApp() {
             backBar={backBar}
           />
         )}
+        {(view === "podcasts" || view === "radio") && backBar}
+        <AudioExperience
+          active={view === "podcasts" || view === "radio"}
+          tab={view === "radio" ? "radio" : "podcast"}
+          suspended={view === "reels"}
+          onOpenTab={(tab) => void changeView(tab === "radio" ? "radio" : "podcasts")}
+          onError={showError}
+        />
         {view === "settings" && backBar}
         {view === "settings" && (
           <SettingsView me={me} onProfileUpdated={setMe} onNotice={showNotice} onError={showError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} />
@@ -1923,6 +1940,45 @@ function mixAuthors(posts: Post[]): Post[] {
 // No perfil a Evolução sai dos atalhos: ela já tem aba própria ao lado
 // de publicações/salvos, então ficam Saúde, Desafios, Programas e Loja
 // numa fileira só.
+
+/** Trilho horizontal arrastável: dedo no celular (rolagem nativa),
+ *  arrastar com o mouse no computador sem disparar o clique do item. */
+function DragRail({ className, children }: { className: string; children: import("react").ReactNode }) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ startX: number; startScroll: number; moved: boolean } | null>(null);
+  return (
+    <div
+      ref={railRef}
+      className={className}
+      onPointerDown={(event) => {
+        if (event.pointerType !== "mouse") return;
+        const rail = railRef.current;
+        if (!rail) return;
+        dragRef.current = { startX: event.clientX, startScroll: rail.scrollLeft, moved: false };
+      }}
+      onPointerMove={(event) => {
+        const drag = dragRef.current;
+        const rail = railRef.current;
+        if (!drag || !rail || event.pointerType !== "mouse") return;
+        const delta = event.clientX - drag.startX;
+        if (Math.abs(delta) > 6) drag.moved = true;
+        if (drag.moved) rail.scrollLeft = drag.startScroll - delta;
+      }}
+      onPointerUp={() => { window.setTimeout(() => { dragRef.current = null; }, 0); }}
+      onPointerLeave={() => { dragRef.current = null; }}
+      onClickCapture={(event) => {
+        if (dragRef.current?.moved) {
+          event.preventDefault();
+          event.stopPropagation();
+          dragRef.current = null;
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function DiscoveryShortcuts({ onNavigate, includeEvolution = true }: { onNavigate: (target: NavTarget) => void; includeEvolution?: boolean }) {
   const items: Array<{ target: NavTarget; label: string; hint: string; icon: IconName }> = [
     ...(includeEvolution ? [{ target: "evolution" as NavTarget, label: "Evolução", hint: "Suas fotos e medidas", icon: "chart" as IconName }] : []),
@@ -1930,6 +1986,11 @@ function DiscoveryShortcuts({ onNavigate, includeEvolution = true }: { onNavigat
     { target: "challenges", label: "Desafios", hint: "Participe com a turma", icon: "flame" },
     { target: "programs", label: "Programas", hint: "Treinos pra seguir", icon: "dumbbell" },
     { target: "shop", label: "Loja", hint: "Suplementos e roupas", icon: "shop" },
+    // Podcasts e Rádio só no Explorar: no perfil a fileira já está cheia.
+    ...(includeEvolution ? [
+      { target: "podcasts" as NavTarget, label: "Podcasts", hint: "Ouça e aprenda", icon: "mic" as IconName },
+      { target: "radio" as NavTarget, label: "Rádio Movah", hint: "Música pra treinar", icon: "music" as IconName },
+    ] : []),
   ];
   return (
     <nav className="discovery-shortcuts" aria-label="Descobrir áreas da Movah">
@@ -2351,7 +2412,7 @@ function ExploreView({
       {!searching && visibleReels.length > 0 && (
         <section aria-label="Movah Play">
           <h2 className="explore-section-title">Movah Play</h2>
-          <div className="explore-reels-rail">
+          <DragRail className="explore-reels-rail">
             {visibleReels.map((post) => {
               const media = post.media?.[0];
               return (
@@ -2371,28 +2432,28 @@ function ExploreView({
                 </button>
               );
             })}
-          </div>
+          </DragRail>
         </section>
       )}
 
       {!searching && showTags && (
         <section aria-label="Assuntos">
           <h2 className="explore-section-title">Assuntos</h2>
-          <div className="hashtag-chips">
+          <DragRail className="hashtag-chips explore-tags-rail">
             {discoveryTags.map((tag) => (
               <button key={tag.name} type="button" className="hashtag-chip" onClick={() => pickHashtag(tag.name)}>
                 #{tag.name}
                 <span className="muted small">{tag.count} publicações</span>
               </button>
             ))}
-          </div>
+          </DragRail>
         </section>
       )}
 
       {!searching && officialItems.length > 0 && (
         <section aria-label="Da Movah pra você">
           <h2 className="explore-section-title">Da Movah pra você</h2>
-          <div className="explore-official-rail">
+          <DragRail className="explore-official-rail">
             {officialItems.map((item) => item.kind === "program" ? (
               <article className="explore-official-card" key={`program-${item.program.id}`}>
                 <div className="explore-official-cover">
@@ -2427,7 +2488,7 @@ function ExploreView({
                 </button>
               </article>
             ))}
-          </div>
+          </DragRail>
         </section>
       )}
 

@@ -16,7 +16,8 @@ export type IconName =
   | "create" | "profile" | "menu" | "settings" | "shop" | "receipt"
   | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle"
   | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward"
-  | "list" | "printer" | "swap";
+  | "list" | "printer" | "swap" | "headphones" | "music" | "mic"
+  | "skipNext" | "skipPrev";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -92,6 +93,11 @@ const PATHS: Record<IconName, ReactNode> = {
   list: <><path d="M9 6h11M9 12h11M9 18h11" /><path d="m3.5 6 1 1 2-2.2M3.5 12l1 1 2-2.2M3.5 18l1 1 2-2.2" /></>,
   printer: <><path d="M7 8V3.5h10V8" /><rect x="4" y="8" width="16" height="8" rx="2" /><path d="M7 13.5h10v7H7Z" /></>,
   swap: <><path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5" /><path d="M20 16H7m0 0 3.5 3.5M7 16l3.5-3.5" /></>,
+  headphones: <><path d="M4.5 15v-2.5a7.5 7.5 0 0 1 15 0V15" /><rect x="3.5" y="14" width="4" height="6.5" rx="1.8" /><rect x="16.5" y="14" width="4" height="6.5" rx="1.8" /><path d="M19.5 20.5c0 1-1 1.8-2.8 1.8H13" /></>,
+  music: <><path d="M9 18.5V6l10-2v11.5" /><circle cx="6.5" cy="18.5" r="2.5" /><circle cx="16.5" cy="15.5" r="2.5" /></>,
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" /></>,
+  skipNext: <><path d="m6 6 8 6-8 6Z" fill="currentColor" stroke="none" /><path d="M17.5 5.5v13" /></>,
+  skipPrev: <><path d="m18 6-8 6 8 6Z" fill="currentColor" stroke="none" /><path d="M6.5 5.5v13" /></>,
 };
 
 export function Icon({
