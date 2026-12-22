@@ -2664,6 +2664,11 @@ function CreateView({
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
   const [cameraHidden, setCameraHidden] = useState(false);
+  // Entrando pelo Movah Play, a câmera NÃO liga sozinha: ligar
+  // câmera+microfone no mesmo instante em que o player do vídeo
+  // anterior sai estourava a memória e o app fechava. Primeiro a
+  // pessoa escolhe o caminho; a câmera abre só se ela for gravar.
+  const [reelEntry, setReelEntry] = useState(initialMode === "reel");
   const [selectedPreview, setSelectedPreview] = useState(0);
   const [confirmingDiscard, setConfirmingDiscard] = useState<null | "close" | "back">(null);
   const [overlayNonce, setOverlayNonce] = useState(0);
@@ -3047,7 +3052,44 @@ function CreateView({
           <p>Você não pode publicar enquanto a suspensão estiver ativa.</p>
         </div>
       ) : step === "capture" ? (
-        cameraHidden ? (
+        reelEntry && mode === "reel" ? (
+          <div className="create-suspended">
+            <button type="button" className="camera-glass-btn" onClick={requestClose} aria-label="Fechar"><NavIcon target="close" /></button>
+            <h1>Novo vídeo no Movah Play</h1>
+            {youtubePanel ? (
+              <>
+                <p>Suba o vídeo no YouTube (Shorts) e cole o link aqui. Ele toca dentro da Movah e o arquivo fica lá.</p>
+                <input
+                  value={youtubeLink}
+                  onChange={(event) => setYoutubeLink(event.target.value)}
+                  placeholder="Cole o link do vídeo ou do Shorts"
+                  inputMode="url"
+                  autoComplete="off"
+                  aria-label="Link do vídeo do YouTube"
+                  style={{ width: "min(100%, 420px)", minHeight: 52, borderRadius: 14, border: "1px solid var(--line)", background: "rgba(255,255,255,.07)", color: "#fff", padding: ".8rem 1rem", font: "inherit" }}
+                />
+                <button type="button" className="btn" disabled={youtubeChecking || !youtubeLink.trim()} onClick={() => void applyYouTubeLink()}>
+                  {youtubeChecking ? "Conferindo…" : "Usar este vídeo"}
+                </button>
+                <button type="button" className="btn secondary" disabled={youtubeChecking} onClick={() => setYoutubePanel(false)}>Voltar</button>
+              </>
+            ) : (
+              <>
+                <p>Como você quer adicionar?</p>
+                <button type="button" className="btn" onClick={() => setReelEntry(false)}>
+                  <Icon name="play" size={19} /> Gravar agora
+                </button>
+                <button type="button" className="btn secondary" onClick={() => handleFallback("gallery")}>
+                  Escolher da galeria
+                </button>
+                <button type="button" className="btn secondary" onClick={() => setYoutubePanel(true)}>
+                  Colar link do YouTube
+                </button>
+                {!lockMode && modeTabs}
+              </>
+            )}
+          </div>
+        ) : cameraHidden ? (
           <div className="create-suspended">
             <p>Abrindo a galeria…</p>
             <button

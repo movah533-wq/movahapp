@@ -291,13 +291,25 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
         }}
       >
         {posts.map((post, index) => (
+          // Só o vídeo atual e os vizinhos imediatos existem de
+          // verdade na tela. Os demais são só o espaço reservado:
+          // montar dezenas de players/miniaturas estourava a
+          // memória do celular e o app fechava sozinho no Play.
+          Math.abs(index - activeIndex) > 1 ? (
+            <article
+              key={post.id}
+              className="reel-item"
+              ref={(node) => { itemRefs.current[index] = node; }}
+              data-index={index}
+              aria-hidden="true"
+            />
+          ) : (
           <ReelItem
             key={post.id}
             post={post}
             me={me}
             index={index}
             active={index === activeIndex}
-            near={Math.abs(index - activeIndex) <= 1}
             muted={muted}
             manualPaused={manualPaused}
             itemRef={(node) => { itemRefs.current[index] = node; }}
@@ -322,6 +334,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             onNotice={onNotice}
             onError={onError}
           />
+          )
         ))}
       </div>
       <div className="reels-topbar">
@@ -350,7 +363,6 @@ interface ReelItemProps {
   me: Profile;
   index: number;
   active: boolean;
-  near: boolean;
   muted: boolean;
   manualPaused: boolean;
   itemRef: (node: HTMLElement | null) => void;
@@ -375,7 +387,6 @@ function ReelItem({
   me,
   index,
   active,
-  near,
   muted,
   manualPaused,
   itemRef,
@@ -622,14 +633,23 @@ function ReelItem({
           videoId={post.youtube_video_id}
           title={post.caption || "Vídeo do Movah Play"}
           active={active}
-          near={near}
           muted={muted}
           paused={manualPaused}
           onTogglePlayback={onTogglePlayback}
-          onProgress={setProgress}
+          onProgress={(value) => setProgress((current) => (Math.abs(current - value) < 1 ? current : value))}
           onPlayingChange={setIsPlaying}
           onError={() => setVideoError(true)}
         />
+      ) : media?.media_type === "video" && videoSrc && !videoError && !active ? (
+        // Vizinho não monta player nem baixa vídeo: só a capa leve.
+        // O player nasce quando ele vira o vídeo atual e o anterior
+        // é liberado — um vídeo de verdade por vez na memória.
+        media.cover_url ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img className="reel-video" src={media.cover_url} alt="" aria-hidden="true" loading="lazy" decoding="async" />
+        ) : (
+          <div className="reel-video" aria-hidden="true" />
+        )
       ) : media?.media_type === "video" && videoSrc && !videoError ? (
         <video
           ref={videoRef}
@@ -656,7 +676,8 @@ function ReelItem({
           }}
           onTimeUpdate={(event) => {
             const video = event.currentTarget;
-            setProgress(video.duration ? (video.currentTime / video.duration) * 100 : 0);
+            const next = video.duration ? (video.currentTime / video.duration) * 100 : 0;
+            setProgress((current) => (Math.abs(current - next) < 1 ? current : next));
           }}
           aria-label={post.caption || "Vídeo do Movah Play publicado na Movah"}
         />
@@ -893,7 +914,6 @@ function YouTubeReel({
   videoId,
   title,
   active,
-  near,
   muted,
   paused,
   onTogglePlayback,
@@ -904,7 +924,6 @@ function YouTubeReel({
   videoId: string;
   title: string;
   active: boolean;
-  near: boolean;
   muted: boolean;
   paused: boolean;
   onTogglePlayback: () => void;
@@ -921,9 +940,9 @@ function YouTubeReel({
   // Ao virar ativo, o comando playVideo abaixo toca.
   const [src] = useState(() => youTubeEmbedUrl(videoId, { autoplay: active && !paused, muted: true }));
 
-  const sendCommand = useCallback((func: string) => {
+  const sendCommand = useCallback((func: string, args: unknown[] = []) => {
     frameRef.current?.contentWindow?.postMessage(
-      JSON.stringify({ event: "command", func, args: [] }),
+      JSON.stringify({ event: "command", func, args }),
       "https://www.youtube-nocookie.com",
     );
   }, []);
@@ -955,18 +974,34 @@ function YouTubeReel({
         if (typeof currentTime === "number" && typeof duration === "number" && duration > 0) {
           onProgress(Math.min(100, (currentTime / duration) * 100));
         }
-        if (typeof playerState === "number") onPlayingChange(playerState === 1);
+        if (typeof playerState === "number") {
+          onPlayingChange(playerState === 1);
+          // Terminou: repete do começo por comando oficial, sem o
+          // modo lista que mostrava anterior/próximo do YouTube.
+          if (playerState === 0 && active && !paused && !document.hidden) {
+            sendCommand("seekTo", [0, true]);
+            sendCommand("playVideo");
+          }
+        }
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onError, onPlayingChange, onProgress]);
+  }, [onError, onPlayingChange, onProgress, active, paused, sendCommand]);
 
   return (
     <div className="reel-youtube">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="reel-youtube-backdrop" src={youTubeVerticalThumbnailUrl(videoId)} alt="" aria-hidden="true" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
-      {near ? (
+      {/* Fundo borrado só no vídeo atual: blur em tela cheia de
+          vários vizinhos pesava na memória do celular. */}
+      {active && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img className="reel-youtube-backdrop" src={youTubeVerticalThumbnailUrl(videoId)} alt="" aria-hidden="true" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
+      )}
+      {/* Player do YouTube só no vídeo atual. Vizinho é miniatura
+          leve: três players vivos ao mesmo tempo estouravam a
+          memória e o app fechava sozinho no Movah Play. Ao trocar,
+          o player anterior desmonta e libera tudo. */}
+      {active ? (
         <iframe
           ref={frameRef}
           className="reel-youtube-frame"

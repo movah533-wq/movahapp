@@ -133,35 +133,34 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
         }
         return Boolean(active.isContentEditable && active.textContent?.trim());
       };
-      const reloadWhenCalm = () => {
-        if (hasFocusedContent() && document.visibilityState === "visible") {
-          window.setTimeout(reloadWhenCalm, 4000);
-          return;
-        }
-        window.location.reload();
-      };
-      const onControllerChange = () => {
-        // Versão nova assumiu: recarrega uma vez pra pegar tudo novo
-        // (mostra só o carregamento do M, nunca a abertura). Na
-        // primeira instalação não recarrega à toa — mas essa marca
-        // não pode travar pra sempre: a próxima atualização na mesma
-        // sessão recarrega normalmente.
-        if (!hadController) {
-          hadController = true;
-          return;
-        }
-        if (refreshing) return;
+      // Versão nova NUNCA recarrega no meio do uso: recarregar com a
+      // pessoa na frente parece o app fechando sozinho. A troca fica
+      // pendente e só acontece quando o app sai da frente (segundo
+      // plano/tela bloqueada) — ao voltar, já está na versão nova,
+      // sem interromper nada e sem perder texto digitado.
+      let updatePending = false;
+      const reloadInBackground = () => {
+        if (!updatePending || refreshing) return;
+        if (document.visibilityState !== "hidden") return;
+        if (hasFocusedContent()) return; // rascunho digitado não se perde
         try {
-          // Marca com horário: evita recarregar em loop, mas não trava
-          // as próximas atualizações na mesma sessão longa do app
-          // instalado (era isso que prendia versão velha no aparelho).
           const lastReload = Number(window.sessionStorage.getItem("movah-sw-reloaded") ?? 0);
           if (Date.now() - lastReload < 60000) return;
           window.sessionStorage.setItem("movah-sw-reloaded", String(Date.now()));
         } catch { /* segue sem a marca */ }
         refreshing = true;
-        reloadWhenCalm();
+        window.location.reload();
       };
+      const onControllerChange = () => {
+        // Na primeira instalação não há o que trocar.
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        updatePending = true;
+        reloadInBackground();
+      };
+      document.addEventListener("visibilitychange", reloadInBackground);
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
       // Antes de mostrar o aviso push, o service worker pergunta se a
       // pessoa já está com aquela conversa aberta na frente (aí o som
@@ -178,6 +177,8 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
         });
       };
       navigator.serviceWorker.addEventListener("message", onSwMessage);
+      let checkUpdate: (() => void) | null = null;
+      let updateTimer = 0;
       navigator.serviceWorker
         .register("/sw.js", { updateViaCache: "none" })
         .then((registration) => {
@@ -195,17 +196,20 @@ export default function PwaSetup({ meId, onNotice, onError, hideInstallCard = fa
             });
           });
           // Procura versão nova ao voltar para o app, sem ficar preso na velha.
-          const checkUpdate = () => {
+          checkUpdate = () => {
             if (document.visibilityState === "visible") void registration.update().catch(() => undefined);
           };
           document.addEventListener("visibilitychange", checkUpdate);
           // App aberto por horas também procura versão nova sozinho.
-          window.setInterval(checkUpdate, 15 * 60 * 1000);
+          updateTimer = window.setInterval(checkUpdate, 15 * 60 * 1000);
         })
         .catch(() => undefined);
       return () => {
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
+        document.removeEventListener("visibilitychange", reloadInBackground);
+        if (checkUpdate) document.removeEventListener("visibilitychange", checkUpdate);
+        if (updateTimer) window.clearInterval(updateTimer);
       };
     }
   }, []);

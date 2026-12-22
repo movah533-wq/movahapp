@@ -134,24 +134,26 @@ export function CameraCapture({
       }
       // Gravação já nasce leve: até 720p (lado maior 1280), sem forçar
       // aparelho fraco — ideal/max deixam o navegador negociar pra baixo.
-      const videoConstraints = {
-        facingMode: { ideal: nextFacing },
-        width: { ideal: 1280, max: 1280 },
-        height: { ideal: 720, max: 1280 },
-      };
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: nextMode === "video"
-            ? { echoCancellation: true, noiseSuppression: true }
-            : false,
-        });
-      } catch (audioError) {
-        if (nextMode !== "video") throw audioError;
-        // Se negarem só o microfone, ainda dá para gravar o vídeo sem som.
-        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
-      }
+      // Retrato leve (720x1280 no máximo) e sem microfone na abertura:
+      // câmera+mic+player anterior ao mesmo tempo estourava a memória
+      // e o app fechava ao adicionar vídeo. O microfone entra só
+      // quando a gravação começa (startRecording).
+      const videoConstraints = nextMode === "video"
+        ? {
+            facingMode: { ideal: nextFacing },
+            width: { ideal: 720, max: 720 },
+            height: { ideal: 1280, max: 1280 },
+            frameRate: { ideal: 30, max: 30 },
+          }
+        : {
+            facingMode: { ideal: nextFacing },
+            width: { ideal: 1280, max: 1280 },
+            height: { ideal: 1280, max: 1280 },
+          };
+      const stream: MediaStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false,
+      });
       if (token !== startTokenRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -256,8 +258,9 @@ export function CameraCapture({
       const nextStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: nextFacing },
-          width: { ideal: 1280, max: 1280 },
-          height: { ideal: 720, max: 1280 },
+          width: { ideal: 720, max: 720 },
+          height: { ideal: 1280, max: 1280 },
+          frameRate: { ideal: 30, max: 30 },
         },
         audio: false,
       });
@@ -331,11 +334,23 @@ export function CameraCapture({
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
   }
 
-  function startRecording() {
+  async function startRecording() {
     const stream = streamRef.current;
     if (!stream) {
       setError("A câmera ainda não abriu. Aguarde ou use a câmera do aparelho abaixo.");
       return;
+    }
+    // Microfone só agora, no início da gravação (não na abertura da
+    // câmera). Se negarem, grava sem som em vez de travar.
+    if (stream.getAudioTracks().length === 0) {
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+        audioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      } catch {
+        // Sem microfone, grava sem som.
+      }
     }
     if (typeof MediaRecorder === "undefined") {
       setError("Não foi possível gravar vídeo aqui. Use o botão “Câmera do aparelho” abaixo.");

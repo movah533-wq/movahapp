@@ -3,6 +3,7 @@ import "./globals.css";
 import "./motion.css";
 import { APP_NAME } from "@/lib/supabase";
 import SplashIntro from "@/components/SplashIntro";
+import AppGuard from "@/components/AppGuard";
 
 export const metadata: Metadata = {
   title: `${APP_NAME} — fitness, saúde e bem-estar`,
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               "window.addEventListener('appinstalled',function(){window.__movahInstallPrompt=null;});",
           }}
         />
+        <AppGuard />
         <SplashIntro />
         {children}
       </body>

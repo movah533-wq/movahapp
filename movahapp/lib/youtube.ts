@@ -60,11 +60,14 @@ export function youTubeEmbedUrl(videoId: string, options: { autoplay: boolean; m
     controls: "0",
     rel: "0",
     playsinline: "1",
-    loop: "1",
-    playlist: videoId,
+    // Sem loop/playlist: esse modo cria uma lista e o YouTube mostra
+    // botões de anterior/próximo por cima do vídeo. Repetir é feito
+    // por comando oficial quando o vídeo termina (ReelsFeed).
     fs: "0",
     disablekb: "1",
     iv_load_policy: "3",
+    // Legenda do YouTube desligada: quem manda na tela é a Movah.
+    cc_load_policy: "0",
     modestbranding: "1",
     enablejsapi: "1",
   });
