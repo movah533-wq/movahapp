@@ -39,13 +39,55 @@ interface Props {
 }
 
 
+/** Embaralha ids de forma estável pra uma semente (sem repetir). */
+function shuffledIds(ids: string[], seed: string): string[] {
+  const rank = (id: string) => {
+    const text = `${seed}:${id}`;
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  };
+  return [...ids].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Na virada do loop, o primeiro vídeo da nova volta não pode ser o
+ * último da volta anterior (nem o último ser o primeiro da próxima):
+ * troca de lugar dentro da própria volta, sem repetir ninguém.
+ */
+function fixLoopBoundary(order: string[], avoidFirst?: string, avoidLast?: string): string[] {
+  if (order.length < 3) return order;
+  const next = [...order];
+  if (avoidFirst && next[0] === avoidFirst) [next[0], next[1]] = [next[1], next[0]];
+  if (avoidLast && next[next.length - 1] === avoidLast) {
+    [next[next.length - 1], next[next.length - 2]] = [next[next.length - 2], next[next.length - 1]];
+  }
+  return next;
+}
+
 export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpenProfile, onReport, onCreate, canCreate = false, onRetry, onOpenCta, initialPostId, seedPost, followStatusById, onFollowChanged, onEngagementChanged, onDeleted, onHashtag, onMention, onNotice, onError, onLoadMore, hasMore }: Props) {
-  const allPosts = useMemo(
-    () => (seedPost && !pagePosts.some((post) => post.id === seedPost.id)
+  const allPosts = useMemo(() => {
+    const source = seedPost && !pagePosts.some((post) => post.id === seedPost.id)
       ? [seedPost, ...pagePosts]
-      : pagePosts),
-    [pagePosts, seedPost],
-  );
+      : pagePosts;
+    // Nunca o mesmo vídeo duas vezes na mesma volta: deduplica por
+    // publicação e também pelo vídeo do YouTube (o mesmo link pode
+    // ter sido postado mais de uma vez).
+    const seenIds = new Set<string>();
+    const seenYouTube = new Set<string>();
+    return source.filter((post) => {
+      if (seenIds.has(post.id)) return false;
+      seenIds.add(post.id);
+      if (post.youtube_video_id) {
+        if (seenYouTube.has(post.youtube_video_id)) return false;
+        seenYouTube.add(post.youtube_video_id);
+      }
+      return true;
+    });
+  }, [pagePosts, seedPost]);
   // Ordem aleatória a cada entrada no Movah Play: embaralha a lista
   // ao abrir (o componente remonta a cada entrada), sem começar
   // sempre no mesmo vídeo. Página nova que chega durante a rolagem
@@ -115,12 +157,49 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   // ponta, a janela de cópias anda um passo e a rolagem é compensada
   // na mesma medida — visualmente nada muda, só o loop continua.
   const [copyStart, setCopyStart] = useState(-1);
-  const displayPosts = useMemo(
-    () => (loopEnabled
-      ? [copyStart, copyStart + 1, copyStart + 2].flatMap((copy) => posts.map((post) => ({ post, copy })))
-      : posts.map((post) => ({ post, copy: 0 }))),
-    [loopEnabled, copyStart, posts],
-  );
+  // Cada volta do loop tem a própria ordem embaralhada: dentro de
+  // uma volta ninguém repete até passar por todos, e a volta nova
+  // embaralha de novo (sem começar pelo vídeo que acabou de tocar).
+  // A cópia 0 é a ordem de abertura; as vizinhas nascem embaralhadas
+  // e cada cópia nova da janela também.
+  const [copyOrders, setCopyOrders] = useState<Record<number, string[]>>({});
+  if (loopEnabled && posts.length > 1) {
+    const ids = posts.map((post) => post.id);
+    const idSet = new Set(ids);
+    let orders = copyOrders;
+    let changed = false;
+    const ensureCopy = (copy: number) => {
+      const existing = orders[copy]?.filter((id) => idSet.has(id));
+      const missing = ids.filter((id) => !existing?.includes(id));
+      if (existing && !missing.length && existing.length === ids.length) return;
+      let order: string[];
+      if (!existing?.length) {
+        order = copy === 0 ? [...ids] : shuffledIds(ids, `${shuffleSeed}:copy:${copy}`);
+        order = fixLoopBoundary(order, orders[copy - 1]?.at(-1), orders[copy + 1]?.[0]);
+      } else {
+        // Lista mudou (exclusão/novo vídeo): mantém a ordem da volta
+        // e encaixa quem chegou embaralhado no fim dela.
+        order = [...existing, ...shuffledIds(missing, `${shuffleSeed}:copy:${copy}:new:${existing.length}`)];
+      }
+      orders = { ...orders, [copy]: order };
+      changed = true;
+    };
+    ensureCopy(copyStart + 1);
+    ensureCopy(copyStart + 2);
+    ensureCopy(copyStart);
+    if (changed) setCopyOrders(orders);
+  }
+  const displayPosts = useMemo(() => {
+    if (!loopEnabled) return posts.map((post) => ({ post, copy: 0 }));
+    const byId = new Map(posts.map((post) => [post.id, post]));
+    return [copyStart, copyStart + 1, copyStart + 2].flatMap((copy) => {
+      const order = copyOrders[copy];
+      const list = order?.length === posts.length
+        ? order.map((id) => byId.get(id)).filter((post): post is Post => Boolean(post))
+        : posts;
+      return list.map((post) => ({ post, copy }));
+    });
+  }, [loopEnabled, copyStart, posts, copyOrders]);
 
   // Som ligado (alto) por padrão no Movah Play: só fica mudo se a
   // pessoa desativar, e essa escolha fica lembrada no aparelho.
@@ -358,7 +437,10 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   const loadMoreAtRef = useRef("");
   useEffect(() => {
     const postIndex = posts.length ? activeIndex % posts.length : 0;
-    if (postIndex < posts.length - 3) return;
+    // Busca a próxima página bem antes do fim: chegar no último
+    // vídeo carregado sem a página nova fazia o loop/repetição
+    // aparecer antes de passar por todos os vídeos.
+    if (postIndex < posts.length - 8) return;
     const key = `all:${posts.length}`;
     if (loadMoreAtRef.current === key) return;
     if (hasMore && onLoadMore) {

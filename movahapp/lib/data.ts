@@ -472,23 +472,18 @@ export async function loadReelsPage(
     page.posts = dropFutureOfficial(page.posts);
     return mergePostSources([{ key: "friends", page }], cursors, limit, sortFeedPosts);
   }
-  const [all, official] = await Promise.all([
-    postsSourcePage(meId, cursors.all ?? null, limit, (q) => {
-      const query = q.eq("post_type", "reel");
-      return excludeOwn ? query.neq("author_id", meId) : query;
-    }),
-    postsSourcePage(meId, cursors.official ?? null, limit, (q) => {
-      const query = officialApply("reel")(q);
-      return excludeOwn ? query.neq("author_id", meId) : query;
-    }),
-  ]);
-  official.posts = dropFutureOfficial(official.posts.filter(isOfficialPostActive));
+  // Fonte única: vídeo oficial já está dentro de "todos". Buscar as
+  // duas fontes fazia a paginação devolver vídeo já visto nas
+  // páginas seguintes (repetição no Movah Play) e o cursor não
+  // avançar direito. Com uma fonte só, cada página traz só vídeo
+  // novo, até acabar.
+  const all = await postsSourcePage(meId, cursors.all ?? null, limit, (q) => {
+    const query = q.eq("post_type", "reel");
+    return excludeOwn ? query.neq("author_id", meId) : query;
+  });
   all.posts = dropFutureOfficial(all.posts);
   return mergePostSources(
-    [
-      { key: "official", page: official },
-      { key: "all", page: all },
-    ],
+    [{ key: "all", page: all }],
     cursors,
     limit,
     sortDiscoveryPosts,
