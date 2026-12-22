@@ -684,7 +684,7 @@ A cópia nasce desligada, com a mesma foto/vídeo e os mesmos lugares. Você rev
             <div className="admin-ux-preview">
               {previewMedia && previewIsVideo ? (
                 <video className="admin-ux-preview-cover" src={previewMedia}
-                  poster={previewCover ?? undefined} muted playsInline controls />
+                  poster={previewCover ?? undefined} playsInline controls />
               ) : previewMedia ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img className="admin-ux-preview-cover" src={previewMedia} alt="" />

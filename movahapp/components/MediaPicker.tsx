@@ -7,6 +7,7 @@ import { lockScroll } from "@/lib/scrollLock";
 import { validateMediaFiles } from "@/lib/mediaValidation";
 import { VideoThumb } from "@/components/ui";
 import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
+import PreviewVideo from "@/components/PreviewVideo";
 
 export type CaptureMode = "photo" | "video";
 type FacingMode = "user" | "environment";
@@ -496,7 +497,7 @@ export function CameraCapture({
         <div className="camera-stage">
           {review ? (
             review.file.type.startsWith("video/")
-              ? <video src={review.url} controls playsInline autoPlay />
+              ? <PreviewVideo src={review.url} loop />
               // eslint-disable-next-line @next/next/no-img-element
               : <img src={review.url} alt="Foto capturada para conferir" />
           ) : (

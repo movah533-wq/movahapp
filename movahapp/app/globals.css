@@ -7105,3 +7105,16 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
 }
 .create-edit-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .media-picker-edit { position: absolute; right: .45rem; bottom: .45rem; z-index: 2; }
+
+/* Prévia de vídeo com som (publicar story/publicação/Play, conferir
+   gravação): ícone de som/mudo sobre a prévia, fundo sólido. */
+.preview-video-wrap { position: absolute; inset: 0; display: block; }
+.preview-video-wrap > video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.preview-sound-btn {
+  position: absolute; top: .6rem; left: .6rem; z-index: 5;
+  width: 40px; height: 40px; display: grid; place-items: center;
+  border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
+  background: rgba(10,6,20,.78); color: #fff; cursor: pointer;
+  touch-action: manipulation;
+}
+.preview-sound-btn:active { transform: scale(.94); }

@@ -32,6 +32,7 @@ import { notificationSoundsEnabled, playNotificationSound, setNotificationSounds
 import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
+import PreviewVideo from "@/components/PreviewVideo";
 import { validateMediaFiles } from "@/lib/mediaValidation";
 import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
 import { openOverlay } from "@/lib/overlay";
@@ -3417,7 +3418,7 @@ function CreateView({
               ) : previews[Math.min(selectedPreview, Math.max(0, previews.length - 1))] && (() => {
                 const preview = previews[Math.min(selectedPreview, previews.length - 1)];
                 return preview.file.type.startsWith("video/")
-                  ? <video key={preview.url} src={preview.url} controls playsInline autoPlay muted loop preload="auto" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} />
+                  ? <PreviewVideo key={preview.url} src={preview.url} loop onLoadedMetadata={(video) => primeVideoFrame(video)} />
                   // eslint-disable-next-line @next/next/no-img-element
                   : <img key={preview.url} src={preview.url} alt="Prévia da publicação" />;
               })()}

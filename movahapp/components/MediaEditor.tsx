@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
+import { PreviewSoundButton, usePreviewAudio } from "@/components/PreviewVideo";
 import { optimizeMediaForUpload, type OptimizeProgress } from "@/lib/mediaCompression";
 import { lockScroll } from "@/lib/scrollLock";
 
@@ -110,7 +111,9 @@ export default function MediaEditor({
   const [playhead, setPlayhead] = useState(0);
   const [trimDragging, setTrimDragging] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // Prévia com som por padrão; se o navegador barrar o som
+  // automático, toca muda e o primeiro toque liga sem pausar.
+  const { videoRef, muted: previewMuted, soundBlocked, playPreview, unlockSound, toggleMuted } = usePreviewAudio();
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
@@ -182,8 +185,8 @@ export default function MediaEditor({
       if (Number.isFinite(video.duration) && video.duration > 0) {
         setDuration(video.duration);
         setEnd((current) => (current > 0 ? current : Math.min(video.duration, limit)));
-        // Prévia já tocando o trecho (mudo), igual rede social.
-        void video.play().catch(() => undefined);
+        // Prévia já tocando o trecho, com som, igual rede social.
+        playPreview();
         video.ondurationchange = null;
         video.ontimeupdate = null;
         try { video.currentTime = 0; } catch { /* fica onde está */ }
@@ -243,12 +246,12 @@ export default function MediaEditor({
       setPlayhead(video.currentTime);
       if (!trimDragRef.current && end > start && video.currentTime >= end) {
         try { video.currentTime = start; } catch { /* segue */ }
-        void video.play().catch(() => undefined);
+        playPreview();
       }
     };
     video.addEventListener("timeupdate", onTime);
     return () => video.removeEventListener("timeupdate", onTime);
-  }, [isVideo, start, end]);
+  }, [isVideo, start, end, playPreview, videoRef]);
 
   function seekPreview(seconds: number) {
     const video = videoRef.current;
@@ -268,7 +271,7 @@ export default function MediaEditor({
       try { video.currentTime = seconds; } catch { /* deslize continua */ }
     }
     setPlayhead(seconds);
-  }, []);
+  }, [videoRef]);
 
   const applyTrim = useCallback((nextStart: number, nextEnd: number, scrubTo: number) => {
     setStart(nextStart);
@@ -283,6 +286,7 @@ export default function MediaEditor({
     const rect = strip.getBoundingClientRect();
     if (rect.width <= 0) return;
     event.preventDefault();
+    unlockSound();
     strip.setPointerCapture(event.pointerId);
     const handle = (event.target as HTMLElement).closest<HTMLElement>("[data-trim-handle]")?.dataset.trimHandle;
     const atSeconds = ((event.clientX - rect.left) / rect.width) * duration;
@@ -338,9 +342,8 @@ export default function MediaEditor({
     setTrimDragging(false);
     // Soltou: prévia volta a tocar o trecho escolhido, do começo dele
     // (ou de onde a ponta estava, pra conferir o fim).
-    const video = videoRef.current;
     scrubPreview(drag.mode === "end" ? Math.max(start, end - 0.4) : start, true);
-    if (drag.wasPlaying) void video?.play().catch(() => undefined);
+    if (drag.wasPlaying) playPreview();
   }
 
   function onTrimKeyDown(mode: "move" | "start" | "end", event: React.KeyboardEvent) {
@@ -367,9 +370,11 @@ export default function MediaEditor({
   function togglePlay() {
     const video = videoRef.current;
     if (!video) return;
+    // Primeiro toque com som barrado: só liga o som, sem pausar.
+    if (unlockSound()) { setPlaying(true); return; }
     if (video.paused) {
       if (video.currentTime < start || video.currentTime >= end) seekPreview(start);
-      void video.play().catch(() => undefined);
+      playPreview();
       setPlaying(true);
     } else {
       video.pause();
@@ -378,6 +383,7 @@ export default function MediaEditor({
   }
 
   function onPointerDown(event: React.PointerEvent) {
+    unlockSound();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
@@ -478,7 +484,6 @@ export default function MediaEditor({
               <video
                 ref={videoRef}
                 src={url}
-                muted
                 playsInline
                 preload="auto"
                 onLoadedMetadata={onVideoMetadata}
@@ -509,6 +514,9 @@ export default function MediaEditor({
               <img src={url} alt="" onLoad={onImageLoad} className="media-editor-loading-video" />
             ))}
             <span className="media-editor-grid" aria-hidden="true" />
+            {isVideo && natural && (
+              <PreviewSoundButton muted={previewMuted} soundBlocked={soundBlocked} onToggle={toggleMuted} />
+            )}
           </div>
         </div>
 
