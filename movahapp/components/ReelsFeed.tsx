@@ -47,12 +47,61 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
       : pagePosts),
     [pagePosts, seedPost],
   );
-  const initialIndex = Math.max(0, allPosts.findIndex((post) => post.id === initialPostId));
+  // Ordem aleatória a cada entrada no Movah Play: embaralha a lista
+  // ao abrir (o componente remonta a cada entrada), sem começar
+  // sempre no mesmo vídeo. Página nova que chega durante a rolagem
+  // entra embaralhada no fim — nunca reordena o que a pessoa já
+  // está vendo, senão o foco pularia de vídeo no meio da rolagem.
+  // Vídeo aberto por link direto continua abrindo naquele vídeo.
+  const [orderedIds, setOrderedIds] = useState<string[]>([]);
+  // Semente sorteada na abertura: ordenar pela mistura dela com o id
+  // embaralha de um jeito diferente a cada entrada, sem sortear de
+  // novo a cada renderização.
+  const [shuffleSeed] = useState(() => Math.random().toString(36).slice(2));
+  const missingPosts = allPosts.filter((post) => !orderedIds.includes(post.id));
+  if (missingPosts.length) {
+    const rank = (id: string) => {
+      const text = `${shuffleSeed}:${id}`;
+      let hash = 2166136261;
+      for (let i = 0; i < text.length; i += 1) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return hash >>> 0;
+    };
+    const batch = [...missingPosts].sort((a, b) => rank(a.id) - rank(b.id));
+    let next = [...orderedIds, ...batch.map((post) => post.id)];
+    if (initialPostId && batch.some((post) => post.id === initialPostId)) {
+      next = [initialPostId, ...next.filter((id) => id !== initialPostId)];
+    } else if (!orderedIds.length && next.length > 1) {
+      // Não repetir o vídeo de abertura da entrada anterior.
+      try {
+        if (typeof window !== "undefined" && window.localStorage.getItem("movah-play-last-start") === next[0]) {
+          [next[0], next[1]] = [next[1], next[0]];
+        }
+      } catch { /* preferência só no aparelho */ }
+    }
+    setOrderedIds(next);
+  }
+  const shuffledPosts = useMemo(() => {
+    const byId = new Map(allPosts.map((post) => [post.id, post]));
+    const ordered = orderedIds
+      .map((id) => byId.get(id))
+      .filter((post): post is Post => Boolean(post));
+    return ordered.length ? ordered : allPosts;
+  }, [allPosts, orderedIds]);
+  useEffect(() => {
+    if (initialPostId || !shuffledPosts.length) return;
+    try {
+      window.localStorage.setItem("movah-play-last-start", shuffledPosts[0].id);
+    } catch { /* preferência só no aparelho */ }
+  }, [initialPostId, shuffledPosts]);
+  const initialIndex = Math.max(0, shuffledPosts.findIndex((post) => post.id === initialPostId));
   // Loop só quando a lista já carregou inteira (sem próxima página):
   // antes disso, o "último" ainda não é o último de verdade e voltar
   // pro primeiro pularia vídeos que nem chegaram.
-  const initialLoop = allPosts.length > 1 && !hasMore && !loading;
-  const initialSlot = initialLoop ? allPosts.length + initialIndex : initialIndex;
+  const initialLoop = shuffledPosts.length > 1 && !hasMore && !loading;
+  const initialSlot = initialLoop ? shuffledPosts.length + initialIndex : initialIndex;
   const [activeIndex, setActiveIndex] = useState(initialSlot);
   const activeIndexRef = useRef(initialSlot);
   // Direção da última rolagem: o vizinho preparado (bufferizado) é o
@@ -67,8 +116,8 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
   const [friendsError, setFriendsError] = useState("");
   const friendsLoadingRef = useRef(false);
   const posts = useMemo(
-    () => (tab === "friends" ? (friendsPosts ?? []) : allPosts),
-    [tab, friendsPosts, allPosts],
+    () => (tab === "friends" ? (friendsPosts ?? []) : shuffledPosts),
+    [tab, friendsPosts, shuffledPosts],
   );
   const effectiveHasMore = tab === "all" ? Boolean(hasMore) : friendsHasMore;
   const loopEnabled = posts.length > 1 && !effectiveHasMore && !loading

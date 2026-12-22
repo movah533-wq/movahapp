@@ -505,7 +505,7 @@ export default function SocialApp() {
       : targetView === "explore"
         ? await loadExplorePage(profile.id)
         : targetView === "reels"
-          ? await loadReelsPage(profile.id)
+          ? await loadReelsPage(profile.id, null, 30)
           : null;
     if (!page || postsLoadSeqRef.current !== seq) return;
     setPostsSource({ kind: targetView as "feed" | "explore" | "reels" });
