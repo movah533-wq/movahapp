@@ -42,8 +42,18 @@ function formatTime(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
+const durationCache = new WeakMap<File, Promise<number | null>>();
+
 /** Duração do vídeo (null se o aparelho não revelar). */
 export function probeVideoDuration(file: File): Promise<number | null> {
+  const cached = durationCache.get(file);
+  if (cached) return cached;
+  const promise = readVideoDuration(file);
+  durationCache.set(file, promise);
+  return promise;
+}
+
+function readVideoDuration(file: File): Promise<number | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");
@@ -74,7 +84,12 @@ export function probeVideoDuration(file: File): Promise<number | null> {
       };
       video.ondurationchange = reveal;
       video.ontimeupdate = reveal;
-      window.setTimeout(() => finish(null), 2500);
+      // Posição depois de pular pro fim já entrega a duração
+      // aproximada do vídeo gravado, sem esperar segundos.
+      window.setTimeout(() => {
+        const position = video.currentTime;
+        finish(Number.isFinite(position) && position > 0 ? position : null);
+      }, 1200);
       try { video.currentTime = Number.MAX_SAFE_INTEGER; } catch { finish(null); }
     };
     video.onerror = () => { window.clearTimeout(timer); finish(null); };
@@ -108,7 +123,7 @@ export default function MediaEditor({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<OptimizeProgress | null>(null);
   const [thumbs, setThumbs] = useState<string[]>([]);
-  const [playhead, setPlayhead] = useState(0);
+  const playheadRef = useRef<HTMLSpanElement | null>(null);
   const [trimDragging, setTrimDragging] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   // Prévia com som por padrão; se o navegador barrar o som
@@ -168,6 +183,21 @@ export default function MediaEditor({
 
   // Sem arrasto ainda, fica centralizado; depois, o arrasto manda,
   // sempre preso dentro da moldura.
+  // Barrinha da prévia anda direto na tela, sem redesenhar o editor
+  // inteiro várias vezes por segundo enquanto o vídeo toca.
+  const trimRangeRef = useRef({ start: 0, end: 0, duration: 0 });
+  useEffect(() => {
+    trimRangeRef.current = { start, end, duration };
+  }, [start, end, duration]);
+  const paintPlayhead = useCallback((seconds: number) => {
+    const el = playheadRef.current;
+    const range = trimRangeRef.current;
+    if (!el || range.duration <= 0) return;
+    const visible = seconds >= range.start && seconds <= range.end;
+    el.style.display = visible ? "" : "none";
+    el.style.left = `${(seconds / range.duration) * 100}%`;
+  }, []);
+
   const offset = clampOffset(rawOffset ?? (layout
     ? { x: (frameSize.w - layout.dw) / 2, y: (frameSize.h - layout.dh) / 2 }
     : { x: 0, y: 0 }));
@@ -201,17 +231,19 @@ export default function MediaEditor({
   }
 
   // Miniaturas da linha do tempo pra pessoa enxergar as cenas.
+  // Começam um instante depois, pra prévia tocar primeiro sem
+  // disputar o aparelho com outro vídeo decodificando ao mesmo tempo.
   useEffect(() => {
     if (!isVideo || duration <= 0) return;
     let cancelled = false;
+    let startTimer = 0;
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
-    video.preload = "auto";
-    video.src = url;
+    video.preload = "metadata";
     const canvas = document.createElement("canvas");
     const shots: string[] = [];
-    const count = 8;
+    const count = 6;
     let index = 0;
     const next = () => {
       if (cancelled || index >= count) {
@@ -223,10 +255,10 @@ export default function MediaEditor({
       const at = (duration * (index + 0.5)) / count;
       video.onseeked = () => {
         try {
-          canvas.width = 96;
-          canvas.height = Math.max(54, Math.round(96 * (video.videoHeight / Math.max(1, video.videoWidth))));
+          canvas.width = 80;
+          canvas.height = Math.max(45, Math.round(80 * (video.videoHeight / Math.max(1, video.videoWidth))));
           canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
-          shots.push(canvas.toDataURL("image/jpeg", 0.6));
+          shots.push(canvas.toDataURL("image/jpeg", 0.55));
         } catch { /* miniatura é enfeite; segue sem ela */ }
         index += 1;
         next();
@@ -235,7 +267,13 @@ export default function MediaEditor({
     };
     video.onloadedmetadata = next;
     video.onerror = () => undefined;
-    return () => { cancelled = true; video.removeAttribute("src"); video.load(); };
+    startTimer = window.setTimeout(() => { if (!cancelled) video.src = url; }, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(startTimer);
+      video.removeAttribute("src");
+      video.load();
+    };
   }, [isVideo, duration, url]);
 
   // Prévia toca só o trecho escolhido, em loop.
@@ -243,7 +281,7 @@ export default function MediaEditor({
     const video = videoRef.current;
     if (!video || !isVideo) return;
     const onTime = () => {
-      setPlayhead(video.currentTime);
+      paintPlayhead(video.currentTime);
       if (!trimDragRef.current && end > start && video.currentTime >= end) {
         try { video.currentTime = start; } catch { /* segue */ }
         playPreview();
@@ -251,7 +289,7 @@ export default function MediaEditor({
     };
     video.addEventListener("timeupdate", onTime);
     return () => video.removeEventListener("timeupdate", onTime);
-  }, [isVideo, start, end, playPreview, videoRef]);
+  }, [isVideo, start, end, playPreview, videoRef, paintPlayhead]);
 
   function seekPreview(seconds: number) {
     const video = videoRef.current;
@@ -270,8 +308,8 @@ export default function MediaEditor({
     if (video) {
       try { video.currentTime = seconds; } catch { /* deslize continua */ }
     }
-    setPlayhead(seconds);
-  }, [videoRef]);
+    paintPlayhead(seconds);
+  }, [videoRef, paintPlayhead]);
 
   const applyTrim = useCallback((nextStart: number, nextEnd: number, scrubTo: number) => {
     setStart(nextStart);
@@ -588,13 +626,12 @@ export default function MediaEditor({
                   style={{ left: `${(end / duration) * 100}%`, right: 0 }}
                   aria-hidden="true"
                 />
-                {playhead >= start && playhead <= end && (
-                  <span
-                    className="media-editor-filmstrip-playhead"
-                    style={{ left: `${(playhead / duration) * 100}%` }}
-                    aria-hidden="true"
-                  />
-                )}
+                <span
+                  ref={playheadRef}
+                  className="media-editor-filmstrip-playhead"
+                  style={{ left: `${(start / duration) * 100}%` }}
+                  aria-hidden="true"
+                />
                 <div
                   className="media-editor-filmstrip-window"
                   style={{

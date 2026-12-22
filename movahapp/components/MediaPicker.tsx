@@ -52,11 +52,13 @@ function formatTimer(seconds: number) {
 
 function pickVideoMimeType() {
   if (typeof MediaRecorder === "undefined") return "";
+  // MP4 (acelerado no aparelho) primeiro; no WebM, VP8 antes do VP9:
+  // VP9 em tempo real pesava e travava a gravação do story no Android.
   const candidates = [
     "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
     "video/mp4",
-    "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
+    "video/webm;codecs=vp9,opus",
     "video/webm",
   ];
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
@@ -91,6 +93,7 @@ export function CameraCapture({
   const [slowStart, setSlowStart] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [review, setReview] = useState<{ file: File; url: string } | null>(null);
   const [flashOn, setFlashOn] = useState(false);
@@ -107,6 +110,10 @@ export function CameraCapture({
   const facingRef = useRef(facingMode);
   facingRef.current = facingMode;
   const mirrorCleanupRef = useRef<(() => void) | null>(null);
+  const audioWarmRef = useRef<Promise<void> | null>(null);
+  const ringValueRef = useRef<SVGCircleElement | null>(null);
+  const timerTextRef = useRef<HTMLSpanElement | null>(null);
+  const recordStartedAtRef = useRef(0);
 
   // O pai trocou o tipo de criação (Publicação/Story/Movah Play):
   // acompanha o modo sem remontar a câmera nem pedir permissão de novo.
@@ -131,6 +138,28 @@ export function CameraCapture({
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+  }, []);
+
+  // Microfone preparado em segundo plano assim que a câmera abre em
+  // modo vídeo: tocar em gravar começa na hora, sem esperar o
+  // aparelho negociar o microfone (ou mostrar a permissão) no toque.
+  const ensureAudio = useCallback((stream: MediaStream): Promise<void> => {
+    if (stream.getAudioTracks().length > 0) return Promise.resolve();
+    if (audioWarmRef.current) return audioWarmRef.current;
+    audioWarmRef.current = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    }).then((audioStream) => {
+      if (streamRef.current === stream) {
+        audioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      } else {
+        audioStream.getTracks().forEach((track) => track.stop());
+      }
+    }).catch(() => {
+      // Sem microfone, grava sem som em vez de travar.
+    }).finally(() => {
+      audioWarmRef.current = null;
+    });
+    return audioWarmRef.current;
   }, []);
 
   const startCamera = useCallback(async (nextFacing: FacingMode, nextMode: CaptureMode) => {
@@ -182,13 +211,22 @@ export function CameraCapture({
         };
       }
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        // play() pode ficar pendurado em alguns aparelhos; a prévia
-        // aparece pelo autoplay de qualquer forma, sem travar a tela.
+        const preview = videoRef.current;
+        preview.srcObject = stream;
+        // Não espera o play() (pode ficar pendurado): libera os
+        // controles assim que o primeiro frame chega, ou rapidinho
+        // pelo relógio — a prévia aparece pelo autoplay de qualquer forma.
+        void preview.play().catch(() => undefined);
         await Promise.race([
-          videoRef.current.play().catch(() => undefined),
-          new Promise((resolve) => window.setTimeout(resolve, 3000)),
+          new Promise<void>((resolve) => {
+            if (preview.readyState >= 2) { resolve(); return; }
+            preview.addEventListener("loadeddata", () => resolve(), { once: true });
+          }),
+          new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
+      }
+      if (nextMode === "video" && token === startTokenRef.current) {
+        void ensureAudio(stream);
       }
     } catch (err) {
       if (token !== startTokenRef.current) return;
@@ -203,7 +241,7 @@ export function CameraCapture({
     } finally {
       if (token === startTokenRef.current) setStarting(false);
     }
-  }, [stopTracks]);
+  }, [stopTracks, ensureAudio]);
 
   useEffect(() => {
     const unlockScroll = lockScroll();
@@ -242,16 +280,9 @@ export function CameraCapture({
     setMode(nextMode);
     const stream = streamRef.current;
     if (!stream || review) return;
-    if (nextMode === "video" && stream.getAudioTracks().length === 0) {
-      // Só acrescenta o microfone ao fluxo que já está aberto.
-      try {
-        const audioStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
-        });
-        audioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
-      } catch {
-        // Sem microfone, grava sem som (mesmo caminho da abertura).
-      }
+    if (nextMode === "video") {
+      // Microfone em segundo plano, sem travar a troca de modo.
+      void ensureAudio(stream);
     }
   }
 
@@ -342,7 +373,12 @@ export function CameraCapture({
   function stopRecording(discard = false) {
     discardRef.current = discard;
     clearTimer();
-    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    if (recorderRef.current?.state === "recording") {
+      // Resposta imediata ao toque: a prévia vem logo em seguida.
+      setRecording(false);
+      if (!discard) setFinishing(true);
+      recorderRef.current.stop();
+    }
   }
 
   async function startRecording() {
@@ -351,18 +387,9 @@ export function CameraCapture({
       setError("A câmera ainda não abriu. Aguarde ou use a câmera do aparelho abaixo.");
       return;
     }
-    // Microfone só agora, no início da gravação (não na abertura da
-    // câmera). Se negarem, grava sem som em vez de travar.
-    if (stream.getAudioTracks().length === 0) {
-      try {
-        const audioStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
-        });
-        audioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
-      } catch {
-        // Sem microfone, grava sem som.
-      }
-    }
+    // Microfone já veio preparado da abertura; aqui só aguarda se
+    // ainda estiver a caminho. Se negarem, grava sem som.
+    await ensureAudio(stream);
     if (typeof MediaRecorder === "undefined") {
       setError("Não foi possível gravar vídeo aqui. Use o botão “Câmera do aparelho” abaixo.");
       return;
@@ -377,34 +404,56 @@ export function CameraCapture({
         const canvas = document.createElement("canvas");
         canvas.width = source.videoWidth || 720;
         canvas.height = source.videoHeight || 1280;
-        const context = canvas.getContext("2d");
+        const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
         if (context && typeof canvas.captureStream === "function") {
+          // Desenha só quando chega frame novo da câmera (~30/s), não
+          // a cada repintura da tela (~60/s): metade do trabalho na
+          // frontal, sem engasgar a gravação em aparelho fraco.
           let raf = 0;
+          let frameHandle = 0;
+          let lastDraw = 0;
+          const sourceWithFrames = source as HTMLVideoElement & {
+            requestVideoFrameCallback?: (callback: () => void) => number;
+            cancelVideoFrameCallback?: (handle: number) => void;
+          };
           const draw = () => {
             context.save();
             context.translate(canvas.width, 0);
             context.scale(-1, 1);
             context.drawImage(source, 0, 0, canvas.width, canvas.height);
             context.restore();
-            raf = requestAnimationFrame(draw);
+          };
+          const loop = () => {
+            if (sourceWithFrames.requestVideoFrameCallback) {
+              frameHandle = sourceWithFrames.requestVideoFrameCallback(() => { draw(); loop(); });
+            } else {
+              raf = requestAnimationFrame((now) => {
+                if (now - lastDraw >= 33) { lastDraw = now; draw(); }
+                loop();
+              });
+            }
           };
           draw();
+          loop();
           const canvasStream = canvas.captureStream(30);
           stream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
           recordStream = canvasStream;
           mirrorCleanupRef.current = () => {
             cancelAnimationFrame(raf);
+            sourceWithFrames.cancelVideoFrameCallback?.(frameHandle);
             canvasStream.getVideoTracks().forEach((track) => track.stop());
           };
         }
       }
-      // ~2,5 Mbps de vídeo + 96 kbps de áudio; se o navegador recusar as
-      // opções, cai pra gravação padrão dele em vez de travar.
+      // ~1,8 Mbps de vídeo + 96 kbps de áudio em 720p: qualidade boa
+      // e o arquivo já nasce no tamanho que publica, sem precisar
+      // re-codificar depois (era esperar o vídeo inteiro de novo).
+      // Se o navegador recusar as opções, cai pra gravação padrão.
       let recorder: MediaRecorder;
       try {
         recorder = new MediaRecorder(recordStream, {
           ...(mimeType ? { mimeType } : {}),
-          videoBitsPerSecond: 2_500_000,
+          videoBitsPerSecond: 1_800_000,
           audioBitsPerSecond: 96_000,
         });
       } catch {
@@ -424,6 +473,7 @@ export function CameraCapture({
         mirrorCleanupRef.current?.();
         mirrorCleanupRef.current = null;
         setRecording(false);
+        setFinishing(false);
         setError("A gravação foi interrompida. Tente novamente ou use a câmera do aparelho.");
       };
       recorder.onstop = () => {
@@ -431,6 +481,7 @@ export function CameraCapture({
         mirrorCleanupRef.current?.();
         mirrorCleanupRef.current = null;
         setRecording(false);
+        setFinishing(false);
         stopTracks();
         if (discardRef.current) {
           chunksRef.current = [];
@@ -449,16 +500,31 @@ export function CameraCapture({
         setReview({ file, url: URL.createObjectURL(file) });
       };
       recorderRef.current = recorder;
-      recorder.start(250);
+      // Pedaços de 1s: menos interrupções durante a gravação.
+      recorder.start(1000);
       setSeconds(0);
+      setFinishing(false);
       setRecording(true);
+      recordStartedAtRef.current = performance.now();
+      // Cronômetro e anel atualizam direto na tela, sem redesenhar a
+      // câmera inteira várias vezes por segundo enquanto grava.
       timerRef.current = window.setInterval(() => {
-        setSeconds((current) => {
-          const next = current + 0.25;
-          if (next >= maxVideoSeconds) stopRecording(false);
-          return Math.min(next, maxVideoSeconds);
-        });
-      }, 250);
+        const elapsed = (performance.now() - recordStartedAtRef.current) / 1000;
+        const clamped = Math.min(elapsed, maxVideoSeconds);
+        if (timerTextRef.current) {
+          timerTextRef.current.textContent = formatTimer(Math.floor(clamped));
+        }
+        if (ringValueRef.current) {
+          const ringLength = 2 * Math.PI * 34;
+          ringValueRef.current.style.strokeDashoffset = String(
+            ringLength * (1 - clamped / Math.max(1, maxVideoSeconds)),
+          );
+        }
+        setSeconds((current) => (
+          Math.floor(clamped) !== Math.floor(current) ? clamped : current
+        ));
+        if (elapsed >= maxVideoSeconds) stopRecording(false);
+      }, 200);
     } catch {
       setError("Não foi possível iniciar a gravação agora. Use a câmera do aparelho abaixo.");
     }
@@ -510,6 +576,7 @@ export function CameraCapture({
                 playsInline
               />
               {starting && !error && <div className="camera-overlay-message">Abrindo a câmera…</div>}
+              {finishing && !error && <div className="camera-overlay-message">Preparando seu vídeo…</div>}
             </>
           )}
           <div className="camera-shade top" aria-hidden="true" />
@@ -522,7 +589,7 @@ export function CameraCapture({
           </button>
           {recording ? (
             <div className="camera-recording" aria-live="polite">
-              <span /> {formatTimer(Math.floor(seconds))}
+              <span /> <span ref={timerTextRef}>{formatTimer(Math.floor(seconds))}</span>
             </div>
           ) : (
             <span className="camera-head-title">{review ? "Confira" : mode === "photo" ? "Foto" : "Vídeo"}</span>
@@ -607,6 +674,7 @@ export function CameraCapture({
                     <svg className="camera-progress-ring" viewBox="0 0 76 76" aria-hidden="true">
                       <circle cx="38" cy="38" r="34" className="track" />
                       <circle
+                        ref={ringValueRef}
                         cx="38" cy="38" r="34" className="value"
                         strokeDasharray={ring}
                         strokeDashoffset={ring * (1 - progress)}

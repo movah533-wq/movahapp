@@ -300,3 +300,21 @@ button .ui-icon, .icon-action .ui-icon, .nav-icon, .admin-nav-icon {
   .create-youtube-panel { animation: none; }
   .create-youtube-open { transition: none; }
 }
+
+/* Ícone rápido do toque no Movah Play: aparece e some em ~0,5s. */
+.reel-flash {
+  position: absolute; top: 50%; left: 50%; z-index: 3;
+  width: 78px; height: 78px; display: grid; place-items: center;
+  border-radius: 50%; background: rgba(5,3,8,.48); color: #fff;
+  pointer-events: none;
+  animation: reel-flash-out .55s ease-out forwards;
+}
+.reel-flash svg { width: 34px; height: 34px; }
+@keyframes reel-flash-out {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(.8); }
+  25% { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%,-50%) scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reel-flash { animation-duration: .2s; }
+}

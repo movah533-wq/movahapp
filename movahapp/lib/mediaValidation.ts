@@ -43,6 +43,8 @@ export interface MediaValidationResult {
   errors: string[];
   /** Avisos do que vai acontecer (corte/compressão), sem barrar. */
   notices: string[];
+  /** Duração já lida na validação, pra ninguém reler o vídeo depois. */
+  durations: Map<File, number | null>;
 }
 
 const PHOTO_TYPES = new Map<string, string>([
@@ -160,9 +162,13 @@ function probeVideo(file: File): Promise<VideoProbe> {
       };
       video.ondurationchange = reveal;
       video.ontimeupdate = reveal;
-      // Se a duração não se revelar logo, o vídeo abriu (tem frame):
-      // aceita sem duração em vez de travar a escolha por segundos.
-      window.setTimeout(() => finish(null), 2500);
+      // Se a duração oficial não se revelar logo, a posição depois
+      // de pular pro fim já entrega a duração aproximada — aceita
+      // rápido em vez de travar a escolha por segundos.
+      window.setTimeout(() => {
+        const position = video.currentTime;
+        finish(Number.isFinite(position) && position > 0 ? position : null);
+      }, 1200);
       try {
         video.currentTime = Number.MAX_SAFE_INTEGER;
       } catch {
@@ -198,6 +204,7 @@ export async function validateMediaFiles(
   const valid: File[] = [];
   const errors: string[] = [];
   const notices: string[] = [];
+  const durations = new Map<File, number | null>();
 
   for (const incomingFile of incoming) {
     // HEIC/HEIF do iPhone entra: no iPhone ele abre e a preparação
@@ -259,6 +266,7 @@ export async function validateMediaFiles(
     }
     if (isVideo && maxVideoSeconds) {
       const probe = await probeVideo(file);
+      durations.set(file, probe.duration);
       if (!probe.playable) {
         errors.push(
           `Não consegui abrir “${file.name}” neste aparelho — pode ser o formato do vídeo. `
@@ -292,5 +300,5 @@ export async function validateMediaFiles(
           + "você já atingiu o limite de arquivos aqui.",
     );
   }
-  return { valid, errors, notices };
+  return { valid, errors, notices, durations };
 }

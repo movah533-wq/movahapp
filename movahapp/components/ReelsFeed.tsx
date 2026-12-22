@@ -533,6 +533,7 @@ export default function ReelsFeed({ posts: pagePosts, me, loading, error, onOpen
             active={index === activeIndex}
             preloadNext={index === activeIndex + scrollDirection}
             muted={effectiveMuted}
+            soundBlocked={soundBlocked && !muted}
             manualPaused={manualPaused}
             itemRef={(node) => { itemRefs.current[index] = node; }}
             videoRef={(node) => { videoRefs.current[index] = node; }}
@@ -585,6 +586,8 @@ interface ReelItemProps {
   /** Próximo vídeo: já nasce preparado (pausado), pra tocar na hora. */
   preloadNext: boolean;
   muted: boolean;
+  /** Som barrado pelo navegador: primeiro toque só liga o som. */
+  soundBlocked: boolean;
   manualPaused: boolean;
   itemRef: (node: HTMLElement | null) => void;
   videoRef: (node: HTMLVideoElement | null) => void;
@@ -611,6 +614,7 @@ function ReelItem({
   active,
   preloadNext,
   muted,
+  soundBlocked,
   manualPaused,
   itemRef,
   videoRef,
@@ -673,7 +677,19 @@ function ReelItem({
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const videoRenewedRef = useRef(false);
   const [progress, setProgress] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
+  // Ícone rápido do toque (play/pausa): aparece e some em ~0,5s,
+  // sem ficar preso na tela esperando o player confirmar.
+  const [tapFlash, setTapFlash] = useState<{ icon: "play" | "pause"; key: number } | null>(null);
+  const flashTimerRef = useRef(0);
+  useEffect(() => () => window.clearTimeout(flashTimerRef.current), []);
+  function handleTogglePlayback() {
+    if (active && !soundBlocked) {
+      setTapFlash({ icon: manualPaused ? "play" : "pause", key: Date.now() });
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setTapFlash(null), 550);
+    }
+    onTogglePlayback();
+  }
   const media = post.media?.find((item) => item.media_type === "video") ?? post.media?.[0];
   useEffect(() => {
     videoRenewedRef.current = false;
@@ -861,10 +877,10 @@ function ReelItem({
           preload={preloadNext}
           muted={muted}
           paused={manualPaused}
-          onTogglePlayback={onTogglePlayback}
+          onTogglePlayback={handleTogglePlayback}
           onSoundBlocked={onSoundBlocked}
           onProgress={(value) => setProgress((current) => (Math.abs(current - value) < 1 ? current : value))}
-          onPlayingChange={setIsPlaying}
+          onPlayingChange={() => undefined}
           onError={() => setVideoError(true)}
         />
       ) : media?.media_type === "video" && videoSrc && !videoError && !active && !preloadNext ? (
@@ -895,7 +911,7 @@ function ReelItem({
           muted={muted}
           playsInline
           preload={active || preloadNext ? "auto" : "none"}
-          onClick={onTogglePlayback}
+          onClick={handleTogglePlayback}
           onCanPlay={(event) => {
             if (active && !manualPaused && !document.hidden) {
               const video = event.currentTarget;
@@ -904,8 +920,6 @@ function ReelItem({
               void video.play().catch(() => { if (!muted) onSoundBlocked(); });
             }
           }}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
           onError={() => {
             if (!videoRenewedRef.current && media) {
               videoRenewedRef.current = true;
@@ -935,8 +949,14 @@ function ReelItem({
 
       <div className="reel-gradient" aria-hidden="true" />
 
-      {active && (videoSrc || post.youtube_video_id) && !videoError && (!isPlaying || manualPaused) && (
-        <button type="button" className="reel-play" onClick={onTogglePlayback} aria-label="Reproduzir vídeo">
+      {active && tapFlash && (
+        <div key={tapFlash.key} className="reel-flash" aria-hidden="true">
+          <Icon name={tapFlash.icon} />
+        </div>
+      )}
+
+      {active && (videoSrc || post.youtube_video_id) && !videoError && manualPaused && !tapFlash && (
+        <button type="button" className="reel-play" onClick={handleTogglePlayback} aria-label="Reproduzir vídeo">
           <Icon name="play" />
         </button>
       )}
@@ -1237,14 +1257,13 @@ function YouTubeReel({
     // aperto de mão) até o player confirmar que está tocando; se
     // pausar por fora sem a pessoa pedir, volta a tocar sozinho.
     // Pausa manual (paused) desliga a repetição na hora.
+    handshake();
     const retry = window.setInterval(() => {
       if (document.hidden || playingRef.current) return;
-      handshake();
-      disableCaptions();
-      sendCommand(muted ? "mute" : "unMute");
-      if (!muted) sendCommand("setVolume", [100]);
+      // Só o play, sem repetir aperto de mão/legenda/volume: comando
+      // demais fazia o player piscar ícone e demorar a começar.
       sendCommand("playVideo");
-    }, 700);
+    }, 400);
     // Som ligado é o padrão, mas o navegador pode barrar o autoplay
     // com som e deixar o player parado na miniatura. Se não tocar
     // em poucos segundos, avisa pra tocar mudo por enquanto — o
@@ -1252,7 +1271,7 @@ function YouTubeReel({
     const timer = !muted
       ? window.setTimeout(() => {
           if (!playingRef.current) onSoundBlockedRef.current();
-        }, 3000)
+        }, 1200)
       : 0;
     return () => {
       window.clearInterval(retry);
@@ -1342,7 +1361,7 @@ function YouTubeReel({
           nada de tela borrada esperando. Some no primeiro play. */}
       {!started && (
         /* eslint-disable-next-line @next/next/no-img-element */
-        <img className="reel-youtube-frame reel-youtube-thumb" src={youTubeVerticalThumbnailUrl(videoId)} alt="" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
+        <img className="reel-youtube-frame reel-youtube-thumb" src={youTubeVerticalThumbnailUrl(videoId)} alt="" fetchPriority="high" decoding="async" onError={(event) => { event.currentTarget.src = youTubeThumbnailUrl(videoId); }} />
       )}
       <button
         type="button"

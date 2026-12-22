@@ -282,8 +282,8 @@ function pickRecorderMimeType(): string {
   const candidates = [
     "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
     "video/mp4",
-    "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
+    "video/webm;codecs=vp9,opus",
     "video/webm",
   ];
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
@@ -291,7 +291,22 @@ function pickRecorderMimeType(): string {
 
 interface VideoMetadata { duration: number; width: number; height: number }
 
+// O mesmo arquivo passa pela preparação mais de uma vez (editor e
+// publicação). Guardar metadados e a leitura do codec evita reler o
+// arquivo e reabrir o vídeo a cada passagem — era espera repetida.
+const metadataCache = new WeakMap<File, Promise<VideoMetadata>>();
+const codecCache = new WeakMap<File, Promise<boolean>>();
+
 function loadVideoMetadata(file: File): Promise<VideoMetadata> {
+  const cached = metadataCache.get(file);
+  if (cached) return cached;
+  const promise = readVideoMetadata(file);
+  metadataCache.set(file, promise);
+  promise.catch(() => metadataCache.delete(file));
+  return promise;
+}
+
+function readVideoMetadata(file: File): Promise<VideoMetadata> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");
@@ -323,7 +338,16 @@ function loadVideoMetadata(file: File): Promise<VideoMetadata> {
       };
       video.ondurationchange = reveal;
       video.ontimeupdate = reveal;
-      window.setTimeout(() => { finish(); resolve(metadata); }, 2500);
+      // Depois de pular pro fim, a posição atual já entrega a duração
+      // aproximada mesmo sem o navegador revelar a oficial — sem
+      // esperar segundos nem tratar vídeo curto como se fosse longo.
+      window.setTimeout(() => {
+        finish();
+        const position = video.currentTime;
+        resolve(Number.isFinite(position) && position > 0
+          ? { ...metadata, duration: position }
+          : metadata);
+      }, 1200);
       try {
         video.currentTime = Number.MAX_SAFE_INTEGER;
       } catch {
@@ -449,7 +473,7 @@ async function reencodeVideo(
   const canvas = document.createElement("canvas");
   canvas.width = even(srcW * scale);
   canvas.height = even(srcH * scale);
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
   if (!context) throw new Error("canvas");
   if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
     throw new Error("unsupported");
@@ -613,7 +637,15 @@ async function reencodeVideo(
  * Procura a marca do codec no começo/fim do arquivo (moov pode estar
  * em qualquer um dos dois).
  */
-async function hasCodecThatNeedsConversion(file: File): Promise<boolean> {
+function hasCodecThatNeedsConversion(file: File): Promise<boolean> {
+  const cached = codecCache.get(file);
+  if (cached) return cached;
+  const promise = readCodecNeedsConversion(file);
+  codecCache.set(file, promise);
+  return promise;
+}
+
+async function readCodecNeedsConversion(file: File): Promise<boolean> {
   try {
     const head = new Uint8Array(await file.slice(0, 1024 * 1024).arrayBuffer());
     const tail = file.size > 1024 * 1024
@@ -692,11 +724,14 @@ async function optimizeVideo(file: File, options: OptimizeOptions): Promise<Opti
       note: "Vídeo longo demais pra otimizar no aparelho sem demorar; ele foi enviado no tamanho original.",
     };
   }
-  // Já está leve pro tempo que tem (bitrate baixo e até 720p): não mexe.
+  // Já está leve pro tempo que tem (até ~3,4 Mbps e 720p): não mexe.
+  // Re-codificar roda em tempo real — esperar o vídeo inteiro de novo
+  // pra economizar pouco no envio não vale a espera de quem gravou.
   const estimatedBytes = effectiveSeconds * ((VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) / 8) * 1.03;
+  const bytesPerSecond = effectiveSeconds > 0 ? file.size / effectiveSeconds : Number.POSITIVE_INFINITY;
   if (!needsConversion && !oversize && !needsTrim && !needsCrop
-    && estimatedBytes > file.size * 0.82
-    && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION) {
+    && Math.max(metadata.width, metadata.height) <= VIDEO_MAX_DIMENSION
+    && (estimatedBytes > file.size * 0.7 || bytesPerSecond <= 420_000)) {
     return base;
   }
   if (options.signal?.aborted) {

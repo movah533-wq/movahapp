@@ -3035,7 +3035,7 @@ function CreateView({
     setPicking(true);
     try {
       const remaining = append ? Math.max(0, maxFiles - files.length) : maxFiles;
-      const { valid, errors, notices } = await validateMediaFiles(incoming, {
+      const { valid, errors, notices, durations } = await validateMediaFiles(incoming, {
         allowPhoto: mode !== "reel",
         allowVideo: true,
         maxVideoSeconds,
@@ -3063,7 +3063,8 @@ function CreateView({
       let editorOpened = false;
       for (const [offset, file] of valid.entries()) {
         if (!file.type.startsWith("video/")) continue;
-        const duration = await probeVideoDuration(file);
+        // Duração que a validação já leu; reler era espera repetida.
+        const duration = durations.get(file) ?? await probeVideoDuration(file);
         if (duration && duration > maxVideoSeconds + 0.5) {
           setSelectedPreview(baseIndex + offset);
           setEditingIndex(baseIndex + offset);
