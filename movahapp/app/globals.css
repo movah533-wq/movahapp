@@ -168,8 +168,8 @@ pre { overflow: auto; background: rgba(0,0,0,.35); padding: 1rem; border-radius:
   .shell { display: block; width: min(100%, 820px); margin: 0 auto; padding: .75rem .75rem 6.2rem; }
   .sidebar { display: none; }
   .topbar { display: flex; justify-content: space-between; align-items: center; gap: .8rem; padding: .55rem .65rem; margin-bottom: .9rem; position: sticky; top: .55rem; z-index: 40; border: 1px solid rgba(216,180,254,.14); border-radius: 24px; background: rgba(10,4,20,.78); backdrop-filter: blur(16px); box-shadow: 0 18px 50px rgba(0,0,0,.32); }
-  .mobile-nav { position: fixed; left: 50%; transform: translateX(-50%); width: min(calc(100% - 1.2rem), 520px); bottom: max(.65rem, env(safe-area-inset-bottom)); z-index: 50; display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; padding: .42rem .55rem; border: 1px solid rgba(216,180,254,.18); border-radius: 999px; background: rgba(12,5,24,.86); backdrop-filter: blur(18px); box-shadow: 0 20px 55px rgba(0,0,0,.46); }
-  .mobile-nav button { position: relative; height: 48px; border: 0; background: transparent; color: rgba(201,184,221,.78); padding: 0; border-radius: 999px; display: grid; place-items: center; transition: color .18s ease, background .18s ease, transform .18s ease; }
+  .mobile-nav { position: fixed; left: 50%; transform: translateX(-50%); width: min(calc(100% - 1.2rem), 520px); bottom: max(.65rem, env(safe-area-inset-bottom)); z-index: 50; display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; padding: .42rem .55rem; border: 1px solid rgba(216,180,254,.18); border-radius: 18px; background: rgba(12,5,24,.86); backdrop-filter: blur(18px); box-shadow: 0 20px 55px rgba(0,0,0,.46); }
+  .mobile-nav button { position: relative; height: 48px; border: 0; background: transparent; color: rgba(201,184,221,.78); padding: 0; border-radius: 14px; display: grid; place-items: center; transition: color .18s ease, background .18s ease, transform .18s ease; }
   .mobile-nav button .nav-icon { width: 25px; height: 25px; }
   .mobile-nav button:hover { color: #fff; }
   .mobile-nav button.active { color: #fff; background: rgba(168,85,247,.16); }
@@ -2977,7 +2977,7 @@ input, textarea, select { min-width: 0; }
     min-height: var(--mobile-nav-h);
     display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
     padding: .32rem .45rem;
-    border: 1px solid rgba(216,180,254,.18); border-radius: 999px;
+    border: 1px solid rgba(216,180,254,.18); border-radius: 18px;
     background: rgba(12,5,24,.94); backdrop-filter: blur(18px);
     box-shadow: 0 16px 44px rgba(0,0,0,.5);
   }
@@ -3464,7 +3464,7 @@ html, body { overflow-y: auto; }
     width: min(calc(100% - 1.4rem), 520px);
     bottom: max(.7rem, var(--safe-bottom));
     padding: .45rem .6rem;
-    border-radius: 999px;
+    border-radius: 18px;
     background: rgba(12, 5, 24, .88);
     backdrop-filter: blur(22px);
     box-shadow: 0 22px 55px rgba(0, 0, 0, .55);
@@ -5826,8 +5826,10 @@ button.health-tool-card:active { transform: scale(.99); }
   padding-top: calc(1.2rem + env(safe-area-inset-top, 0px) + var(--top-breath, 0px));
   padding-bottom: calc(1.2rem + env(safe-area-inset-bottom, 0px));
 }
-/* Menu inferior com fundo sólido (nada transparente sobre o conteúdo). */
+/* Menu inferior flutuante, fundo sólido e cantos discretos (mais
+   quadradinho/minimalista, pedido do dono); o + do meio segue redondo. */
 .mobile-nav {
+  border-radius: 18px;
   background: #120722;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

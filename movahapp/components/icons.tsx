@@ -137,6 +137,9 @@ export function Icon({
         <path
           d="M6 17.6V6.8h2.7L11 10.1l2.3-3.3H16v10.8l-2.8-2.7v-4.1L11 13.3 8.8 10.8v4.1Z"
           fill={`url(#${grad})`}
+          stroke={`url(#${grad})`}
+          strokeWidth="0.9"
+          strokeLinejoin="round"
         />
         <circle cx="17.4" cy="17.4" r="4.7" fill={`url(#${grad})`} stroke="#050308" strokeWidth="1.4" />
         <path d="m16.1 15.3 3.4 2.1-3.4 2.1Z" fill="#ffffff" />
