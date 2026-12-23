@@ -304,6 +304,13 @@ export default function AudioExperience({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [applySound, sendCommand]);
 
+  // Barrinha aberta navegando: marca o corpo pra lista ganhar
+  // respiro embaixo e nada ficar escondido atrás dela.
+  useEffect(() => {
+    document.body.classList.toggle("audio-mini-open", Boolean(current) && !active);
+    return () => document.body.classList.remove("audio-mini-open");
+  }, [current, active]);
+
   const tabItems = useMemo(
     () => (items ?? []).filter((item) => item.kind === tab),
     [items, tab],
@@ -504,10 +511,10 @@ export default function AudioExperience({
             </span>
           </button>
           <button type="button" className="round-icon-btn" onClick={togglePlay} aria-label={playing ? "Pausar" : "Tocar"}>
-            <Icon name={playing ? "pause" : "play"} size={20} />
+            <Icon name={playing ? "pause" : "play"} size={18} />
           </button>
           <button type="button" className="round-icon-btn" onClick={() => step(1)} aria-label="Próximo">
-            <Icon name="skipNext" size={20} />
+            <Icon name="skipNext" size={18} />
           </button>
           <button
             type="button"
@@ -521,8 +528,11 @@ export default function AudioExperience({
               playingRef.current = false;
             }}
           >
-            <Icon name="close" size={18} />
+            <Icon name="close" size={16} />
           </button>
+          <span className="audio-mini-progress" aria-hidden="true">
+            <span style={{ width: `${progress.duration > 0 ? Math.min(100, (progress.current / progress.duration) * 100) : 0}%` }} />
+          </span>
         </div>
       )}
     </>

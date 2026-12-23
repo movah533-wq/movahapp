@@ -6956,21 +6956,34 @@ button.audio-item { cursor: pointer; }
 .audio-controls { display: flex; align-items: center; gap: .6rem; }
 .audio-play-btn { width: 54px; height: 54px; border-radius: 50%; padding: 0; flex: 0 0 auto; }
 .audio-volume { flex: 1; min-width: 70px; accent-color: #d946ef; padding: 0; border: 0; background: transparent; }
-.audio-docked { position: fixed; left: .7rem; bottom: calc(var(--mobile-nav-h, 58px) + var(--safe-bottom, 0px) + 30px); width: 118px; aspect-ratio: 16/9; z-index: 61; border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+/* Barrinha compacta ao navegar: uma linha fina acima do menu
+   inferior — miniatura visível do tocador oficial, nome numa
+   linha só e controles enxutos, sem tomar a tela. */
+.audio-docked { position: fixed; left: max(1.05rem, calc(50% - 352.8px)); bottom: calc(var(--mobile-nav-h, 68px) + var(--safe-bottom, 0px) + 26px); width: 72px; aspect-ratio: 16/9; z-index: 61; border-radius: 9px; overflow: hidden; background: #000; }
 .audio-docked .audio-player-frame { width: 100%; height: 100%; }
-.audio-mini { position: fixed; left: 50%; transform: translateX(-50%); width: min(calc(100% - 1.2rem), 720px); bottom: calc(var(--mobile-nav-h, 58px) + var(--safe-bottom, 0px) + 22px); z-index: 60; display: flex; align-items: center; gap: .55rem; padding: .5rem .6rem; background: rgba(16,7,30,.94); backdrop-filter: blur(16px); }
-.audio-mini-spacer { width: 118px; flex: 0 0 auto; }
-.audio-mini-main { flex: 1; min-width: 0; display: flex; text-align: left; background: transparent; border: 0; color: var(--text); padding: 0; }
+.audio-mini { position: fixed; left: 50%; transform: translateX(-50%); width: min(calc(100% - 1.2rem), 720px); height: 56px; bottom: calc(var(--mobile-nav-h, 68px) + var(--safe-bottom, 0px) + 18px); z-index: 60; display: flex; align-items: center; gap: .35rem; padding: .35rem .45rem; border-radius: 18px; overflow: hidden; background: rgba(16,7,30,.94); backdrop-filter: blur(16px); }
+.audio-mini-spacer { width: 72px; flex: 0 0 auto; }
+.audio-mini-main { flex: 1; min-width: 0; display: flex; text-align: left; background: transparent; border: 0; color: var(--text); padding: 0 .15rem; }
+.audio-mini .audio-item-text { gap: .05rem; }
+.audio-mini .audio-item-text strong { display: block; font-size: .92rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audio-mini .audio-item-text .muted { font-size: .78rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audio-mini .round-icon-btn { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+.audio-mini-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,.1); pointer-events: none; }
+.audio-mini-progress span { display: block; height: 100%; background: linear-gradient(90deg, #7c3aed, #d946ef, #f97316); transition: width .4s linear; }
+/* Com a barrinha aberta, o fim das listas ganha respiro pra ela
+   não cobrir conteúdo nem encostar no menu inferior. */
+body.audio-mini-open .shell { padding-bottom: 6rem; }
+@media (max-width: 1024px) {
+  body.audio-mini-open .shell { padding-bottom: calc(10.6rem + env(safe-area-inset-bottom)); }
+}
 .audio-admin { display: grid; gap: 1rem; }
 .audio-admin-actions { display: flex; gap: .45rem; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
-@media (min-width: 901px) {
-  .audio-docked { bottom: 1rem; }
+@media (min-width: 1025px) {
+  .audio-docked { bottom: 1.5rem; }
   .audio-mini { bottom: 1rem; }
 }
 @media (max-width: 560px) {
   .audio-item img { width: 88px; }
-  .audio-docked { width: 96px; }
-  .audio-mini-spacer { width: 96px; }
 }
 
 /* Presença de escuta: anel animado + equalizador no avatar. */
