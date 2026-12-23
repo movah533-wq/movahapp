@@ -17,6 +17,8 @@ export const THEME_PRESETS: ThemePreset[] = [
   { id: "vermelho", label: "Vermelho", base: "#dc2626" },
   { id: "laranja", label: "Laranja", base: "#ea580c" },
   { id: "grafite", label: "Grafite", base: "#475569" },
+  { id: "preto", label: "Preto", base: "#000000" },
+  { id: "branco", label: "Branco", base: "#ffffff" },
 ];
 
 export const THEME_STORAGE_KEY = "movah-theme-choice";
@@ -73,6 +75,61 @@ export function themeVars(base: string): Record<string, string> {
   };
 }
 
+// Preto e branco de verdade: paletas próprias, sem tingir de cor.
+// O degradê Movah continua nos botões e destaques. No branco o
+// texto é escuro e os cards são claros (contraste conferido:
+// texto sobre fundo acima de 15:1, muted acima de 7:1).
+const PRETO_VARS: Record<string, string> = {
+  "--bg": "#000000",
+  "--bg-2": "#0a0a0a",
+  "--card": "#111111",
+  "--card-2": "#1c1c1c",
+  "--text": "#ffffff",
+  "--muted": "#c9c9c9",
+  "--line": "rgba(255,255,255,.16)",
+  "--accent": "#a855f7",
+  "--accent-2": "#fb923c",
+  "--theme-deep": "#000000",
+  "--theme-nav-a": "#171717",
+  "--theme-nav-b": "#050505",
+  "--theme-topbar": "rgba(0,0,0,.92)",
+  "--theme-glow": "rgba(124,58,237,.16)",
+  "--theme-btn-a": "#7c3aed",
+  "--theme-btn-b": "#d946ef",
+  "--theme-btn-c": "#f97316",
+  "--theme-active": "rgba(168,85,247,.22)",
+  "--theme-select": "#141414",
+};
+
+const BRANCO_VARS: Record<string, string> = {
+  "--bg": "#ffffff",
+  "--bg-2": "#f4f4f6",
+  "--card": "#ffffff",
+  "--card-2": "#f2f2f5",
+  "--text": "#16121d",
+  "--muted": "#524c5e",
+  "--line": "rgba(22,18,29,.15)",
+  "--accent": "#7c3aed",
+  "--accent-2": "#ea580c",
+  "--theme-deep": "#ececf0",
+  "--theme-nav-a": "#ffffff",
+  "--theme-nav-b": "#f4f4f6",
+  "--theme-topbar": "rgba(255,255,255,.92)",
+  "--theme-glow": "rgba(124,58,237,.10)",
+  "--theme-btn-a": "#7c3aed",
+  "--theme-btn-b": "#d946ef",
+  "--theme-btn-c": "#f97316",
+  "--theme-active": "rgba(124,58,237,.14)",
+  "--theme-select": "#ffffff",
+};
+
+// Variáveis de um tema pronto (prévia nas Configurações).
+export function presetThemeVars(preset: ThemePreset): Record<string, string> {
+  if (preset.id === "preto") return PRETO_VARS;
+  if (preset.id === "branco") return BRANCO_VARS;
+  return themeVars(preset.base);
+}
+
 export function themeBaseColor(choice: string): string | null {
   if (!choice || choice === "movah") return null;
   if (choice.startsWith("custom:")) {
@@ -89,27 +146,39 @@ const VAR_NAMES = [
   "--theme-btn-c", "--theme-active", "--theme-select",
 ];
 
-// Aplica na hora e guarda neste aparelho. "movah" volta ao padrão.
-export function applyTheme(choice: string) {
+// Aplica na hora. Com persist (padrão), guarda neste aparelho e
+// avisa que é a cor da própria pessoa. Sem persist, é só visita:
+// o perfil de outra pessoa aparece na cor dela e nada fica salvo
+// neste aparelho — ao sair, a cor própria volta. "movah" é o padrão.
+export function applyTheme(choice: string, persist = true) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   const base = themeBaseColor(choice);
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, choice);
-  } catch { /* aparelho sem armazenamento: vale só nesta abertura */ }
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, choice);
+    } catch { /* aparelho sem armazenamento: vale só nesta abertura */ }
+    window.dispatchEvent(new CustomEvent("movah-own-theme", { detail: choice }));
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
   if (!base) {
     root.dataset.movahTheme = "movah";
     for (const name of VAR_NAMES) root.style.removeProperty(name);
-    try { window.localStorage.removeItem(THEME_VARS_KEY); } catch { /* idem */ }
+    if (persist) {
+      try { window.localStorage.removeItem(THEME_VARS_KEY); } catch { /* idem */ }
+    }
+    if (meta) meta.setAttribute("content", "#050308");
     return;
   }
-  const vars = themeVars(base);
+  const preset = THEME_PRESETS.find((item) => item.id === choice);
+  const vars = preset ? presetThemeVars(preset) : themeVars(base);
   root.dataset.movahTheme = choice.startsWith("custom:") ? "custom" : choice;
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
-  try {
-    window.localStorage.setItem(THEME_VARS_KEY, JSON.stringify(vars));
-  } catch { /* idem */ }
-  const meta = document.querySelector('meta[name="theme-color"]');
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_VARS_KEY, JSON.stringify(vars));
+    } catch { /* idem */ }
+  }
   if (meta) meta.setAttribute("content", vars["--bg"]);
 }
 

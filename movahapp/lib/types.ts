@@ -29,6 +29,8 @@ export interface Profile {
    * aparece na conversa, mas não abre perfil. */
   co_participant_only?: boolean;
   blocked_between?: boolean;
+  /** Cor escolhida pela pessoa: o perfil dela aparece nessa cor pra quem visita. */
+  theme?: string;
 }
 
 export interface PostMedia {

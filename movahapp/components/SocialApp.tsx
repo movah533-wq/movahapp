@@ -8,7 +8,7 @@ import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import AudioExperience from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import { OnlinePresenceProvider } from "@/components/OnlinePresence";
-import { THEME_PRESETS, applyTheme, storedThemeChoice, themeVars } from "@/lib/theme";
+import { THEME_PRESETS, applyTheme, presetThemeVars, storedThemeChoice } from "@/lib/theme";
 import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
@@ -32,7 +32,7 @@ import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/Media
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, ConfirmDialog, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
+import { Avatar, ConfirmDialog, ProfileOpenProvider, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
 import PreviewVideo from "@/components/PreviewVideo";
@@ -398,7 +398,18 @@ export default function SocialApp() {
     ? `${listeningNow.source}:${listeningNow.item_id ?? listeningNow.post_id ?? ""}`
     : "";
   // Cor do aplicativo: a deste aparelho entra na hora; a salva
-  // na conta manda (vale em outro aparelho também).
+  // na conta manda (vale em outro aparelho também). ownTheme é a
+  // minha cor: visitando o perfil de outra pessoa, a tela usa a
+  // cor dela e ao sair volta pra esta.
+  const [ownTheme, setOwnTheme] = useState("movah");
+  useEffect(() => {
+    const onOwnTheme = (event: Event) => {
+      const choice = (event as CustomEvent<string>).detail;
+      if (typeof choice === "string" && choice) setOwnTheme(choice);
+    };
+    window.addEventListener("movah-own-theme", onOwnTheme);
+    return () => window.removeEventListener("movah-own-theme", onOwnTheme);
+  }, []);
   useEffect(() => { applyTheme(storedThemeChoice()); }, []);
   useEffect(() => {
     if (!me) return;
@@ -558,6 +569,32 @@ export default function SocialApp() {
   const [stories, setStories] = useState<Story[]>([]);
   const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
+  // Perfil visitado aparece na cor que a dona dele escolheu;
+  // saindo dele, volta pra minha cor. Nada disso salva neste
+  // aparelho (applyTheme sem persist).
+  const profileThemeCacheRef = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!me) return;
+    if (view !== "profile" || !selectedProfileId || selectedProfileId === me.id) {
+      applyTheme(ownTheme, false);
+      return;
+    }
+    const cached = profileThemeCacheRef.current.get(selectedProfileId);
+    if (cached) applyTheme(cached, false);
+    let cancelled = false;
+    void getSupabase()
+      .from("profiles")
+      .select("theme")
+      .eq("id", selectedProfileId)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        const choice = typeof data?.theme === "string" && data.theme ? data.theme : "movah";
+        profileThemeCacheRef.current.set(selectedProfileId, choice);
+        applyTheme(choice, false);
+      }, () => undefined);
+    return () => { cancelled = true; };
+  }, [me, view, selectedProfileId, ownTheme]);
   const [reportTarget, setReportTarget] = useState<{ type: string; id: string } | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
@@ -1277,6 +1314,7 @@ export default function SocialApp() {
 
   function openProfile(profileId: string) {
     setMenuOpen(false);
+    setStoryAuthorId(null);
     if (historyReadyRef.current) pushHistory("profile", profileId);
     setProfileInitialTab("posts");
     setProfileViewKey((key) => key + 1);
@@ -1560,6 +1598,7 @@ export default function SocialApp() {
     <ConsentGate me={me}>
     <OnlinePresenceProvider meId={me.id}>
     <ListeningPresenceProvider meId={me.id} ownPresence={ownListeningPresence} onJoin={joinListening}>
+    <ProfileOpenProvider onOpenProfile={openProfile}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-head">
@@ -2120,6 +2159,7 @@ export default function SocialApp() {
         />
       )}
     </div>
+    </ProfileOpenProvider>
     </ListeningPresenceProvider>
     </OnlinePresenceProvider>
     </ConsentGate>
@@ -2154,7 +2194,7 @@ function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stor
           onClick={() => (ownStory ? onOpen(ownStory) : onCreate())}
           aria-label={ownStory ? "Ver seu story" : "Criar story"}
         >
-          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} /></span>
+          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} linkToProfile={false} /></span>
           <span className="small">Seu story</span>
           <ListeningPill profile={me} className="story-listening" />
         </button>
@@ -2163,7 +2203,7 @@ function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stor
       <StoryAdButton onOpenDestination={onOpenDestination} />
       {grouped.map((story) => (
         <button className="story" key={story.id} onClick={() => onOpen(story)}>
-          <span className={`story-ring ${story.viewed ? "viewed" : ""}`}><Avatar profile={story.author} /></span>
+          <span className={`story-ring ${story.viewed ? "viewed" : ""}`}><Avatar profile={story.author} linkToProfile={false} /></span>
           <span className="small">@{story.author?.username}</span>
           <ListeningPill profile={story.author} className="story-listening" />
         </button>
@@ -4140,7 +4180,7 @@ function ProfileView({
     <>
       <section className="card profile-head">
         <div className="profile-top">
-          <span className="profile-avatar-ring"><Avatar profile={profile} /></span>
+          <span className="profile-avatar-ring"><Avatar profile={profile} linkToProfile={false} /></span>
           <div className="stats">
             <span><strong>{counts.posts}</strong>publicações</span>
             <button
@@ -9809,10 +9849,13 @@ function SettingsView({
   async function chooseTheme(choice: string) {
     setSettings((current) => ({ ...current, theme: choice }));
     applyTheme(choice);
-    const { error } = await getSupabase()
-      .from("user_settings")
-      .upsert({ user_id: me.id, theme: choice });
-    if (error) onError("A cor mudou neste aparelho, mas não salvou na sua conta agora. Tente de novo daqui a pouco.");
+    const supabase = getSupabase();
+    const [{ error }, { error: profileError }] = await Promise.all([
+      supabase.from("user_settings").upsert({ user_id: me.id, theme: choice }),
+      // Cópia pública: meu perfil aparece nessa cor pra quem visita.
+      supabase.from("profiles").update({ theme: choice }).eq("id", me.id),
+    ]);
+    if (error || profileError) onError("A cor mudou neste aparelho, mas não salvou na sua conta agora. Tente de novo daqui a pouco.");
     else onNotice("Cor do aplicativo atualizada.");
   }
 
@@ -10177,7 +10220,7 @@ function SettingsView({
           </p>
           <div className="theme-swatches" role="radiogroup" aria-label="Cor do aplicativo">
             {THEME_PRESETS.map((preset) => {
-              const vars = themeVars(preset.base);
+              const vars = presetThemeVars(preset);
               const selected = settings.theme === preset.id;
               return (
                 <button

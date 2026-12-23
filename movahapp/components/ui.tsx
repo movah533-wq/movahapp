@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Profile } from "@/lib/types";
 import { Icon, IconButton } from "@/components/icons";
 import { useListeningPresence, useOpenListeningPresence } from "@/components/ListeningPresence";
@@ -302,7 +302,22 @@ export function VideoThumb({
   );
 }
 
-export function Avatar({ profile, size }: { profile?: Profile | null; size?: number }) {
+// Foto de pessoa abre o perfil dela em todo lugar (stories,
+// feed, mensagens, comentários...). Quem monta a tela principal
+// entrega o abridor aqui; sem ele (Admin, onboarding), a foto é
+// só foto. O selo de música continua com o toque dele, e onde o
+// toque é do story a tela pede linkToProfile={false}.
+const ProfileOpenContext = createContext<((profileId: string) => void) | null>(null);
+
+export function ProfileOpenProvider({ onOpenProfile, children }: { onOpenProfile: (profileId: string) => void; children: ReactNode }) {
+  return <ProfileOpenContext.Provider value={onOpenProfile}>{children}</ProfileOpenContext.Provider>;
+}
+
+export function Avatar({ profile, size, linkToProfile = true }: { profile?: Profile | null; size?: number; linkToProfile?: boolean }) {
+  const openProfile = useContext(ProfileOpenContext);
+  const canOpenProfile = Boolean(
+    linkToProfile && openProfile && profile?.id && !profile.co_participant_only,
+  );
   const initials = (profile?.display_name || profile?.username || "M")
     .split(/\s+/)
     .slice(0, 2)
@@ -318,7 +333,27 @@ export function Avatar({ profile, size }: { profile?: Profile | null; size?: num
   // de ouvindo música sem um cobrir o outro.
   const onlineNow = useOnlinePresence(profile?.id);
   return (
-    <span className={`avatar-wrap${presence ? " listening" : ""}${onlineNow ? " online" : ""}`}>
+    <span
+      className={`avatar-wrap${presence ? " listening" : ""}${onlineNow ? " online" : ""}${canOpenProfile ? " avatar-link" : ""}`}
+      {...(canOpenProfile ? {
+        role: "button" as const,
+        tabIndex: 0,
+        "aria-label": `Abrir perfil de @${profile?.username ?? "usuario"}`,
+        title: `Ver perfil de @${profile?.username ?? "usuario"}`,
+        onClick: (event: ReactMouseEvent) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (profile?.id) openProfile?.(profile.id);
+        },
+        onKeyDown: (event: ReactKeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (profile?.id) openProfile?.(profile.id);
+          }
+        },
+      } : {})}
+    >
       <span className="avatar" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
         {profile?.avatar_url ? (
           <SignedImage

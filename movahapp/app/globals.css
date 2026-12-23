@@ -7465,3 +7465,122 @@ html[data-movah-theme]:not([data-movah-theme="movah"]) .nav-section-title {
 .theme-custom-row input[type="color"] {
   width: 56px; height: 44px; padding: 2px; border-radius: 12px; cursor: pointer;
 }
+
+/* Foto de pessoa abre o perfil dela (selo de música mantém o
+   toque dele; bolinha de online não captura toque). */
+.avatar-wrap.avatar-link { cursor: pointer; }
+.avatar-wrap.avatar-link:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.avatar-wrap .online-dot { pointer-events: none; }
+.theme-swatch-preview { border-color: var(--line); }
+.theme-swatch-preview::after { background: var(--muted); opacity: .35; }
+.theme-swatch-dot { border-color: rgba(128,128,128,.55); }
+
+/* Tema Branco: fundo e cards claros, texto escuro legível.
+   Mídia em tela cheia (story, Movah Play, câmera) continua
+   escura por cima do vídeo, como nas outras redes. */
+html[data-movah-theme="branco"] { color-scheme: light; }
+html[data-movah-theme="branco"] .card,
+html[data-movah-theme="branco"] .post,
+html[data-movah-theme="branco"] .panel { box-shadow: 0 10px 34px rgba(22,18,29,.08); }
+html[data-movah-theme="branco"] input,
+html[data-movah-theme="branco"] textarea,
+html[data-movah-theme="branco"] select { background: #ffffff; }
+html[data-movah-theme="branco"] select option,
+html[data-movah-theme="branco"] select optgroup { background-color: #ffffff; color: var(--text); }
+html[data-movah-theme="branco"] select option:checked { background-color: #7c3aed; color: #ffffff; }
+html[data-movah-theme="branco"] select option:disabled { color: var(--muted); }
+html[data-movah-theme="branco"] .btn.secondary,
+html[data-movah-theme="branco"] .icon-btn,
+html[data-movah-theme="branco"] .round-icon-btn,
+html[data-movah-theme="branco"] .tabs button,
+html[data-movah-theme="branco"] .drawer-profile,
+html[data-movah-theme="branco"] .theme-swatch { background: rgba(22,18,29,.05); }
+html[data-movah-theme="branco"] .btn.danger { background: rgba(220,38,38,.08); color: #b91c1c; border-color: rgba(220,38,38,.35); }
+html[data-movah-theme="branco"] .icon-btn.active,
+html[data-movah-theme="branco"] .round-icon-btn:hover { background: rgba(124,58,237,.12); color: #6d28d9; }
+html[data-movah-theme="branco"] .error { color: #b91c1c; background: rgba(220,38,38,.08); border-color: rgba(220,38,38,.3); }
+html[data-movah-theme="branco"] .success { color: #5b21b6; background: rgba(124,58,237,.08); border-color: rgba(124,58,237,.3); }
+html[data-movah-theme="branco"] .notice { color: #92400e; background: rgba(217,119,6,.1); border-color: rgba(217,119,6,.35); }
+html[data-movah-theme="branco"] .badge.green { color: #5b21b6; }
+html[data-movah-theme="branco"] .nav button:hover { background: rgba(22,18,29,.05); }
+html[data-movah-theme="branco"] .nav button.active,
+html[data-movah-theme="branco"] .mobile-nav button.active { color: var(--text); }
+html[data-movah-theme="branco"] .mobile-nav button { color: #6b6577; }
+html[data-movah-theme="branco"] .mobile-nav button:hover { color: var(--text); }
+html[data-movah-theme="branco"] .mobile-nav button.create { color: #ffffff; border-color: #ffffff; }
+html[data-movah-theme="branco"] .mobile-nav { box-shadow: 0 16px 44px rgba(22,18,29,.16); }
+html[data-movah-theme="branco"] .topbar { box-shadow: 0 12px 34px rgba(22,18,29,.1); }
+html[data-movah-theme="branco"] .story-ring.viewed { background: rgba(22,18,29,.2); }
+html[data-movah-theme="branco"] .story .avatar { border-color: #ffffff; }
+html[data-movah-theme="branco"] .avatar { color: #5b21b6; }
+html[data-movah-theme="branco"] .price { color: var(--text); }
+html[data-movah-theme="branco"] .tabs.icon-tabs button.active { color: #7c3aed; background: rgba(124,58,237,.1); }
+html[data-movah-theme="branco"] .icon-action.active,
+html[data-movah-theme="branco"] .icon-action.active .icon-action-count,
+html[data-movah-theme="branco"] .comment-send,
+html[data-movah-theme="branco"] .action-menu-selected,
+html[data-movah-theme="branco"] .draft-preview,
+html[data-movah-theme="branco"] .conversation-title-row time.unread-time { color: #a21caf; }
+html[data-movah-theme="branco"] .empty,
+html[data-movah-theme="branco"] .action-menu-sheet,
+html[data-movah-theme="branco"] .follow-row,
+html[data-movah-theme="branco"] .follow-screen-note,
+html[data-movah-theme="branco"] .explore-person-card,
+html[data-movah-theme="branco"] .explore-official-card,
+html[data-movah-theme="branco"] .store-card,
+html[data-movah-theme="branco"] .accordion,
+html[data-movah-theme="branco"] .legal-body .accordion,
+html[data-movah-theme="branco"] .audience-fields,
+html[data-movah-theme="branco"] .reel-edit-caption,
+html[data-movah-theme="branco"] .shared-post-banner,
+html[data-movah-theme="branco"] .profile-state-note,
+html[data-movah-theme="branco"] .listening-sheet,
+html[data-movah-theme="branco"] .install-guide,
+html[data-movah-theme="branco"] .install-step,
+html[data-movah-theme="branco"] .install-benefit-card,
+html[data-movah-theme="branco"] .landing-showcase-card,
+html[data-movah-theme="branco"] .auth-download { background: #ffffff; border-color: var(--line); }
+html[data-movah-theme="branco"] .accordion-head:hover { background: var(--bg-2); }
+html[data-movah-theme="branco"] .store-chip { background: #ffffff; }
+html[data-movah-theme="branco"] .store-chip.active { color: #ffffff; }
+html[data-movah-theme="branco"] .store-variant.active { background: rgba(236,0,140,.07); }
+html[data-movah-theme="branco"] .store-stepper button { background: var(--bg-2); }
+html[data-movah-theme="branco"] .chat-head,
+html[data-movah-theme="branco"] .chat-form { background: #ffffff; }
+html[data-movah-theme="branco"] .messages-layout.chat-open .chat::before { background: #ffffff; }
+html[data-movah-theme="branco"] .bubble { background: rgba(22,18,29,.06); }
+html[data-movah-theme="branco"] .bubble.mine { background: rgba(124,58,237,.14); }
+html[data-movah-theme="branco"] .bubble-menu-popover,
+html[data-movah-theme="branco"] .message-action { background: #ffffff; color: var(--text); border-color: var(--line); }
+html[data-movah-theme="branco"] .message-action:hover { background: var(--bg-2); }
+html[data-movah-theme="branco"] .chat-day span,
+html[data-movah-theme="branco"] .chat-reply-bar { background: var(--bg-2); }
+html[data-movah-theme="branco"] .conversation-item:hover { background: rgba(22,18,29,.04); }
+html[data-movah-theme="branco"] .evo-panel { background: linear-gradient(180deg, var(--card-2), var(--card)); }
+html[data-movah-theme="branco"] .evo-scale-tabs,
+html[data-movah-theme="branco"] .evo-empty,
+html[data-movah-theme="branco"] .evo-period-chips button,
+html[data-movah-theme="branco"] .evo-visibility button { background: #ffffff; }
+html[data-movah-theme="branco"] .evo-visibility button.active { color: var(--text); background: rgba(168,85,247,.14); }
+html[data-movah-theme="branco"] .evo-thumb { background: var(--bg-2); border-color: var(--line); }
+html[data-movah-theme="branco"] .evo-detail-placeholder { background: var(--bg-2); }
+html[data-movah-theme="branco"] .audio-mini { background: rgba(255,255,255,.96); border: 1px solid var(--line); box-shadow: 0 16px 44px rgba(22,18,29,.16); }
+html[data-movah-theme="branco"] .pwa-banner { background: #ffffff; color: var(--text); border-color: var(--line); }
+html[data-movah-theme="branco"] .install-message,
+html[data-movah-theme="branco"] .install-float-steps { color: var(--text) !important; }
+html[data-movah-theme="branco"] .install-features svg,
+html[data-movah-theme="branco"] .landing-showcase-copy strong svg { color: #7c3aed; }
+html[data-movah-theme="branco"] .health-back,
+html[data-movah-theme="branco"] .health-details summary,
+html[data-movah-theme="branco"] .health-tool-text .health-tool-status { color: #7c3aed; }
+html[data-movah-theme="branco"] .media-picker-action svg,
+html[data-movah-theme="branco"] .media-picker-action-icon svg { color: #7c3aed; }
+html[data-movah-theme="branco"] .admin-shell { background: var(--bg-2); }
+html[data-movah-theme="branco"] .admin-sidebar,
+html[data-movah-theme="branco"] .admin-topbar,
+html[data-movah-theme="branco"] .admin-search-results,
+html[data-movah-theme="branco"] .admin-drawer,
+html[data-movah-theme="branco"] .admin-drawer-head,
+html[data-movah-theme="branco"] .admin-kanban-column > header,
+html[data-movah-theme="branco"] .admin-users-panel .admin-table th,
+html[data-movah-theme="branco"] .admin-nav { background: #ffffff; }
