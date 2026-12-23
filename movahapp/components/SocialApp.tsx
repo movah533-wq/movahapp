@@ -2070,12 +2070,7 @@ export default function SocialApp() {
           playRequest={audioPlayRequest}
           playlistRequest={playlistPlayRequest}
           onOpenProfile={openProfile}
-          onOpenMyPlaylists={() => {
-            setSelectedProfileId(me.id);
-            setProfileInitialTab("playlists");
-            setProfileViewKey((key) => key + 1);
-            void changeView("profile");
-          }}
+          onNotice={showNotice}
           onPlayingChange={(item) => setListeningNow(item ? {
             source: item.kind,
             item_id: item.catalog_id === undefined ? item.id : item.catalog_id,
@@ -4295,6 +4290,7 @@ function ProfileView({
           isMine={isMine}
           ownerName={profile.display_name}
           onPlayPlaylist={onPlayPlaylist}
+          onOpenRadio={() => onNavigate("radio")}
           onNotice={onNotice}
           onError={onError}
         />

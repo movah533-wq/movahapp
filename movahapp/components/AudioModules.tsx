@@ -78,7 +78,7 @@ export default function AudioExperience({
   onPlayingChange,
   playRequest,
   playlistRequest,
-  onOpenMyPlaylists,
+  onNotice,
   onOpenProfile,
 }: {
   /** Dono da sessão salva do tocador (atualizar a página retoma). */
@@ -96,8 +96,8 @@ export default function AudioExperience({
   playRequest?: { item: AudioCatalogItem; nonce: number } | null;
   /** Tocar uma playlist inteira a partir desta faixa (nonce muda a cada pedido). */
   playlistRequest?: { items: AudioCatalogItem[]; startIndex: number; nonce: number } | null;
-  /** Atalho pra área de playlists no próprio perfil. */
-  onOpenMyPlaylists?: () => void;
+  /** Avisos de sucesso ao criar/editar playlist na Rádio. */
+  onNotice?: (message: string) => void;
   /** Abrir o perfil de quem você segue, a partir das playlists dela. */
   onOpenProfile?: (profileId: string) => void;
 }) {
@@ -582,15 +582,23 @@ export default function AudioExperience({
               : "Música pra treinar, por clima. Conteúdo externo do YouTube, com crédito do canal."}
           </p>
 
-          {tab === "radio" && onOpenMyPlaylists && (
-            <button type="button" className="audio-item card playlist-shortcut" onClick={onOpenMyPlaylists}>
-              <span className="audio-item-play" aria-hidden="true"><Icon name="list" size={20} /></span>
-              <span className="audio-item-text">
-                <strong>Suas playlists</strong>
-                <span className="muted">Crie com título, junte suas músicas e deixe no seu perfil pra quem visitar ouvir.</span>
-              </span>
-              <Icon name="chevronRight" size={20} />
-            </button>
+          {tab === "radio" && (
+            <section className="my-playlists" aria-label="Suas playlists">
+              <h3 className="followed-playlists-title"><Icon name="list" size={19} /> Suas playlists</h3>
+              <ProfilePlaylists
+                meId={meId}
+                profileId={meId}
+                isMine
+                manage
+                ownerName="você"
+                onPlayPlaylist={(items, startIndex) => {
+                  const start = items[startIndex] ?? items[0];
+                  if (start) playItem(start, items);
+                }}
+                onNotice={onNotice ?? (() => undefined)}
+                onError={onError}
+              />
+            </section>
           )}
 
           {tab === "radio" && (
@@ -763,19 +771,26 @@ export function ProfilePlaylists({
   meId,
   profileId,
   isMine,
+  manage = false,
   ownerName,
   onPlayPlaylist,
+  onOpenRadio,
   onNotice,
   onError,
 }: {
   meId: string;
   profileId: string;
   isMine: boolean;
+  /** Criar/editar só na Rádio Movah; no perfil é só pra ouvir. */
+  manage?: boolean;
   ownerName: string;
   onPlayPlaylist: (items: AudioCatalogItem[], startIndex: number) => void;
+  /** Atalho do próprio perfil pra Rádio, onde cria/edita. */
+  onOpenRadio?: () => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const canManage = isMine && manage;
   const [playlists, setPlaylists] = useState<PlaylistWithItems[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -802,11 +817,11 @@ export function ProfilePlaylists({
   }, [reload]);
 
   useEffect(() => {
-    if (!isMine) return;
+    if (!canManage) return;
     loadAudioItems()
       .then((rows) => setCatalog(rows.filter((item) => item.kind === "radio")))
       .catch(() => undefined);
-  }, [isMine]);
+  }, [canManage]);
 
   async function run(action: () => Promise<void>, done?: string) {
     setBusy(true);
@@ -934,7 +949,17 @@ export function ProfilePlaylists({
 
   return (
     <section className="profile-playlists" aria-label={isMine ? "Suas playlists" : `Playlists de ${ownerName}`}>
-      {isMine && (
+      {isMine && !manage && onOpenRadio && (
+        <button type="button" className="audio-item card playlist-shortcut" onClick={onOpenRadio}>
+          <span className="audio-item-play" aria-hidden="true"><Icon name="music" size={20} /></span>
+          <span className="audio-item-text">
+            <strong>Criar e editar na Rádio Movah</strong>
+            <span className="muted">Aqui no perfil ficam só as playlists pra ouvir.</span>
+          </span>
+          <Icon name="chevronRight" size={20} />
+        </button>
+      )}
+      {canManage && (
         <div className="card panel playlist-create">
           <h3>Criar playlist</h3>
           <p className="muted">Dê um título, junte as músicas que você quer e ela fica aqui no seu perfil pra quem visitar ouvir.</p>
@@ -959,7 +984,7 @@ export function ProfilePlaylists({
 
       {playlists.length === 0 ? (
         <Empty title={isMine ? "Nenhuma playlist ainda" : "Nenhuma playlist por aqui"}>
-          <p>{isMine ? "Crie a primeira aqui em cima e junte suas músicas de treino." : `${ownerName} ainda não deixou nenhuma playlist pública no perfil.`}</p>
+          <p>{canManage ? "Crie a primeira aqui em cima e junte suas músicas de treino." : isMine ? "Crie na Rádio Movah e ela aparece aqui no seu perfil." : `${ownerName} ainda não deixou nenhuma playlist pública no perfil.`}</p>
         </Empty>
       ) : (
         <ul className="audio-list">
@@ -1005,7 +1030,7 @@ export function ProfilePlaylists({
                 {open && (
                   <div className="playlist-body">
                     {playlist.items.length === 0 ? (
-                      <p className="muted">{isMine ? "Ainda sem música. Adicione do catálogo ou cole um link do YouTube aqui embaixo." : "Essa playlist ainda está sem música."}</p>
+                      <p className="muted">{canManage ? "Ainda sem música. Adicione do catálogo ou cole um link do YouTube aqui embaixo." : "Essa playlist ainda está sem música."}</p>
                     ) : (
                       <ul className="audio-list">
                         {playlist.items.map((item, index) => (
@@ -1024,7 +1049,7 @@ export function ProfilePlaylists({
                               </span>
                               <Icon name="play" size={18} />
                             </button>
-                            {isMine && (
+                            {canManage && (
                               <span className="playlist-track-actions">
                                 <button type="button" className="round-icon-btn small" aria-label="Subir música" disabled={busy || index === 0} onClick={() => void moveItem(playlist, index, -1)}>
                                   <Icon name="chevronDown" size={16} className="flip-y" />
@@ -1051,7 +1076,7 @@ export function ProfilePlaylists({
                       </ul>
                     )}
 
-                    {isMine && (
+                    {canManage && (
                       <>
                         <div className="playlist-add">
                           <h4>Adicionar música</h4>

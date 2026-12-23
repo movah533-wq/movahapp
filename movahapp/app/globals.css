@@ -6988,7 +6988,7 @@ body.audio-mini-open .shell { padding-bottom: 6rem; }
 }
 
 /* Playlists próprias no perfil e de quem você segue na Rádio */
-.profile-playlists, .followed-playlists { display: grid; gap: .9rem; align-content: start; }
+.profile-playlists, .followed-playlists, .my-playlists { display: grid; gap: .9rem; align-content: start; }
 .playlist-create h3, .playlist-add h4 { margin: 0 0 .35rem; }
 .playlist-create p { margin: 0 0 .8rem; line-height: 1.5; }
 .playlist-card { padding: .6rem; display: grid; gap: .6rem; }
