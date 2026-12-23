@@ -1020,4 +1020,32 @@ export interface AudioCatalogItem {
   status: "draft" | "published" | "archived";
   sort_order: number;
   created_at: string;
+  /**
+   * Item do catálogo por trás desta faixa quando ela veio de uma
+   * playlist: undefined = o próprio id é do catálogo; null =
+   * música colada por link, fora do catálogo.
+   */
+  catalog_id?: string | null;
+}
+
+/** Playlist própria da pessoa, mostrada no perfil dela. */
+export interface UserPlaylist {
+  id: string;
+  owner_id: string;
+  title: string;
+  visibility: "public" | "private";
+  created_at: string;
+  updated_at: string;
+}
+
+/** Música dentro de uma playlist (snapshot com crédito do canal). */
+export interface PlaylistItem {
+  id: string;
+  playlist_id: string;
+  catalog_item_id: string | null;
+  youtube_video_id: string;
+  title: string;
+  channel_name: string;
+  position: number;
+  created_at: string;
 }

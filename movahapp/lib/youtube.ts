@@ -79,7 +79,7 @@ export function youTubeEmbedUrl(videoId: string, options: { autoplay: boolean; m
 }
 
 export type YouTubeCheck =
-  | { ok: true; title: string | null }
+  | { ok: true; title: string | null; channelName: string | null }
   | { ok: false; message: string };
 
 /**
@@ -94,8 +94,8 @@ export async function checkYouTubeVideo(videoId: string): Promise<YouTubeCheck> 
       `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`,
     );
     if (response.ok) {
-      const data = (await response.json().catch(() => null)) as { title?: string } | null;
-      return { ok: true, title: data?.title ?? null };
+      const data = (await response.json().catch(() => null)) as { title?: string; author_name?: string } | null;
+      return { ok: true, title: data?.title ?? null, channelName: data?.author_name ?? null };
     }
     if (response.status === 401 || response.status === 403) {
       return {

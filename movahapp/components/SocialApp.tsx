@@ -5,7 +5,7 @@ import MovahLogo from "@/components/MovahLogo";
 import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
-import AudioExperience from "@/components/AudioModules";
+import AudioExperience, { ProfilePlaylists } from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import { OnlinePresenceProvider } from "@/components/OnlinePresence";
 import { THEME_PRESETS, applyTheme, presetThemeVars, storedThemeChoice } from "@/lib/theme";
@@ -392,6 +392,7 @@ export default function SocialApp() {
   const [listeningPresenceEnabled, setListeningPresenceEnabled] = useState<boolean | null>(null);
   const [ownPresenceGrace, setOwnPresenceGrace] = useState<ListeningPresence | null>(null);
   const [audioPlayRequest, setAudioPlayRequest] = useState<{ item: AudioCatalogItem; nonce: number } | null>(null);
+  const [playlistPlayRequest, setPlaylistPlayRequest] = useState<{ items: AudioCatalogItem[]; startIndex: number; nonce: number } | null>(null);
   const listeningNowRef = useRef<ListeningNow | null>(null);
   useEffect(() => { listeningNowRef.current = listeningNow; }, [listeningNow]);
   const listeningKey = listeningNow
@@ -640,7 +641,7 @@ export default function SocialApp() {
       return !collapsed;
     });
   }, []);
-  const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution">("posts");
+  const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution" | "playlists">("posts");
   const [ctaProgramId, setCtaProgramId] = useState<string | null>(null);
   const [ctaProductId, setCtaProductId] = useState<string | null>(null);
   const [ctaChallengeId, setCtaChallengeId] = useState<string | null>(null);
@@ -1272,9 +1273,10 @@ export default function SocialApp() {
       }).catch(() => showError("Não foi possível abrir esse vídeo agora."));
       return;
     }
-    if (!presence.item_id || !presence.youtube_video_id) return;
+    if (!presence.youtube_video_id) return;
     const item: AudioCatalogItem = {
-      id: presence.item_id,
+      id: presence.item_id ?? `yt:${presence.youtube_video_id}`,
+      catalog_id: presence.item_id,
       kind: presence.source === "podcast" ? "podcast" : "radio",
       title: presence.title,
       channel_name: presence.channel_name,
@@ -1909,6 +1911,9 @@ export default function SocialApp() {
             onError={showError}
             onCreatePost={() => navigate("create")}
             onNavigate={navigate}
+            onPlayPlaylist={(items, startIndex) => {
+              setPlaylistPlayRequest((current) => ({ items, startIndex, nonce: (current?.nonce ?? 0) + 1 }));
+            }}
             onOpenSettings={() => void changeView("settings")}
             onHashtag={(tag) => {
               sessionStorage.setItem(`movah-explore-term:${me.id}`, `#${tag}`);
@@ -2063,9 +2068,17 @@ export default function SocialApp() {
           onOpenTab={(tab) => void changeView(tab === "radio" ? "radio" : "podcasts")}
           onError={showError}
           playRequest={audioPlayRequest}
+          playlistRequest={playlistPlayRequest}
+          onOpenProfile={openProfile}
+          onOpenMyPlaylists={() => {
+            setSelectedProfileId(me.id);
+            setProfileInitialTab("playlists");
+            setProfileViewKey((key) => key + 1);
+            void changeView("profile");
+          }}
           onPlayingChange={(item) => setListeningNow(item ? {
             source: item.kind,
-            item_id: item.id,
+            item_id: item.catalog_id === undefined ? item.id : item.catalog_id,
             post_id: null,
             youtube_video_id: item.youtube_video_id,
             title: item.title,
@@ -3818,11 +3831,11 @@ function CreateView({
 
 function ProfileView({
   me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onOpenReel, onNotice, onError, onMessage,
-  onCreatePost, onOpenSettings, onHashtag, onMention, followStatusById, onFollowChanged, onNavigate,
+  onCreatePost, onOpenSettings, onHashtag, onMention, followStatusById, onFollowChanged, onNavigate, onPlayPlaylist,
 }: {
   me: Profile;
   profileId: string;
-  initialTab?: "posts" | "evolution";
+  initialTab?: "posts" | "evolution" | "playlists";
   onOpenProfile: (id: string) => void;
   onReport: (type: string, id: string) => void;
   onOpenCta: (post: Post) => void;
@@ -3837,11 +3850,12 @@ function ProfileView({
   followStatusById: Record<string, "pending" | "accepted" | null>;
   onFollowChanged: (profileId: string, status: "pending" | "accepted" | null) => void;
   onNavigate: (target: NavTarget) => void;
+  onPlayPlaylist: (items: AudioCatalogItem[], startIndex: number) => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [saved, setSaved] = useState<Post[]>([]);
-  const [tab, setTab] = useState<"posts" | "saved" | "evolution">(initialTab);
+  const [tab, setTab] = useState<"posts" | "saved" | "evolution" | "playlists">(initialTab);
   const [followStatus, setFollowStatus] = useState<"none" | "pending" | "accepted">("none");
   const [blocked, setBlocked] = useState(false);
   const [counts, setCounts] = useState({ posts: 0, followers: 0, following: 0 });
@@ -4270,10 +4284,21 @@ function ProfileView({
           <button role="tab" aria-selected={tab === "posts"} aria-label="Publicações" title="Publicações" className={tab === "posts" ? "active" : ""} onClick={() => setTab("posts")}><Icon name="grid" /></button>
           {isMine && <button role="tab" aria-selected={tab === "saved"} aria-label="Salvos" title="Salvos" className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}><Icon name="bookmark" filled={tab === "saved"} /></button>}
           <button role="tab" aria-selected={tab === "evolution"} aria-label="Evolução" title="Evolução" className={tab === "evolution" ? "active" : ""} onClick={() => setTab("evolution")}><Icon name="chart" /></button>
+          <button role="tab" aria-selected={tab === "playlists"} aria-label="Playlists" title="Playlists" className={tab === "playlists" ? "active" : ""} onClick={() => setTab("playlists")}><Icon name="music" /></button>
         </div>
       </section>
 
-      {tab === "evolution" ? (
+      {tab === "playlists" ? (
+        <ProfilePlaylists
+          meId={me.id}
+          profileId={profile.id}
+          isMine={isMine}
+          ownerName={profile.display_name}
+          onPlayPlaylist={onPlayPlaylist}
+          onNotice={onNotice}
+          onError={onError}
+        />
+      ) : tab === "evolution" ? (
         <EvolutionView me={me} profile={profile} onNotice={onNotice} onError={onError} />
       ) : visiblePosts.length === 0 ? (
         <Empty title={tab === "saved" ? "Nenhuma publicação salva" : "Nenhuma publicação ainda"}>
@@ -4315,7 +4340,7 @@ function ProfileView({
           })}
         </section>
       )}
-      {tab !== "evolution" && (tab === "saved" ? savedHasMore : postsHasMore) && (
+      {tab !== "evolution" && tab !== "playlists" && (tab === "saved" ? savedHasMore : postsHasMore) && (
         <div className="load-more-row">
           <button type="button" className="btn secondary" disabled={loadingMore} onClick={() => void loadMoreProfilePosts()}>
             {loadingMore ? <MovahLoader small /> : "Carregar mais publicações"}

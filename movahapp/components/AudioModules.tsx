@@ -13,7 +13,7 @@ import { Icon } from "@/components/icons";
 import { Empty, Loading } from "@/components/ui";
 import { getSupabase } from "@/lib/supabase";
 import { checkYouTubeVideo, parseYouTubeVideoId, youTubeEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
-import type { AudioCatalogItem } from "@/lib/types";
+import type { AudioCatalogItem, PlaylistItem, UserPlaylist } from "@/lib/types";
 
 export type AudioTab = "podcast" | "radio";
 
@@ -54,6 +54,9 @@ const MUTE_KEY = "movah-audio-mudo";
 interface SavedAudioSession {
   itemId: string;
   queueIds: string[];
+  /** Snapshot da fila: música de playlist colada por link não está no catálogo. */
+  queueItems?: AudioCatalogItem[];
+  currentItem?: AudioCatalogItem;
   position: number;
   duration: number;
   wantPlay: boolean;
@@ -74,6 +77,9 @@ export default function AudioExperience({
   onError,
   onPlayingChange,
   playRequest,
+  playlistRequest,
+  onOpenMyPlaylists,
+  onOpenProfile,
 }: {
   /** Dono da sessão salva do tocador (atualizar a página retoma). */
   meId: string;
@@ -88,6 +94,12 @@ export default function AudioExperience({
   onPlayingChange?: (item: AudioCatalogItem | null) => void;
   /** Ouvir junto: tocar este item agora (nonce muda a cada pedido). */
   playRequest?: { item: AudioCatalogItem; nonce: number } | null;
+  /** Tocar uma playlist inteira a partir desta faixa (nonce muda a cada pedido). */
+  playlistRequest?: { items: AudioCatalogItem[]; startIndex: number; nonce: number } | null;
+  /** Atalho pra área de playlists no próprio perfil. */
+  onOpenMyPlaylists?: () => void;
+  /** Abrir o perfil de quem você segue, a partir das playlists dela. */
+  onOpenProfile?: (profileId: string) => void;
 }) {
   const [items, setItems] = useState<AudioCatalogItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -158,6 +170,8 @@ export default function AudioExperience({
       const saved: SavedAudioSession = {
         itemId: id,
         queueIds: queueRef.current.map((item) => item.id),
+        queueItems: queueRef.current,
+        currentItem: queueRef.current.find((item) => item.id === id),
         position: progressRef.current.current,
         duration: progressRef.current.duration,
         wantPlay: wantPlayRef.current,
@@ -199,11 +213,13 @@ export default function AudioExperience({
       if (!raw) return;
       const saved = JSON.parse(raw) as SavedAudioSession;
       if (!saved.itemId || Date.now() - saved.savedAt > 6 * 60 * 60 * 1000) return;
-      const item = items.find((row) => row.id === saved.itemId);
+      const item = items.find((row) => row.id === saved.itemId) ?? saved.currentItem;
       if (!item) return;
-      const restoredQueue = (saved.queueIds ?? [])
-        .map((id) => items.find((row) => row.id === id))
-        .filter((row): row is AudioCatalogItem => Boolean(row));
+      const restoredQueue = saved.queueItems?.length
+        ? saved.queueItems
+        : (saved.queueIds ?? [])
+            .map((id) => items.find((row) => row.id === id))
+            .filter((row): row is AudioCatalogItem => Boolean(row));
       // Restauração única a partir da sessão salva neste aparelho.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setQueue(restoredQueue.length ? restoredQueue : items.filter((row) => row.kind === item.kind));
@@ -255,6 +271,18 @@ export default function AudioExperience({
     const known = list.find((item) => item.id === playRequest.item.id);
     playItem(known ?? playRequest.item, known ? list : [playRequest.item, ...list]);
   }, [playRequest, items, playItem]);
+
+  // Playlist do perfil: a fila inteira entra e toca a partir da
+  // faixa escolhida; a barrinha e a presença seguem o tocador.
+  const playlistRequestNonceRef = useRef(0);
+  useEffect(() => {
+    if (!playlistRequest || playlistRequest.nonce === playlistRequestNonceRef.current) return;
+    playlistRequestNonceRef.current = playlistRequest.nonce;
+    const start = playlistRequest.items[playlistRequest.startIndex] ?? playlistRequest.items[0];
+    // Pedido externo de tocar a playlist: entra na fila na hora.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (start) playItem(start, playlistRequest.items);
+  }, [playlistRequest, playItem]);
 
   const step = useCallback((delta: number) => {
     if (!queue.length || !currentId) return;
@@ -554,6 +582,28 @@ export default function AudioExperience({
               : "Música pra treinar, por clima. Conteúdo externo do YouTube, com crédito do canal."}
           </p>
 
+          {tab === "radio" && onOpenMyPlaylists && (
+            <button type="button" className="audio-item card playlist-shortcut" onClick={onOpenMyPlaylists}>
+              <span className="audio-item-play" aria-hidden="true"><Icon name="list" size={20} /></span>
+              <span className="audio-item-text">
+                <strong>Suas playlists</strong>
+                <span className="muted">Crie com título, junte suas músicas e deixe no seu perfil pra quem visitar ouvir.</span>
+              </span>
+              <Icon name="chevronRight" size={20} />
+            </button>
+          )}
+
+          {tab === "radio" && (
+            <FollowedPlaylists
+              meId={meId}
+              onPlayPlaylist={(items, startIndex) => {
+                const start = items[startIndex] ?? items[0];
+                if (start) playItem(start, items);
+              }}
+              onOpenProfile={onOpenProfile}
+            />
+          )}
+
           {categories.length > 1 && (
             <div className="audio-chips">
               {categories.map((name) => (
@@ -651,6 +701,629 @@ export default function AudioExperience({
   );
 }
 
+
+/* ============================================================
+   Playlists próprias: criar com título, juntar músicas do
+   catálogo da Rádio ou colando link do YouTube conferido, e
+   deixar no perfil pra quem visitar ouvir. Pública ou só pra
+   mim; as regras de quem vê estão no banco.
+   ============================================================ */
+
+export function playlistItemToAudio(item: PlaylistItem): AudioCatalogItem {
+  return {
+    id: item.id,
+    kind: "radio",
+    title: item.title,
+    channel_name: item.channel_name,
+    youtube_video_id: item.youtube_video_id,
+    category: "",
+    duration_label: null,
+    description: "",
+    is_external_curation: true,
+    status: "published",
+    sort_order: item.position,
+    created_at: item.created_at,
+    catalog_id: item.catalog_item_id,
+  };
+}
+
+interface PlaylistWithItems extends UserPlaylist {
+  items: PlaylistItem[];
+}
+
+async function loadPlaylistsWithItems(ownerId: string): Promise<PlaylistWithItems[]> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("user_playlists")
+    .select("id, owner_id, title, visibility, created_at, updated_at")
+    .eq("owner_id", ownerId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (error) throw error;
+  const playlists = (data ?? []) as UserPlaylist[];
+  if (!playlists.length) return [];
+  const { data: rows, error: itemsError } = await supabase
+    .from("playlist_items")
+    .select("id, playlist_id, catalog_item_id, youtube_video_id, title, channel_name, position, created_at")
+    .in("playlist_id", playlists.map((playlist) => playlist.id))
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .limit(2000);
+  if (itemsError) throw itemsError;
+  const byPlaylist = new Map<string, PlaylistItem[]>();
+  for (const row of (rows ?? []) as PlaylistItem[]) {
+    const list = byPlaylist.get(row.playlist_id) ?? [];
+    list.push(row);
+    byPlaylist.set(row.playlist_id, list);
+  }
+  return playlists.map((playlist) => ({ ...playlist, items: byPlaylist.get(playlist.id) ?? [] }));
+}
+
+export function ProfilePlaylists({
+  meId,
+  profileId,
+  isMine,
+  ownerName,
+  onPlayPlaylist,
+  onNotice,
+  onError,
+}: {
+  meId: string;
+  profileId: string;
+  isMine: boolean;
+  ownerName: string;
+  onPlayPlaylist: (items: AudioCatalogItem[], startIndex: number) => void;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [playlists, setPlaylists] = useState<PlaylistWithItems[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newVisibility, setNewVisibility] = useState<"public" | "private">("public");
+  const [editing, setEditing] = useState<{ id: string; title: string; visibility: "public" | "private" } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<AudioCatalogItem[]>([]);
+  const [search, setSearch] = useState("");
+  const [link, setLink] = useState("");
+
+  const reload = useCallback(async () => {
+    try {
+      setPlaylists(await loadPlaylistsWithItems(profileId));
+    } catch {
+      setPlaylists([]);
+      onError("Não foi possível carregar as playlists agora.");
+    }
+  }, [profileId, onError]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    if (!isMine) return;
+    loadAudioItems()
+      .then((rows) => setCatalog(rows.filter((item) => item.kind === "radio")))
+      .catch(() => undefined);
+  }, [isMine]);
+
+  async function run(action: () => Promise<void>, done?: string) {
+    setBusy(true);
+    try {
+      await action();
+      if (done) onNotice(done);
+      await reload();
+    } catch {
+      onError("Não foi possível salvar agora. Tente de novo em instantes.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createPlaylist() {
+    const title = newTitle.trim();
+    if (title.length < 2) {
+      onError("Dê um título pra sua playlist.");
+      return;
+    }
+    await run(async () => {
+      const { data, error } = await getSupabase()
+        .from("user_playlists")
+        .insert({ owner_id: meId, title, visibility: newVisibility })
+        .select("id")
+        .single();
+      if (error) throw error;
+      setNewTitle("");
+      setOpenId(data.id as string);
+    }, "Playlist criada. Agora junte as músicas que você quer.");
+  }
+
+  async function saveEdit() {
+    if (!editing || editing.title.trim().length < 2) {
+      onError("Dê um título pra sua playlist.");
+      return;
+    }
+    await run(async () => {
+      const { error } = await getSupabase()
+        .from("user_playlists")
+        .update({ title: editing.title.trim(), visibility: editing.visibility, updated_at: new Date().toISOString() })
+        .eq("id", editing.id);
+      if (error) throw error;
+      setEditing(null);
+    }, "Playlist atualizada.");
+  }
+
+  async function addCatalogItem(playlist: PlaylistWithItems, item: AudioCatalogItem) {
+    if (playlist.items.some((row) => row.youtube_video_id === item.youtube_video_id)) {
+      onError("Essa música já está nessa playlist.");
+      return;
+    }
+    await run(async () => {
+      const { error } = await getSupabase().from("playlist_items").insert({
+        playlist_id: playlist.id,
+        catalog_item_id: item.id,
+        youtube_video_id: item.youtube_video_id,
+        title: item.title,
+        channel_name: item.channel_name,
+        position: playlist.items.length,
+      });
+      if (error) throw error;
+    }, "Música adicionada à playlist.");
+  }
+
+  async function addLink(playlist: PlaylistWithItems) {
+    const videoId = parseYouTubeVideoId(link);
+    if (!videoId) {
+      onError("Cole um link válido do YouTube.");
+      return;
+    }
+    if (playlist.items.some((row) => row.youtube_video_id === videoId)) {
+      onError("Essa música já está nessa playlist.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const check = await checkYouTubeVideo(videoId);
+      if (!check.ok) {
+        onError(check.message);
+        return;
+      }
+      const known = catalog.find((item) => item.youtube_video_id === videoId);
+      const { error } = await getSupabase().from("playlist_items").insert({
+        playlist_id: playlist.id,
+        catalog_item_id: known?.id ?? null,
+        youtube_video_id: videoId,
+        title: known?.title || check.title || "Música do YouTube",
+        channel_name: known?.channel_name || check.channelName || "",
+        position: playlist.items.length,
+      });
+      if (error) throw error;
+      setLink("");
+      onNotice("Música adicionada à playlist.");
+      await reload();
+    } catch {
+      onError("Não foi possível adicionar essa música agora.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveItem(playlist: PlaylistWithItems, index: number, delta: number) {
+    const other = playlist.items[index + delta];
+    const item = playlist.items[index];
+    if (!item || !other) return;
+    await run(async () => {
+      const supabase = getSupabase();
+      const first = await supabase.from("playlist_items").update({ position: other.position }).eq("id", item.id);
+      if (first.error) throw first.error;
+      const second = await supabase.from("playlist_items").update({ position: item.position }).eq("id", other.id);
+      if (second.error) throw second.error;
+    });
+  }
+
+  const searchResults = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const list = term
+      ? catalog.filter((item) => `${item.title} ${item.channel_name} ${item.category}`.toLowerCase().includes(term))
+      : catalog;
+    return list.slice(0, 30);
+  }, [catalog, search]);
+
+  if (playlists === null) return <Loading inline text="Carregando playlists..." />;
+
+  return (
+    <section className="profile-playlists" aria-label={isMine ? "Suas playlists" : `Playlists de ${ownerName}`}>
+      {isMine && (
+        <div className="card panel playlist-create">
+          <h3>Criar playlist</h3>
+          <p className="muted">Dê um título, junte as músicas que você quer e ela fica aqui no seu perfil pra quem visitar ouvir.</p>
+          <div className="form">
+            <label>
+              Título da playlist
+              <input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="Ex.: Treino pesado de segunda" maxLength={80} />
+            </label>
+            <label>
+              Quem pode ouvir
+              <select value={newVisibility} onChange={(event) => setNewVisibility(event.target.value as "public" | "private")}>
+                <option value="public">Pública — aparece no meu perfil</option>
+                <option value="private">Só pra mim</option>
+              </select>
+            </label>
+            <button type="button" className="btn" disabled={busy || newTitle.trim().length < 2} onClick={() => void createPlaylist()}>
+              <Icon name="plus" size={18} /> Criar playlist
+            </button>
+          </div>
+        </div>
+      )}
+
+      {playlists.length === 0 ? (
+        <Empty title={isMine ? "Nenhuma playlist ainda" : "Nenhuma playlist por aqui"}>
+          <p>{isMine ? "Crie a primeira aqui em cima e junte suas músicas de treino." : `${ownerName} ainda não deixou nenhuma playlist pública no perfil.`}</p>
+        </Empty>
+      ) : (
+        <ul className="audio-list">
+          {playlists.map((playlist) => {
+            const open = openId === playlist.id;
+            const cover = playlist.items[0];
+            return (
+              <li key={playlist.id} className="card playlist-card">
+                <div className="playlist-head">
+                  {cover ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={youTubeThumbnailUrl(cover.youtube_video_id)} alt="" loading="lazy" />
+                  ) : (
+                    <span className="playlist-cover-empty" aria-hidden="true"><Icon name="music" size={26} /></span>
+                  )}
+                  <span className="audio-item-text">
+                    <strong>{playlist.title}</strong>
+                    <span className="muted">
+                      {playlist.items.length} {playlist.items.length === 1 ? "música" : "músicas"}
+                      {playlist.visibility === "private" ? " · Só pra mim" : " · Pública"}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="audio-item-play"
+                    aria-label={`Ouvir ${playlist.title}`}
+                    disabled={playlist.items.length === 0}
+                    onClick={() => onPlayPlaylist(playlist.items.map(playlistItemToAudio), 0)}
+                  >
+                    <Icon name="play" size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    className="round-icon-btn"
+                    aria-label={open ? "Fechar playlist" : "Abrir playlist"}
+                    aria-expanded={open}
+                    onClick={() => setOpenId(open ? null : playlist.id)}
+                  >
+                    <Icon name={open ? "chevronDown" : "chevronRight"} size={20} />
+                  </button>
+                </div>
+
+                {open && (
+                  <div className="playlist-body">
+                    {playlist.items.length === 0 ? (
+                      <p className="muted">{isMine ? "Ainda sem música. Adicione do catálogo ou cole um link do YouTube aqui embaixo." : "Essa playlist ainda está sem música."}</p>
+                    ) : (
+                      <ul className="audio-list">
+                        {playlist.items.map((item, index) => (
+                          <li key={item.id} className="audio-item playlist-track">
+                            <button
+                              type="button"
+                              className="playlist-track-main"
+                              onClick={() => onPlayPlaylist(playlist.items.map(playlistItemToAudio), index)}
+                              aria-label={`Ouvir ${item.title}`}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={youTubeThumbnailUrl(item.youtube_video_id)} alt="" loading="lazy" />
+                              <span className="audio-item-text">
+                                <strong>{item.title}</strong>
+                                <span className="muted">{item.channel_name ? `${item.channel_name} no YouTube` : "YouTube"}</span>
+                              </span>
+                              <Icon name="play" size={18} />
+                            </button>
+                            {isMine && (
+                              <span className="playlist-track-actions">
+                                <button type="button" className="round-icon-btn small" aria-label="Subir música" disabled={busy || index === 0} onClick={() => void moveItem(playlist, index, -1)}>
+                                  <Icon name="chevronDown" size={16} className="flip-y" />
+                                </button>
+                                <button type="button" className="round-icon-btn small" aria-label="Descer música" disabled={busy || index === playlist.items.length - 1} onClick={() => void moveItem(playlist, index, 1)}>
+                                  <Icon name="chevronDown" size={16} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="round-icon-btn small"
+                                  aria-label="Tirar da playlist"
+                                  disabled={busy}
+                                  onClick={() => void run(async () => {
+                                    const { error } = await getSupabase().from("playlist_items").delete().eq("id", item.id);
+                                    if (error) throw error;
+                                  }, "Música tirada da playlist.")}
+                                >
+                                  <Icon name="trash" size={16} />
+                                </button>
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {isMine && (
+                      <>
+                        <div className="playlist-add">
+                          <h4>Adicionar música</h4>
+                          <label>
+                            Buscar na Rádio Movah
+                            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nome da música, canal ou clima" />
+                          </label>
+                          <ul className="audio-list playlist-catalog">
+                            {searchResults.map((item) => {
+                              const already = playlist.items.some((row) => row.youtube_video_id === item.youtube_video_id);
+                              return (
+                                <li key={item.id} className="audio-item playlist-track">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={youTubeThumbnailUrl(item.youtube_video_id)} alt="" loading="lazy" />
+                                  <span className="audio-item-text">
+                                    <strong>{item.title}</strong>
+                                    <span className="muted">{item.channel_name} no YouTube{item.category ? ` · ${item.category}` : ""}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="round-icon-btn"
+                                    aria-label={already ? "Já está na playlist" : `Adicionar ${item.title}`}
+                                    disabled={busy || already}
+                                    onClick={() => void addCatalogItem(playlist, item)}
+                                  >
+                                    <Icon name={already ? "check" : "plus"} size={18} />
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <label>
+                            Ou cole um link do YouTube
+                            <input value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://www.youtube.com/watch?v=..." />
+                          </label>
+                          <button type="button" className="btn secondary" disabled={busy || !link.trim()} onClick={() => void addLink(playlist)}>
+                            {busy ? "Conferindo..." : "Conferir e adicionar"}
+                          </button>
+                        </div>
+
+                        {editing?.id === playlist.id ? (
+                          <div className="form playlist-edit">
+                            <label>
+                              Título
+                              <input value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} maxLength={80} />
+                            </label>
+                            <label>
+                              Quem pode ouvir
+                              <select value={editing.visibility} onChange={(event) => setEditing({ ...editing, visibility: event.target.value as "public" | "private" })}>
+                                <option value="public">Pública — aparece no meu perfil</option>
+                                <option value="private">Só pra mim</option>
+                              </select>
+                            </label>
+                            <div className="playlist-edit-actions">
+                              <button type="button" className="btn" disabled={busy} onClick={() => void saveEdit()}>Salvar</button>
+                              <button type="button" className="btn secondary" disabled={busy} onClick={() => setEditing(null)}>Cancelar</button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="playlist-edit-actions">
+                            <button
+                              type="button"
+                              className="btn secondary small"
+                              disabled={busy}
+                              onClick={() => setEditing({ id: playlist.id, title: playlist.title, visibility: playlist.visibility })}
+                            >
+                              <Icon name="edit" size={16} /> Editar título e quem ouve
+                            </button>
+                            {confirmDelete === playlist.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn danger small"
+                                  disabled={busy}
+                                  onClick={() => void run(async () => {
+                                    const { error } = await getSupabase().from("user_playlists").delete().eq("id", playlist.id);
+                                    if (error) throw error;
+                                    setConfirmDelete(null);
+                                  }, "Playlist apagada.")}
+                                >
+                                  Apagar de vez
+                                </button>
+                                <button type="button" className="btn secondary small" disabled={busy} onClick={() => setConfirmDelete(null)}>Voltar</button>
+                              </>
+                            ) : (
+                              <button type="button" className="btn danger small" disabled={busy} onClick={() => setConfirmDelete(playlist.id)}>
+                                <Icon name="trash" size={16} /> Apagar playlist
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Playlists de quem você segue, dentro da Rádio Movah: tocar no
+ * nome/foto da pessoa abre o submenu com as playlists públicas
+ * dela; tocar numa playlist toca ela inteira na barrinha.
+ */
+export function FollowedPlaylists({
+  meId,
+  onPlayPlaylist,
+  onOpenProfile,
+}: {
+  meId: string;
+  onPlayPlaylist: (items: AudioCatalogItem[], startIndex: number) => void;
+  onOpenProfile?: (profileId: string) => void;
+}) {
+  const [people, setPeople] = useState<Array<{
+    id: string;
+    username: string;
+    display_name: string;
+    avatar_url: string | null;
+    playlists: PlaylistWithItems[];
+  }> | null>(null);
+  const [openPersonId, setOpenPersonId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const supabase = getSupabase();
+        const { data: follows, error } = await supabase
+          .from("follows")
+          .select("following_id")
+          .eq("follower_id", meId)
+          .eq("status", "accepted")
+          .limit(300);
+        if (error) throw error;
+        const ids = (follows ?? []).map((row) => row.following_id as string).filter((id) => id !== meId);
+        if (!ids.length) {
+          if (alive) setPeople([]);
+          return;
+        }
+        const [{ data: profiles }, { data: playlists }] = await Promise.all([
+          supabase.from("profiles").select("id, username, display_name, avatar_path, avatar_external_url").in("id", ids),
+          supabase
+            .from("user_playlists")
+            .select("id, owner_id, title, visibility, created_at, updated_at")
+            .in("owner_id", ids)
+            .eq("visibility", "public")
+            .order("created_at", { ascending: false })
+            .limit(300),
+        ]);
+        const playlistRows = (playlists ?? []) as UserPlaylist[];
+        const itemsByPlaylist = new Map<string, PlaylistItem[]>();
+        if (playlistRows.length) {
+          const { data: rows } = await supabase
+            .from("playlist_items")
+            .select("id, playlist_id, catalog_item_id, youtube_video_id, title, channel_name, position, created_at")
+            .in("playlist_id", playlistRows.map((playlist) => playlist.id))
+            .order("position", { ascending: true })
+            .order("created_at", { ascending: true })
+            .limit(3000);
+          for (const row of (rows ?? []) as PlaylistItem[]) {
+            const list = itemsByPlaylist.get(row.playlist_id) ?? [];
+            list.push(row);
+            itemsByPlaylist.set(row.playlist_id, list);
+          }
+        }
+        const byOwner = new Map<string, PlaylistWithItems[]>();
+        for (const playlist of playlistRows) {
+          const list = byOwner.get(playlist.owner_id) ?? [];
+          list.push({ ...playlist, items: itemsByPlaylist.get(playlist.id) ?? [] });
+          byOwner.set(playlist.owner_id, list);
+        }
+        const result = ((profiles ?? []) as Array<{
+          id: string; username: string; display_name: string;
+          avatar_path: string | null; avatar_external_url: string | null;
+        }>)
+          .filter((profile) => (byOwner.get(profile.id)?.length ?? 0) > 0)
+          .map((profile) => ({
+            id: profile.id,
+            username: profile.username,
+            display_name: profile.display_name,
+            avatar_url: profile.avatar_external_url,
+            playlists: byOwner.get(profile.id) ?? [],
+          }))
+          .sort((a, b) => a.display_name.localeCompare(b.display_name));
+        if (alive) setPeople(result);
+      } catch {
+        if (alive) setPeople([]);
+      }
+    })();
+    return () => { alive = false; };
+  }, [meId]);
+
+  if (!people || people.length === 0) return null;
+
+  return (
+    <section className="followed-playlists" aria-label="Playlists de quem você segue">
+      <h3 className="followed-playlists-title"><Icon name="users" size={19} /> Playlists de quem você segue</h3>
+      <ul className="audio-list">
+        {people.map((person) => {
+          const open = openPersonId === person.id;
+          return (
+            <li key={person.id} className="card playlist-card">
+              <button
+                type="button"
+                className="playlist-person"
+                aria-expanded={open}
+                aria-label={`Playlists de ${person.display_name}`}
+                onClick={() => setOpenPersonId(open ? null : person.id)}
+              >
+                {person.avatar_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="playlist-person-avatar" src={person.avatar_url} alt="" loading="lazy" />
+                ) : (
+                  <span className="playlist-person-avatar fallback" aria-hidden="true">
+                    {person.display_name.trim().charAt(0).toUpperCase() || "M"}
+                  </span>
+                )}
+                <span className="audio-item-text">
+                  <strong>{person.display_name}</strong>
+                  <span className="muted">
+                    @{person.username} · {person.playlists.length} {person.playlists.length === 1 ? "playlist" : "playlists"}
+                  </span>
+                </span>
+                <Icon name={open ? "chevronDown" : "chevronRight"} size={20} />
+              </button>
+              {open && (
+                <ul className="audio-list playlist-submenu">
+                  {person.playlists.map((playlist) => (
+                    <li key={playlist.id}>
+                      <button
+                        type="button"
+                        className="audio-item playlist-track"
+                        disabled={playlist.items.length === 0}
+                        onClick={() => onPlayPlaylist(playlist.items.map(playlistItemToAudio), 0)}
+                        aria-label={`Ouvir ${playlist.title} de ${person.display_name}`}
+                      >
+                        {playlist.items[0] ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={youTubeThumbnailUrl(playlist.items[0].youtube_video_id)} alt="" loading="lazy" />
+                        ) : (
+                          <span className="playlist-cover-empty" aria-hidden="true"><Icon name="music" size={22} /></span>
+                        )}
+                        <span className="audio-item-text">
+                          <strong>{playlist.title}</strong>
+                          <span className="muted">{playlist.items.length} {playlist.items.length === 1 ? "música" : "músicas"}</span>
+                        </span>
+                        <span className="audio-item-play" aria-hidden="true"><Icon name="play" size={18} /></span>
+                      </button>
+                    </li>
+                  ))}
+                  {onOpenProfile && (
+                    <li>
+                      <button type="button" className="btn secondary small" onClick={() => onOpenProfile(person.id)}>
+                        Ver perfil de @{person.username}
+                      </button>
+                    </li>
+                  )}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * Cadastro simples no Admin: cola o link do YouTube, a Movah confere
  * se toca incorporado e preenche título/canal. Lista com publicar,
@@ -715,7 +1388,7 @@ export function AdminAudioManager({
       const { error } = await supabase.from("audio_catalog_items").insert({
         kind,
         title: title.trim() || check.title || "Sem título",
-        channel_name: channel.trim(),
+        channel_name: channel.trim() || check.channelName || "",
         youtube_video_id: videoId,
         category: category.trim(),
         is_external_curation: true,
