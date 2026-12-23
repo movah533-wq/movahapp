@@ -122,10 +122,17 @@ const SOURCE_LABEL: Record<ListeningSource, string> = {
 
 export function ListeningPresenceProvider({
   meId,
+  ownPresence = null,
   onJoin,
   children,
 }: {
   meId: string;
+  /**
+   * O que eu mesmo estou ouvindo agora. Entra na hora, sem esperar
+   * a volta pelo banco/tempo real — a própria pessoa também vê o
+   * efeito e o nome da música no perfil dela.
+   */
+  ownPresence?: ListeningPresence | null;
   /** Entrar na mesma música/podcast/vídeo que a pessoa está ouvindo. */
   onJoin: (presence: ListeningPresence) => void;
   children: ReactNode;
@@ -179,9 +186,19 @@ export function ListeningPresenceProvider({
 
   const byUser = useMemo(() => {
     const map = new Map<string, ListeningPresence>();
-    for (const row of rows) map.set(row.user_id, row);
+    for (const row of rows) {
+      // A minha linha no banco pode ser resto de antes de atualizar
+      // a página: ela sozinha nunca acende o efeito. Pra mim, só
+      // vale o que está tocando de verdade agora neste aparelho
+      // (ownPresence); pros outros, a linha do banco com validade.
+      if (row.user_id !== meId) map.set(row.user_id, row);
+    }
+    // A minha presença aparece pra mim na hora (otimista), mesmo se
+    // a leitura do banco ainda não voltou. A dos outros continua
+    // vindo só do banco, com as regras de privacidade dele.
+    if (ownPresence && ownPresence.user_id === meId) map.set(meId, ownPresence);
     return map;
-  }, [rows]);
+  }, [rows, ownPresence, meId]);
 
   const openPresence = useCallback((presence: ListeningPresence, profile?: Profile | null) => {
     setSelected({ presence, profile });

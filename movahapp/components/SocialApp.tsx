@@ -384,12 +384,81 @@ export default function SocialApp() {
   // heartbeat renova a validade curta; pausou, some em segundos;
   // fechou o app, expira sozinho. Desligável nas configurações.
   const [listeningNow, setListeningNow] = useState<ListeningNow | null>(null);
+  // A opção "Ouvindo agora" das configurações e a minha presença
+  // otimista: o efeito/nome da música aparece pra mim na hora em
+  // perfil, stories e feed, sem esperar a volta pelo banco.
+  const [listeningPresenceEnabled, setListeningPresenceEnabled] = useState<boolean | null>(null);
+  const [ownPresenceGrace, setOwnPresenceGrace] = useState<ListeningPresence | null>(null);
   const [audioPlayRequest, setAudioPlayRequest] = useState<{ item: AudioCatalogItem; nonce: number } | null>(null);
   const listeningNowRef = useRef<ListeningNow | null>(null);
   useEffect(() => { listeningNowRef.current = listeningNow; }, [listeningNow]);
   const listeningKey = listeningNow
     ? `${listeningNow.source}:${listeningNow.item_id ?? listeningNow.post_id ?? ""}`
     : "";
+  useEffect(() => {
+    if (!me) return;
+    let cancelled = false;
+    void getSupabase()
+      .from("user_settings")
+      .select("show_listening_presence")
+      .eq("user_id", me.id)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        setListeningPresenceEnabled(!data || data.show_listening_presence !== false);
+      }, () => undefined);
+    const onSetting = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") setListeningPresenceEnabled(detail);
+    };
+    window.addEventListener("movah-listening-presence-setting", onSetting);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("movah-listening-presence-setting", onSetting);
+    };
+    // Só o id importa: trocar foto/nome não recarrega a opção.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id]);
+  // Minha presença derivada na hora do que está tocando; na pausa
+  // ou troca de faixa, um respiro curto evita o efeito piscar.
+  const ownListeningNow = useMemo<ListeningPresence | null>(() => {
+    if (!me || listeningPresenceEnabled !== true || !listeningNow) return null;
+    // Carimbo da presença otimista: nasce uma vez por faixa.
+    // eslint-disable-next-line react-hooks/purity
+    const now = Date.now();
+    return {
+      user_id: me.id,
+      ...listeningNow,
+      title: listeningNow.title.slice(0, 220),
+      channel_name: listeningNow.channel_name.slice(0, 140),
+      updated_at: new Date(now).toISOString(),
+      expires_at: new Date(now + 240000).toISOString(),
+    };
+    // listeningKey resume a identidade da faixa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id, listeningPresenceEnabled, listeningKey]);
+  const ownListeningRef = useRef<ListeningPresence | null>(null);
+  useEffect(() => {
+    if (ownListeningNow) {
+      ownListeningRef.current = ownListeningNow;
+      return;
+    }
+    const last = ownListeningRef.current;
+    if (!last || listeningPresenceEnabled === false) return;
+    const show = window.setTimeout(() => setOwnPresenceGrace(last), 0);
+    const hide = window.setTimeout(() => {
+      ownListeningRef.current = null;
+      setOwnPresenceGrace(null);
+    }, 8000);
+    return () => {
+      window.clearTimeout(show);
+      window.clearTimeout(hide);
+    };
+    // listeningKey resume a identidade da faixa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listeningKey, listeningPresenceEnabled]);
+  const ownListeningPresence =
+    listeningPresenceEnabled === false ? null : ownListeningNow ?? ownPresenceGrace;
   useEffect(() => {
     if (!me) return;
     const supabase = getSupabase();
@@ -410,17 +479,33 @@ export default function SocialApp() {
           .maybeSingle();
         if (cancelled) return;
         if (settings && settings.show_listening_presence === false) {
+          setListeningPresenceEnabled(false);
           await supabase.from("now_listening").delete().eq("user_id", me.id);
           return;
         }
-        await supabase.from("now_listening").upsert({
+        setListeningPresenceEnabled(true);
+        const row = {
           user_id: me.id,
           ...listeningNow,
           title: listeningNow.title.slice(0, 220),
           channel_name: listeningNow.channel_name.slice(0, 140),
           updated_at: new Date().toISOString(),
+        };
+        // Validade de 4 min aguenta o bolso/tela bloqueada, onde o
+        // heartbeat é estrangulado. Se o banco recusar (regra antiga
+        // de 2 min num banco ainda não atualizado), tenta de novo
+        // com validade curta em vez de falhar em silêncio — era
+        // isso que fazia a presença nunca aparecer pra ninguém.
+        const { error } = await supabase.from("now_listening").upsert({
+          ...row,
           expires_at: new Date(Date.now() + 240000).toISOString(),
         });
+        if (error && !cancelled) {
+          await supabase.from("now_listening").upsert({
+            ...row,
+            expires_at: new Date(Date.now() + 110000).toISOString(),
+          });
+        }
       } catch {
         // Presença nunca pode quebrar a escuta.
       }
@@ -1453,7 +1538,7 @@ export default function SocialApp() {
 
   return (
     <ConsentGate me={me}>
-    <ListeningPresenceProvider meId={me.id} onJoin={joinListening}>
+    <ListeningPresenceProvider meId={me.id} ownPresence={ownListeningPresence} onJoin={joinListening}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-head">
@@ -1899,6 +1984,7 @@ export default function SocialApp() {
         )}
         {(view === "podcasts" || view === "radio") && backBar}
         <AudioExperience
+          meId={me.id}
           active={view === "podcasts" || view === "radio"}
           tab={view === "radio" ? "radio" : "podcast"}
           suspended={view === "reels"}
@@ -9732,9 +9818,14 @@ function SettingsView({
       if (settingsLoaded) {
         const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: me.id, ...settings });
         if (settingsError) settingsSaved = false;
-        else if (!settings.show_listening_presence) {
-          // Desligou a presença: some do avatar na hora.
-          await supabase.from("now_listening").delete().eq("user_id", me.id);
+        else {
+          window.dispatchEvent(new CustomEvent("movah-listening-presence-setting", {
+            detail: settings.show_listening_presence,
+          }));
+          if (!settings.show_listening_presence) {
+            // Desligou a presença: some do avatar na hora.
+            await supabase.from("now_listening").delete().eq("user_id", me.id);
+          }
         }
       }
       if (avatar && me.avatar_path && me.avatar_path !== avatarPath) {

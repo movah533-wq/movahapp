@@ -45,7 +45,28 @@ function formatTime(seconds: number): string {
 
 const MUTE_KEY = "movah-audio-mudo";
 
+/**
+ * Sessão do tocador nesta aba/app: atualizar a página só pausa —
+ * a mesma música volta na barrinha, na posição onde estava, e
+ * retoma se o navegador deixar tocar com som; se barrar, fica
+ * pausada pronta pra tocar. Fechar o tocador apaga a sessão.
+ */
+interface SavedAudioSession {
+  itemId: string;
+  queueIds: string[];
+  position: number;
+  duration: number;
+  wantPlay: boolean;
+  volume: number;
+  savedAt: number;
+}
+
+function audioSessionKey(meId: string): string {
+  return `movah-audio-session:${meId}`;
+}
+
 export default function AudioExperience({
+  meId,
   active,
   tab,
   suspended,
@@ -54,6 +75,8 @@ export default function AudioExperience({
   onPlayingChange,
   playRequest,
 }: {
+  /** Dono da sessão salva do tocador (atualizar a página retoma). */
+  meId: string;
   /** A tela de Podcasts/Rádio está aberta. */
   active: boolean;
   tab: AudioTab;
@@ -72,6 +95,9 @@ export default function AudioExperience({
   const [queue, setQueue] = useState<AudioCatalogItem[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  // Autoplay só na montagem do player da faixa: restaurado pausado
+  // nasce pausado, sem piscar som ao atualizar a página.
+  const [playerAutoplay, setPlayerAutoplay] = useState(true);
   const [muted, setMuted] = useState(
     () => typeof window !== "undefined" && window.localStorage.getItem(MUTE_KEY) === "1",
   );
@@ -86,6 +112,15 @@ export default function AudioExperience({
   const wasPlayingBeforeHiddenRef = useRef(false);
   const progressRef = useRef(progress);
   useEffect(() => { progressRef.current = progress; }, [progress]);
+  const restoredRef = useRef(false);
+  const restorePositionRef = useRef(0);
+  const restoreAppliedRef = useRef(true);
+  const queueRef = useRef<AudioCatalogItem[]>([]);
+  useEffect(() => { queueRef.current = queue; }, [queue]);
+  const currentIdRef = useRef<string | null>(null);
+  useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
+  const volumeRef = useRef(volume);
+  useEffect(() => { volumeRef.current = volume; }, [volume]);
 
   const current = useMemo(
     () => queue.find((item) => item.id === currentId) ?? items?.find((item) => item.id === currentId) ?? null,
@@ -116,6 +151,74 @@ export default function AudioExperience({
     }
   }, [muted, volume, sendCommand]);
 
+  const saveSession = useCallback(() => {
+    try {
+      const id = currentIdRef.current;
+      if (!id) return;
+      const saved: SavedAudioSession = {
+        itemId: id,
+        queueIds: queueRef.current.map((item) => item.id),
+        position: progressRef.current.current,
+        duration: progressRef.current.duration,
+        wantPlay: wantPlayRef.current,
+        volume: volumeRef.current,
+        savedAt: Date.now(),
+      };
+      window.sessionStorage.setItem(audioSessionKey(meId), JSON.stringify(saved));
+    } catch { /* sessão é conveniência: falhar não quebra a escuta */ }
+  }, [meId]);
+
+  const clearSession = useCallback(() => {
+    try { window.sessionStorage.removeItem(audioSessionKey(meId)); } catch { /* idem */ }
+  }, [meId]);
+
+  // Guarda a sessão enquanto toca/pausa e ao sair da página, pra
+  // atualizar só pausar e voltar do jeito que estava.
+  const progressSecond = Math.floor(progress.current);
+  useEffect(() => {
+    if (!currentId) return;
+    saveSession();
+  }, [currentId, queue, playing, progressSecond, saveSession]);
+  useEffect(() => {
+    const onHide = () => saveSession();
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [saveSession]);
+
+  // Restaura a sessão ao abrir/atualizar: mesma música e fila,
+  // posição de onde parou. Se estava tocando, tenta retomar; se o
+  // navegador barrar o som automático, a barrinha fica visível
+  // pausada, pronta pra tocar — e a presença só acende quando o
+  // player confirmar que está tocando de verdade.
+  useEffect(() => {
+    if (restoredRef.current || !items || currentId) return;
+    if (playRequest) { restoredRef.current = true; return; }
+    restoredRef.current = true;
+    try {
+      const raw = window.sessionStorage.getItem(audioSessionKey(meId));
+      if (!raw) return;
+      const saved = JSON.parse(raw) as SavedAudioSession;
+      if (!saved.itemId || Date.now() - saved.savedAt > 6 * 60 * 60 * 1000) return;
+      const item = items.find((row) => row.id === saved.itemId);
+      if (!item) return;
+      const restoredQueue = (saved.queueIds ?? [])
+        .map((id) => items.find((row) => row.id === id))
+        .filter((row): row is AudioCatalogItem => Boolean(row));
+      // Restauração única a partir da sessão salva neste aparelho.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQueue(restoredQueue.length ? restoredQueue : items.filter((row) => row.kind === item.kind));
+      setVolume(typeof saved.volume === "number" ? saved.volume : 100);
+      setProgress({ current: saved.position || 0, duration: saved.duration || 0 });
+      restorePositionRef.current = saved.position || 0;
+      restoreAppliedRef.current = !(saved.position > 2);
+      wantPlayRef.current = Boolean(saved.wantPlay);
+      setPlayerAutoplay(Boolean(saved.wantPlay));
+      setCurrentId(item.id);
+    } catch { /* sessão ilegível: começa limpo */ }
+    // Restaura uma vez, quando a lista chega.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, meId]);
+
   const playItem = useCallback((item: AudioCatalogItem, list: AudioCatalogItem[]) => {
     setQueue(list.length ? list : [item]);
     if (item.id === currentId) {
@@ -126,8 +229,11 @@ export default function AudioExperience({
     }
     readyRef.current = false;
     playingRef.current = false;
+    restorePositionRef.current = 0;
+    restoreAppliedRef.current = true;
     setProgress({ current: 0, duration: 0 });
     wantPlayRef.current = true;
+    setPlayerAutoplay(true);
     setCurrentId(item.id);
   }, [currentId, applySound, sendCommand]);
 
@@ -216,7 +322,7 @@ export default function AudioExperience({
   useEffect(() => {
     if (!currentId) return;
     const retry = window.setInterval(() => {
-      if (!wantPlayRef.current || playingRef.current) return;
+      if (!wantPlayRef.current || playingRef.current || suspended) return;
       frameRef.current?.contentWindow?.postMessage(
         JSON.stringify({ event: "listening", id: currentId }),
         "https://www.youtube-nocookie.com",
@@ -225,7 +331,7 @@ export default function AudioExperience({
       sendCommand("playVideo");
     }, 800);
     return () => window.clearInterval(retry);
-  }, [currentId, applySound, sendCommand]);
+  }, [currentId, suspended, applySound, sendCommand]);
 
   // Sessão de mídia do sistema: capa, título e canal na tela
   // bloqueada e nos controles do fone (tocar/pausar, anterior,
@@ -345,7 +451,7 @@ export default function AudioExperience({
         <iframe
           key={current.id}
           ref={frameRef}
-          src={youTubeEmbedUrl(current.youtube_video_id, { autoplay: true, muted })}
+          src={youTubeEmbedUrl(current.youtube_video_id, { autoplay: playerAutoplay, muted })}
           title={current.title}
           allow="autoplay; encrypted-media; picture-in-picture"
           referrerPolicy="strict-origin-when-cross-origin"
@@ -356,7 +462,12 @@ export default function AudioExperience({
               "https://www.youtube-nocookie.com",
             );
             applySound();
-            if (wantPlayRef.current) sendCommand("playVideo");
+            if (!restoreAppliedRef.current && restorePositionRef.current > 2) {
+              sendCommand("seekTo", [restorePositionRef.current, true]);
+              restoreAppliedRef.current = true;
+            }
+            if (wantPlayRef.current && !suspended) sendCommand("playVideo");
+            else sendCommand("pauseVideo");
           }}
         />
       </div>
@@ -522,6 +633,7 @@ export default function AudioExperience({
             aria-label="Parar e fechar"
             onClick={() => {
               wantPlayRef.current = false;
+              clearSession();
               sendCommand("pauseVideo");
               setCurrentId(null);
               setPlaying(false);
