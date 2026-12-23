@@ -42,7 +42,12 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           dangerouslySetInnerHTML={{
             __html:
               "window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__movahInstallPrompt=e;});" +
-              "window.addEventListener('appinstalled',function(){window.__movahInstallPrompt=null;});",
+              "window.addEventListener('appinstalled',function(){window.__movahInstallPrompt=null;});" +
+              // Cor do aplicativo escolhida pela pessoa: aplica antes
+              // de pintar, pra não piscar o roxo padrão.
+              "try{var tc=localStorage.getItem('movah-theme-choice');var tv=localStorage.getItem('movah-theme-vars');" +
+              "if(tc&&tc!=='movah'&&tv){document.documentElement.dataset.movahTheme=tc.indexOf('custom:')===0?'custom':tc;" +
+              "var vars=JSON.parse(tv);for(var k in vars)document.documentElement.style.setProperty(k,vars[k]);}}catch(e){}",
           }}
         />
         <AppGuard />

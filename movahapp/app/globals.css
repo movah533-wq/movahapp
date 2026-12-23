@@ -7377,3 +7377,91 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
   .mobile-nav button.create .nav-icon { width: 28px; height: 28px; }
   .mobile-nav button.active::after { bottom: 4px; }
 }
+
+/* ===== Temas de cor escolhidos pela pessoa =====
+   Fundo, cards do feed/perfil, menu inferior/lateral e barra
+   superior seguem a cor escolhida nas Configurações. O padrão
+   Movah não entra aqui: sem tema, nada muda. Logo e destaques
+   acompanham em degradê harmônico da mesma cor. */
+html[data-movah-theme]:not([data-movah-theme="movah"]) body {
+  background: radial-gradient(circle at top left, var(--theme-glow) 0, var(--bg) 42rem);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .card,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .post,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .panel {
+  background: linear-gradient(180deg, var(--card-2), var(--card));
+  border-color: var(--line);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .topbar {
+  background: var(--theme-topbar);
+  border-color: var(--line);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .mobile-nav {
+  background: linear-gradient(180deg, var(--theme-nav-a), var(--theme-nav-b));
+  border-color: var(--line);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .mobile-nav button.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .nav button.active {
+  background: linear-gradient(135deg, var(--theme-active), transparent);
+  color: #ffffff;
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .mobile-nav button.create,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .btn:not(.secondary):not(.danger):not(.google) {
+  background: linear-gradient(135deg, var(--theme-btn-a), var(--theme-btn-b) 52%, var(--theme-btn-c));
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .drawer {
+  background: radial-gradient(circle at top left, var(--theme-glow), transparent 17rem), linear-gradient(180deg, var(--card), var(--theme-deep) 62%);
+  border-right-color: var(--line);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .story-ring {
+  background: conic-gradient(from 180deg, var(--theme-btn-a), var(--theme-btn-b), var(--theme-btn-c), var(--theme-btn-a));
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) select,
+html[data-movah-theme]:not([data-movah-theme="movah"]) select option {
+  background-color: var(--theme-select);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) input:focus,
+html[data-movah-theme]:not([data-movah-theme="movah"]) textarea:focus,
+html[data-movah-theme]:not([data-movah-theme="movah"]) select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--theme-active);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .icon-badge {
+  background: linear-gradient(135deg, var(--theme-btn-b), var(--theme-btn-c));
+  border-color: var(--bg-2);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .modal,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .story-viewers,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .reel-comments {
+  background: linear-gradient(180deg, var(--card-2), var(--card));
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .nav-section-title {
+  color: var(--muted);
+  opacity: .75;
+}
+
+/* Escolha da cor nas Configurações: amostras com prévia. */
+.theme-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: .6rem; }
+.theme-swatch {
+  display: grid; gap: .45rem; justify-items: start; text-align: left;
+  padding: .6rem; border-radius: 16px; border: 2px solid var(--line);
+  background: rgba(255,255,255,.04); color: var(--text); font-weight: 800; font-size: .88rem;
+  min-height: 44px;
+}
+.theme-swatch.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--theme-active, rgba(168,85,247,.25)); }
+.theme-swatch-preview {
+  width: 100%; height: 40px; border-radius: 10px; position: relative; overflow: hidden;
+  border: 1px solid rgba(255,255,255,.14);
+}
+.theme-swatch-preview::after {
+  content: ""; position: absolute; left: 8px; right: 26px; top: 8px; height: 10px;
+  border-radius: 999px; background: rgba(255,255,255,.28);
+}
+.theme-swatch-dot {
+  position: absolute; right: 7px; bottom: 7px; width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.65);
+}
+.theme-custom-row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.theme-custom-row input[type="color"] {
+  width: 56px; height: 44px; padding: 2px; border-radius: 12px; cursor: pointer;
+}

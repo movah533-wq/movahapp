@@ -8,6 +8,7 @@ import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import AudioExperience from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import { OnlinePresenceProvider } from "@/components/OnlinePresence";
+import { THEME_PRESETS, applyTheme, storedThemeChoice, themeVars } from "@/lib/theme";
 import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
@@ -396,6 +397,24 @@ export default function SocialApp() {
   const listeningKey = listeningNow
     ? `${listeningNow.source}:${listeningNow.item_id ?? listeningNow.post_id ?? ""}`
     : "";
+  // Cor do aplicativo: a deste aparelho entra na hora; a salva
+  // na conta manda (vale em outro aparelho também).
+  useEffect(() => { applyTheme(storedThemeChoice()); }, []);
+  useEffect(() => {
+    if (!me) return;
+    let cancelled = false;
+    void getSupabase()
+      .from("user_settings")
+      .select("theme")
+      .eq("user_id", me.id)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (cancelled || error || !data) return;
+        applyTheme(typeof data.theme === "string" && data.theme ? data.theme : "movah");
+      }, () => undefined);
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id]);
   useEffect(() => {
     if (!me) return;
     let cancelled = false;
@@ -9739,6 +9758,7 @@ function SettingsView({
     notify_messages: true,
     show_listening_presence: true,
     show_online_presence: true,
+    theme: "movah",
   });
   const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -9777,11 +9797,24 @@ function SettingsView({
           notify_messages: data.notify_messages,
           show_listening_presence: data.show_listening_presence !== false,
           show_online_presence: data.show_online_presence !== false,
+          theme: typeof data.theme === "string" && data.theme ? data.theme : "movah",
         });
         setSettingsLoaded(true);
       }, () => { if (!cancelled) setSettingsLoadFailed(true); });
     return () => { cancelled = true; };
   }, [me.id]);
+
+  // Cor do aplicativo: aplica na hora (prévia de verdade) e já
+  // salva na conta, pra valer em outro aparelho também.
+  async function chooseTheme(choice: string) {
+    setSettings((current) => ({ ...current, theme: choice }));
+    applyTheme(choice);
+    const { error } = await getSupabase()
+      .from("user_settings")
+      .upsert({ user_id: me.id, theme: choice });
+    if (error) onError("A cor mudou neste aparelho, mas não salvou na sua conta agora. Tente de novo daqui a pouco.");
+    else onNotice("Cor do aplicativo atualizada.");
+  }
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
@@ -10137,6 +10170,52 @@ function SettingsView({
               toda a Movah. Vamos pedir sua confirmação antes de salvar.
             </p>
           )}
+          <h2>Cor do aplicativo</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Escolha a cor do fundo, dos cards, do menu e da barra de cima.
+            Aplica na hora e fica salva na sua conta.
+          </p>
+          <div className="theme-swatches" role="radiogroup" aria-label="Cor do aplicativo">
+            {THEME_PRESETS.map((preset) => {
+              const vars = themeVars(preset.base);
+              const selected = settings.theme === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`theme-swatch${selected ? " selected" : ""}`}
+                  onClick={() => void chooseTheme(preset.id)}
+                >
+                  <span
+                    className="theme-swatch-preview"
+                    style={{ background: `linear-gradient(135deg, ${vars["--card-2"]}, ${vars["--bg"]})` }}
+                  >
+                    <span className="theme-swatch-dot" style={{ background: preset.base }} />
+                  </span>
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="theme-custom-row">
+            <input
+              type="color"
+              aria-label="Cor personalizada"
+              value={settings.theme.startsWith("custom:") ? settings.theme.slice("custom:".length) : "#7c3aed"}
+              onChange={(e) => {
+                const choice = `custom:${e.target.value}`;
+                setSettings((current) => ({ ...current, theme: choice }));
+                applyTheme(choice);
+              }}
+              onBlur={(e) => void chooseTheme(`custom:${e.target.value}`)}
+            />
+            <span className="muted small">
+              Ou escolha uma cor sua{settings.theme.startsWith("custom:") ? " (em uso agora)" : ""}.
+              O fundo fica escuro nessa cor, pra leitura continuar fácil.
+            </span>
+          </div>
           <h2>Notificações</h2>
           {!settingsLoaded && !settingsLoadFailed && <p className="muted small">Carregando suas configurações...</p>}
           {settingsLoadFailed && (
