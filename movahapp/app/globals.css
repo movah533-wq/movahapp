@@ -7207,3 +7207,70 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
 @media (max-width: 390px) {
   .main > .post, .main > .skeleton-list { margin-inline: -.55rem; }
 }
+
+/* Barra superior: menu + fone da Rádio Movah à esquerda, M no
+   centro absoluto, mensagem + notificação juntas à direita. */
+.topbar-left-actions { display: inline-flex; gap: .2rem; align-items: center; position: relative; z-index: 2; }
+.topbar-radio-btn.active { color: #f0abfc; }
+@media (max-width: 430px) {
+  /* Quatro ícones + M sem apertar: alvo de toque continua ≥44px. */
+  .topbar .round-icon-btn { width: 48px; }
+  .topbar .round-icon-btn .ui-icon { width: 34px; height: 34px; }
+  .topbar-left-actions, .topbar-actions { gap: .1rem; }
+}
+@media (max-width: 360px) {
+  .topbar .round-icon-btn { width: 44px; }
+  .topbar .round-icon-btn .ui-icon { width: 32px; height: 32px; }
+  .topbar .brand-logo-button .topbar-mark { width: 50px; height: 50px; }
+}
+
+/* Explorar limpo: coluna travada na largura da tela (seção não cresce
+   com o carrossel, senão o trilho nunca transborda pra deslizar),
+   atalhos pequenos numa fileira só e trilhos deslizando com o dedo
+   sem travar a rolagem vertical da página. */
+.explore-view { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+.explore-view > * { min-width: 0; max-width: 100%; }
+.explore-view > section { min-width: 0; }
+.explore-reels-rail, .explore-official-rail, .explore-tags-rail,
+.explore-goals, .discovery-shortcuts {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.explore-reels-rail::-webkit-scrollbar, .explore-official-rail::-webkit-scrollbar,
+.explore-tags-rail::-webkit-scrollbar, .explore-goals::-webkit-scrollbar,
+.discovery-shortcuts::-webkit-scrollbar { display: none; }
+.explore-reels-rail > *, .explore-official-rail > *,
+.explore-tags-rail > *, .explore-goals > * {
+  touch-action: pan-x pan-y;
+  -webkit-user-drag: none;
+}
+.explore-reel-tile { flex-basis: 104px; border-radius: 14px; }
+.explore-official-card { flex-basis: 196px; }
+.explore-section-title { margin: .35rem 0 .55rem; font-size: 1.02rem; }
+
+/* Atalhos: pílulas compactas numa fileira arrastável, sem card gigante. */
+.discovery-shortcuts {
+  display: flex;
+  gap: .5rem;
+  margin: 0;
+  padding-bottom: .15rem;
+}
+.discovery-shortcut {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 46px;
+  padding: .45rem .85rem .45rem .5rem;
+  border-radius: 999px;
+  text-align: left;
+  touch-action: pan-x pan-y;
+}
+.discovery-shortcut-icon { width: 34px; height: 34px; flex: 0 0 auto; }
+.discovery-shortcut strong { font-size: .88rem; white-space: nowrap; }
+.discovery-shortcut small { display: none; }

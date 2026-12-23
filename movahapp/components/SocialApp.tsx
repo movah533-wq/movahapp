@@ -1571,16 +1571,28 @@ export default function SocialApp() {
 
       <main className="main">
         <header className="topbar">
-          <button
-            type="button"
-            className="round-icon-btn"
-            aria-label="Abrir menu"
-            aria-expanded={menuOpen}
-            aria-controls="movah-menu"
-            onClick={() => setMenuOpen(true)}
-          >
-            <NavIcon target="menu" />
-          </button>
+          <span className="topbar-left-actions">
+            <button
+              type="button"
+              className="round-icon-btn"
+              aria-label="Abrir menu"
+              aria-expanded={menuOpen}
+              aria-controls="movah-menu"
+              onClick={() => setMenuOpen(true)}
+            >
+              <NavIcon target="menu" />
+            </button>
+            <button
+              type="button"
+              className={`round-icon-btn topbar-radio-btn ${view === "radio" ? "active" : ""}`}
+              aria-label="Rádio Movah"
+              aria-current={view === "radio" ? "page" : undefined}
+              title="Rádio Movah"
+              onClick={() => navigate("radio")}
+            >
+              <Icon name="headphones" size={22} className="nav-icon" />
+            </button>
+          </span>
           <button type="button" className="brand-logo-button" aria-label="Movah — voltar ao início" title="Voltar ao início" onClick={goHome}>
             <MovahLogo className="brand-logo topbar-mark" markOnly />
           </button>
@@ -2605,30 +2617,6 @@ function ExploreView({
         </div>
       )}
 
-      {!searching && showGoals && (
-        <div className="goal-chips explore-goals" aria-label="Filtrar por meta">
-          <button
-            type="button"
-            className={`goal-chip ${selectedGoal === null ? "active" : ""}`}
-            onClick={() => pickGoal(null)}
-          >
-            Todas as metas
-          </button>
-          {goals.map((row) => (
-            <button
-              key={row.goal}
-              type="button"
-              className={`goal-chip ${selectedGoal === row.goal ? "active" : ""}`}
-              aria-pressed={selectedGoal === row.goal}
-              onClick={() => pickGoal(selectedGoal === row.goal ? null : row.goal)}
-            >
-              {row.goal}
-              <span className="muted small">{row.count}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
       {!searching && visibleReels.length > 0 && (
         <section aria-label="Movah Play">
           <h2 className="explore-section-title">Movah Play</h2>
@@ -2739,6 +2727,30 @@ function ExploreView({
       )}
       {searching && tab === "hashtags" && matchingTags.length === 0 && !searchBusy && (
         <p className="muted" role="status">Nenhuma hashtag encontrada para “{searchedTerm}”.</p>
+      )}
+
+      {!searching && showGoals && (
+        <div className="goal-chips explore-goals" aria-label="Filtrar por meta">
+          <button
+            type="button"
+            className={`goal-chip ${selectedGoal === null ? "active" : ""}`}
+            onClick={() => pickGoal(null)}
+          >
+            Todas as metas
+          </button>
+          {goals.map((row) => (
+            <button
+              key={row.goal}
+              type="button"
+              className={`goal-chip ${selectedGoal === row.goal ? "active" : ""}`}
+              aria-pressed={selectedGoal === row.goal}
+              onClick={() => pickGoal(selectedGoal === row.goal ? null : row.goal)}
+            >
+              {row.goal}
+              <span className="muted small">{row.count}</span>
+            </button>
+          ))}
+        </div>
       )}
 
       {(!searching || tab === "all" || tab === "posts") && (
