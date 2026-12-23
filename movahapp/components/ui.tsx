@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLA
 import type { Profile } from "@/lib/types";
 import { Icon, IconButton } from "@/components/icons";
 import { useListeningPresence, useOpenListeningPresence } from "@/components/ListeningPresence";
+import { useOnlinePresence } from "@/components/OnlinePresence";
 import { isTopOverlay, openOverlay } from "@/lib/overlay";
 import { lockScroll } from "@/lib/scrollLock";
 import { signedUrl, signedUrlBatched, signedUrlIssuedAt } from "@/lib/supabase";
@@ -313,8 +314,11 @@ export function Avatar({ profile, size }: { profile?: Profile | null; size?: num
   // sem roubar o toque normal do avatar (perfil, story...).
   const presence = useListeningPresence(profile?.id);
   const openPresence = useOpenListeningPresence();
+  // Bolinha verde: online agora de verdade. Convive com o selo
+  // de ouvindo música sem um cobrir o outro.
+  const onlineNow = useOnlinePresence(profile?.id);
   return (
-    <span className={presence ? "avatar-wrap listening" : "avatar-wrap"}>
+    <span className={`avatar-wrap${presence ? " listening" : ""}${onlineNow ? " online" : ""}`}>
       <span className="avatar" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
         {profile?.avatar_url ? (
           <SignedImage
@@ -330,6 +334,9 @@ export function Avatar({ profile, size }: { profile?: Profile | null; size?: num
           initials
         )}
       </span>
+      {onlineNow && (
+        <span className="online-dot" role="img" aria-label="Online agora" title="Online agora" />
+      )}
       {presence && (
         <span
           className="listening-badge"

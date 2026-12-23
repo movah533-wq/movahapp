@@ -7,6 +7,7 @@ import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import AudioExperience from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
+import { OnlinePresenceProvider } from "@/components/OnlinePresence";
 import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
@@ -1538,6 +1539,7 @@ export default function SocialApp() {
 
   return (
     <ConsentGate me={me}>
+    <OnlinePresenceProvider meId={me.id}>
     <ListeningPresenceProvider meId={me.id} ownPresence={ownListeningPresence} onJoin={joinListening}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
@@ -2100,6 +2102,7 @@ export default function SocialApp() {
       )}
     </div>
     </ListeningPresenceProvider>
+    </OnlinePresenceProvider>
     </ConsentGate>
   );
 }
@@ -9720,6 +9723,7 @@ function SettingsView({
     notify_follows: true,
     notify_messages: true,
     show_listening_presence: true,
+    show_online_presence: true,
   });
   const [soundsOn, setSoundsOn] = useState(() => notificationSoundsEnabled());
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -9757,6 +9761,7 @@ function SettingsView({
           notify_follows: data.notify_follows,
           notify_messages: data.notify_messages,
           show_listening_presence: data.show_listening_presence !== false,
+          show_online_presence: data.show_online_presence !== false,
         });
         setSettingsLoaded(true);
       }, () => { if (!cancelled) setSettingsLoadFailed(true); });
@@ -9837,6 +9842,13 @@ function SettingsView({
           if (!settings.show_listening_presence) {
             // Desligou a presença: some do avatar na hora.
             await supabase.from("now_listening").delete().eq("user_id", me.id);
+          }
+          window.dispatchEvent(new CustomEvent("movah-online-presence-setting", {
+            detail: settings.show_online_presence,
+          }));
+          if (!settings.show_online_presence) {
+            // Desligou o online: bolinha verde some na hora.
+            await supabase.from("online_presence").delete().eq("user_id", me.id);
           }
         }
       }
@@ -10145,6 +10157,21 @@ function SettingsView({
           <p className="muted small" style={{ margin: 0 }}>
             Quem tocar no selo da sua foto vê o que está tocando naquele momento e pode ouvir junto.
             Só o agora: nada fica guardado como histórico, e pausou, some.
+          </p>
+          <h2>Online agora</h2>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.show_online_presence}
+              disabled={!settingsLoaded}
+              onChange={(e) => setSettings({ ...settings, show_online_presence: e.target.checked })}
+            />
+            Mostrar a bolinha verde quando eu estiver online na Movah
+          </label>
+          <p className="muted small" style={{ margin: 0 }}>
+            A bolinha aparece só com o aplicativo aberto e some pouco depois de sair.
+            Não mostramos o horário da última vez. Se você desligar, não aparece online
+            e também não vê quem está online.
           </p>
           <div className="row">
             <button

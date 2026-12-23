@@ -279,6 +279,19 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
           der no aparelho.
         </li>
         <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
+        <li>
+          <strong>Presença no aplicativo:</strong> enquanto você usa a Movah,
+          uma bolinha verde pode mostrar que você está online e, se você
+          estiver ouvindo música/podcast ou assistindo ao Movah Play, o selo
+          da sua foto pode mostrar o que está tocando naquele momento. É só o
+          agora, com validade de segundos: fechou, saiu ou pausou, some. Não
+          mostramos horário de última vez nem guardamos histórico do que você
+          ouviu. Perfil privado só mostra presença para seguidores aceitos, e
+          pessoa bloqueada nunca vê. Você desliga cada presença nas
+          configurações; desligando o online, você também não vê quem está
+          online. Base: execução do contrato, com a sua escolha nas
+          configurações valendo a qualquer momento.
+        </li>
         <li><strong>Compras:</strong> pedidos, itens, endereço de entrega (inclusive correções feitas por você enquanto o pedido aguarda Pix), código da solicitação, status do Pix manual e o aviso “já paguei”, quando você o envia. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
         <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
         <li>

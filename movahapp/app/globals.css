@@ -7005,6 +7005,18 @@ body.audio-mini-open .shell { padding-bottom: 6rem; }
   border: 2px solid var(--bg, #07030d); color: #fff;
   box-shadow: 0 4px 14px rgba(217, 70, 239, .45);
 }
+/* Bolinha verde de online: canto inferior direito, igual às
+   outras redes. Com o selo de ouvindo música junto, o selo
+   sobe pro canto superior direito pra nenhum cobrir o outro. */
+.online-dot {
+  position: absolute; right: -1px; bottom: -1px; z-index: 3;
+  width: clamp(11px, 27%, 19px); aspect-ratio: 1; border-radius: 50%;
+  background: #22c55e;
+  border: 2.5px solid var(--bg, #07030d);
+  box-shadow: 0 2px 8px rgba(34, 197, 94, .55);
+  pointer-events: none;
+}
+.avatar-wrap.online .listening-badge { top: -3px; bottom: auto; }
 .listening-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
 .listening-eq i {
   width: 3px; border-radius: 2px; background: currentColor; height: 100%;
