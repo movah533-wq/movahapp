@@ -7350,3 +7350,24 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
 @media (max-width: 760px) {
   .story-add-badge { top: 56px; bottom: auto; }
 }
+
+/* Menu inferior mais baixo, mantendo a harmonia aprovada:
+   altura enxuta, + redondo no meio e toque confortável.
+   --mobile-nav-h menor também desce a barrinha do áudio e
+   devolve respiro ao fim do conteúdo. */
+:root { --mobile-nav-h: 56px; }
+@media (max-width: 1024px) {
+  .mobile-nav {
+    bottom: max(.55rem, var(--safe-bottom));
+    padding: .3rem .5rem;
+    border-radius: 26px;
+  }
+  .mobile-nav button { height: 46px; min-width: 46px; border-radius: 18px; }
+  .mobile-nav button .nav-icon { width: 26px; height: 26px; }
+  .mobile-nav button.create {
+    width: 52px; height: 52px; margin-top: -16px;
+    border-radius: 50%;
+  }
+  .mobile-nav button.create .nav-icon { width: 27px; height: 27px; }
+  .mobile-nav button.active::after { bottom: 4px; }
+}
