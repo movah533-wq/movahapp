@@ -7363,11 +7363,17 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
     border-radius: 26px;
   }
   .mobile-nav button { height: 46px; min-width: 46px; border-radius: 18px; }
-  .mobile-nav button .nav-icon { width: 26px; height: 26px; }
+  /* Ícones um pouco maiores: sobrava espaço dentro do menu.
+     Explorar, Movah Play (o M) e Shopping crescem um tiquinho mais,
+     porque o desenho deles é mais leve que o da casa. */
+  .mobile-nav button .nav-icon { width: 28px; height: 28px; }
+  .mobile-nav button.nav-explore .nav-icon,
+  .mobile-nav button.nav-reels .nav-icon,
+  .mobile-nav button.nav-shopping .nav-icon { width: 31px; height: 31px; }
   .mobile-nav button.create {
     width: 52px; height: 52px; margin-top: -16px;
     border-radius: 50%;
   }
-  .mobile-nav button.create .nav-icon { width: 27px; height: 27px; }
+  .mobile-nav button.create .nav-icon { width: 28px; height: 28px; }
   .mobile-nav button.active::after { bottom: 4px; }
 }

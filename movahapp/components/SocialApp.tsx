@@ -2036,7 +2036,7 @@ export default function SocialApp() {
           <button
             key={item.target}
             type="button"
-            className={`${isNavActive(item.target) ? "active" : ""} ${item.target === "create" ? "create" : ""}`}
+            className={`nav-${item.target} ${isNavActive(item.target) ? "active" : ""} ${item.target === "create" ? "create" : ""}`}
             aria-label={item.label}
             aria-current={isNavActive(item.target) ? "page" : undefined}
             onClick={() => navigate(item.target)}

@@ -134,13 +134,13 @@ export function Icon({
           </linearGradient>
         </defs>
         <rect x="2.2" y="2.2" width="19.6" height="19.6" rx="5.5" fill="#050308" stroke={`url(#${grad})`} strokeWidth="1.7" />
-        <path
-          d="M6 17.6V6.8h2.7L11 10.1l2.3-3.3H16v10.8l-2.8-2.7v-4.1L11 13.3 8.8 10.8v4.1Z"
-          fill={`url(#${grad})`}
-          stroke={`url(#${grad})`}
-          strokeWidth="0.9"
-          strokeLinejoin="round"
-        />
+        {/* Mesmo M arredondado da logo oficial, só reduzido pra caber no ícone. */}
+        <g transform="translate(-0.05 -0.1) scale(0.225)">
+          <path
+            d="M30.0 72.3 Q26 76 26.0 70.5 L26.0 31.8 Q26 28 29.8 28.0 L37.1 28.0 Q39 28 40.1 29.6 L46.9 38.8 Q50 43 53.1 38.8 L59.9 29.6 Q61 28 62.9 28.0 L70.2 28.0 Q74 28 74.0 31.8 L74.0 70.5 Q74 76 70.0 72.3 L61.2 64.1 Q60 63 60.0 61.3 L60.0 50.5 Q60 45 56.5 49.2 L52.9 53.5 Q50 57 47.1 53.5 L43.5 49.2 Q40 45 40.0 50.5 L40.0 61.3 Q40 63 38.8 64.1 L30.0 72.3 Z"
+            fill={`url(#${grad})`}
+          />
+        </g>
         <circle cx="17.4" cy="17.4" r="4.7" fill={`url(#${grad})`} stroke="#050308" strokeWidth="1.4" />
         <path d="m16.1 15.3 3.4 2.1-3.4 2.1Z" fill="#ffffff" />
       </svg>
