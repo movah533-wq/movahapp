@@ -7400,12 +7400,26 @@ function MessagesView({
   // mensagem e os botões ficam cortados atrás do teclado.
   const [chatViewport, setChatViewport] = useState<{ height: number; offsetTop: number } | null>(null);
   useEffect(() => {
-    if (!mobileChatOpen || window.innerWidth > 760) return;
+    if (!mobileChatOpen) return;
+    // Conversa aberta no celular é tela cheia: o menu inferior, a
+    // barra de cima e a barrinha do áudio somem de verdade (CSS),
+    // senão o menu fixo aparece no vão entre o campo de mensagem
+    // e o teclado quando a conversa encolhe pra área visível.
+    document.body.classList.add("movah-chat-open");
+    if (window.innerWidth > 760) {
+      return () => document.body.classList.remove("movah-chat-open");
+    }
     const viewport = window.visualViewport;
     const timers: number[] = [];
     const update = () => {
       if (viewport) {
         setChatViewport({ height: viewport.height, offsetTop: viewport.offsetTop });
+        // Teclado aberto: área visível bem menor que a janela, ou
+        // campo de mensagem focado (aparelho que encolhe a janela
+        // junto com o teclado não mostra diferença de altura).
+        const keyboardOpen = window.innerHeight - viewport.height - viewport.offsetTop > 120
+          || document.activeElement === textareaRef.current;
+        document.body.classList.toggle("movah-keyboard-open", keyboardOpen);
       }
       if (nearBottomRef.current) {
         window.requestAnimationFrame(() => {
@@ -7438,6 +7452,7 @@ function MessagesView({
       window.removeEventListener("orientationchange", updateSoon);
       document.removeEventListener("focusin", updateSoon);
       document.removeEventListener("focusout", updateSoon);
+      document.body.classList.remove("movah-chat-open", "movah-keyboard-open");
       setChatViewport(null);
     };
   }, [mobileChatOpen]);

@@ -7288,3 +7288,40 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
 .discovery-shortcut-icon { width: 34px; height: 34px; flex: 0 0 auto; }
 .discovery-shortcut strong { font-size: .88rem; white-space: nowrap; }
 .discovery-shortcut small { display: none; }
+
+/* ===== Conversa no celular com teclado aberto =====
+   A conversa encolhe pra área visível acima do teclado; sem isto o
+   menu inferior fixo aparecia no vão entre o campo de mensagem e
+   o teclado, e o topo ficava apertado sob a barra do aparelho. */
+@media (max-width: 760px) {
+  body.movah-chat-open .mobile-nav,
+  body.movah-chat-open .topbar,
+  body.movah-chat-open .audio-mini,
+  body.movah-chat-open .audio-docked {
+    display: none !important;
+  }
+  .messages-layout.chat-open .chat {
+    z-index: 120;
+  }
+  /* Fundo sólido cobrindo a tela toda atrás da conversa: nenhum
+     vão entre o campo e o teclado mostra a tela de trás. */
+  .messages-layout.chat-open .chat::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: #07030e;
+    pointer-events: none;
+  }
+  /* Topo da conversa com respiro da barra/câmera do aparelho. */
+  .messages-layout.chat-open .chat-head {
+    min-height: calc(66px + var(--safe-top) + var(--top-breath, 0px));
+    padding-top: calc(.8rem + var(--safe-top) + var(--top-breath, 0px));
+    padding-bottom: .6rem;
+  }
+  /* Teclado aberto: campo colado acima dele, sem o respiro da
+     área segura inferior empurrando o campo pra cima. */
+  body.movah-keyboard-open .messages-layout.chat-open .chat-form {
+    padding-bottom: .55rem;
+  }
+}
