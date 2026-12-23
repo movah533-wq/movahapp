@@ -71,6 +71,49 @@ export function useOpenListeningPresence() {
   return useContext(ListeningContext).openPresence;
 }
 
+/**
+ * Pílula com o nome do que a pessoa está ouvindo agora, visível sem
+ * precisar tocar — junto do nome/avatar onde couber (stories, feed,
+ * perfil, mensagens, comentários). Tocar abre a folha com
+ * “Ouvir junto”. Some sozinha quando a presença expira/pausa.
+ */
+export function ListeningPill({
+  profile,
+  className = "",
+}: {
+  profile?: Profile | null;
+  className?: string;
+}) {
+  const presence = useListeningPresence(profile?.id);
+  const openPresence = useOpenListeningPresence();
+  if (!presence) return null;
+  const verb = presence.source === "play" ? "Assistindo" : "Ouvindo";
+  return (
+    <span
+      className={`listening-pill ${className}`.trim()}
+      role="button"
+      tabIndex={0}
+      aria-label={`${verb} agora: ${presence.title}. Toque para ${presence.source === "play" ? "assistir" : "ouvir"} junto`}
+      title={`${verb} agora: ${presence.title}`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPresence(presence, profile);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+          openPresence(presence, profile);
+        }
+      }}
+    >
+      <span className="listening-eq" aria-hidden="true"><i /><i /><i /></span>
+      <span className="listening-pill-title">{presence.title}</span>
+    </span>
+  );
+}
+
 const SOURCE_LABEL: Record<ListeningSource, string> = {
   radio: "Ouvindo na Rádio Movah",
   podcast: "Ouvindo podcast",

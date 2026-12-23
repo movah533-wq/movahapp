@@ -7003,6 +7003,32 @@ button.audio-item { cursor: pointer; }
   0%, 100% { transform: scaleY(.35); }
   50% { transform: scaleY(1); }
 }
+.listening-pill {
+  display: inline-flex; align-items: center; gap: .38rem;
+  max-width: 100%; min-width: 0; cursor: pointer;
+  padding: .22rem .55rem; border-radius: 999px;
+  color: #f5d0fe; font-size: .72rem; font-weight: 700; line-height: 1.25;
+  background: linear-gradient(90deg, rgba(124,58,237,.34), rgba(217,70,239,.26), rgba(249,115,22,.24));
+  border: 1px solid rgba(240,171,252,.45);
+  box-shadow: 0 4px 14px rgba(217,70,239,.22);
+  vertical-align: middle;
+}
+.listening-pill .listening-eq { height: 9px; flex: 0 0 auto; }
+.listening-pill-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.listening-pill:focus-visible { outline: 2px solid #f0abfc; outline-offset: 2px; }
+.story-listening { max-width: 92px; font-size: .62rem; padding: .18rem .42rem; }
+.messages-person-listening { max-width: 92px; font-size: .62rem; padding: .18rem .42rem; }
+.profile-listening { margin-top: .45rem; max-width: min(100%, 420px); font-size: .8rem; }
+.post-listening, .conversation-listening, .chat-listening, .comment-listening, .reel-listening, .person-listening, .sidebar-listening, .drawer-listening { max-width: min(100%, 340px); }
+.person-listening, .sidebar-listening, .drawer-listening { margin-top: .3rem; justify-self: start; }
+.post-listening { margin: .18rem 0 .28rem; }
+.conversation-listening { justify-self: start; }
+.chat-listening { justify-self: start; margin-top: .15rem; }
+.comment-listening { margin-left: .45rem; max-width: min(58vw, 280px); }
+.story-viewer-listening { max-width: min(46vw, 300px); background: rgba(10,4,24,.72); color: #fff; }
+.reel-listening { margin-top: .35rem; background: rgba(10,4,24,.66); color: #fff; }
 .listening-sheet-backdrop {
   position: fixed; inset: 0; z-index: 90; display: grid; place-items: end center;
   background: rgba(3, 1, 10, .66); backdrop-filter: blur(6px);

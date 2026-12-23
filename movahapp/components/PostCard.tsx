@@ -11,6 +11,7 @@ import { isOfficialPostActive, temporaryPostLabel, type Post, type PostMedia, ty
 import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame, useVariantPoster } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 import { youTubeThumbnailUrl } from "@/lib/youtube";
+import { ListeningPill } from "@/components/ListeningPresence";
 
 /**
  * Proporção da mídia no feed, estilo Instagram: a primeira mídia manda
@@ -252,6 +253,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           <button className="username" style={{ background: "none", border: 0, color: "inherit", padding: 0 }} onClick={() => onOpenProfile(post.author_id)}>
             @{post.author?.username ?? "usuario"}
           </button>
+          <ListeningPill profile={post.author} className="post-listening" />
           <div className="muted small">
             {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             {post.post_type === "reel" ? " · Movah Play" : ""}

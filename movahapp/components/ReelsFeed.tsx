@@ -11,6 +11,7 @@ import { isOfficialPostActive, type Post, type Profile } from "@/lib/types";
 import { Avatar, ConfirmDialog, Empty, Loading, SignedImage, useVariantPoster } from "@/components/ui";
 import { youTubeEmbedUrl, youTubeThumbnailUrl, youTubeVerticalThumbnailUrl } from "@/lib/youtube";
 import { ActionMenu, Icon } from "@/components/icons";
+import { ListeningPill } from "@/components/ListeningPresence";
 
 interface Props {
   posts: Post[];
@@ -995,6 +996,7 @@ function ReelItem({
             <div className="reel-meta">
               {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             </div>
+            <ListeningPill profile={post.author} className="reel-listening" />
             {post.is_official && (
               <span className="reel-official-badge">
                 {hasCta ? "Patrocinado pela Movah" : "Oficial Movah"}{officialActive && post.is_pinned ? " · Fixado" : ""}

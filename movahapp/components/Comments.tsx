@@ -7,6 +7,7 @@ import { getSupabase, timeAgo } from "@/lib/supabase";
 import type { CommentRow, Post, Profile } from "@/lib/types";
 import { Avatar, ConfirmDialog, MovahLoader } from "@/components/ui";
 import { ActionMenu, IconButton } from "@/components/icons";
+import { ListeningPill } from "@/components/ListeningPresence";
 
 const PAGE_SIZE = 30;
 
@@ -281,6 +282,7 @@ export default function Comments({
               @{comment.author?.username ?? "usuario"}
             </button>{" "}
             <span className="muted small">{timeAgo(comment.created_at)}</span>
+            <ListeningPill profile={comment.author} className="comment-listening" />
             <div className="comment-body">
               <RichText text={comment.body} onHashtag={onHashtag} onMention={onMention} />
             </div>

@@ -9,6 +9,7 @@ import { getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { lockScroll } from "@/lib/scrollLock";
 import { openOverlay } from "@/lib/overlay";
 import type { Profile, Story } from "@/lib/types";
+import { ListeningPill } from "@/components/ListeningPresence";
 
 const IMAGE_MS = 5000;
 
@@ -481,6 +482,7 @@ export default function StoryViewer({
           <span className="story-author">
             <strong>@{story.author?.username ?? "usuario"}</strong>
             <span>{timeAgo(story.created_at)}</span>
+            <ListeningPill profile={story.author} className="story-viewer-listening" />
           </span>
           <span className="grow" />
           {story.media_type === "video" && (

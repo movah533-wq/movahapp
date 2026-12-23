@@ -6,7 +6,7 @@ import InstallApp from "@/components/InstallApp";
 import ConsentGate, { preloadConsent } from "@/components/ConsentGate";
 import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import AudioExperience from "@/components/AudioModules";
-import { ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
+import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
@@ -1478,6 +1478,7 @@ export default function SocialApp() {
           <div className="grow">
             <div className="username">@{me.username}</div>
             <div className="muted small">{me.display_name}</div>
+            <ListeningPill profile={me} className="sidebar-listening" />
           </div>
         </div>
         <button className="btn secondary sidebar-signout" title="Sair" onClick={signOut}><Icon name="logout" size={19} /><span>Sair</span></button>
@@ -1965,6 +1966,7 @@ export default function SocialApp() {
               <span className="grow">
                 <strong>{me.display_name}</strong>
                 <span className="muted small">@{me.username}</span>
+                <ListeningPill profile={me} className="drawer-listening" />
                 <span className="drawer-profile-link">Ver meu perfil ›</span>
               </span>
             </button>
@@ -2034,6 +2036,7 @@ function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stor
         >
           <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} /></span>
           <span className="small">Seu story</span>
+          <ListeningPill profile={me} className="story-listening" />
         </button>
         <button type="button" className="story-add-badge" onClick={onCreate} aria-label="Criar story" title="Criar story">+</button>
       </span>
@@ -2042,6 +2045,7 @@ function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stor
         <button className="story" key={story.id} onClick={() => onOpen(story)}>
           <span className={`story-ring ${story.viewed ? "viewed" : ""}`}><Avatar profile={story.author} /></span>
           <span className="small">@{story.author?.username}</span>
+          <ListeningPill profile={story.author} className="story-listening" />
         </button>
       ))}
       {grouped.length === 0 && !ownStory && <p className="muted">Nenhum story ativo. Publique o primeiro no +.</p>}
@@ -2359,6 +2363,7 @@ function ExploreView({
           {profile.display_name}
           {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}
         </span>
+        <ListeningPill profile={profile} className="person-listening" />
       </button>
       {profile.is_private && <span className="badge"><Icon name="lock" size={14} />Privado</span>}
       <button
@@ -4039,6 +4044,7 @@ function ProfileView({
         <div className="profile-identity">
             <h1 className="profile-username">@{profile.username}</h1>
             <div className="profile-display-name">{profile.display_name}</div>
+            <ListeningPill profile={profile} className="profile-listening" />
             <div className="row" style={{ marginTop: ".5rem", flexWrap: "wrap" }}>
               {profile.is_private && <span className="badge">Perfil privado</span>}
               {profile.role === "admin" && <span className="badge green">Admin da Movah</span>}
@@ -4235,6 +4241,7 @@ function ProfileView({
                         <span className="follow-row-names">
                           <strong>{row.display_name}</strong>
                           <span className="muted">@{row.username}{row.id === me.id ? " · você" : ""}</span>
+                          <ListeningPill profile={row} className="person-listening" />
                         </span>
                       </button>
                       {isMine && followScreen === "followers" && row.id !== me.id && (
@@ -8572,6 +8579,7 @@ function MessagesView({
                   >
                     <span className="conversation-avatar"><Avatar profile={profile} size={58} /></span>
                     <span className="messages-person-name">{profile.display_name}</span>
+                    <ListeningPill profile={profile} className="messages-person-listening" />
                   </button>
                 ))}
               </div>
@@ -8641,6 +8649,7 @@ function MessagesView({
                       {conversationTime(conversation.last_message?.created_at ?? conversation.updated_at)}
                     </time>
                   </span>
+                  {conversation.type !== "group" && <ListeningPill profile={others[0]} className="conversation-listening" />}
                   <span className="conversation-preview-row">
                     <span className="conversation-preview">
                       {conversation.last_message?.sender_id === me.id && (
@@ -8684,6 +8693,7 @@ function MessagesView({
                   <span className="conversation-avatar"><Avatar profile={profile} size={64} /></span>
                   <span className="conversation-copy">
                     <span className="conversation-title-row"><strong>{profile.display_name}</strong></span>
+                    <ListeningPill profile={profile} className="conversation-listening" />
                     <span className="conversation-preview-row">
                       <span className="conversation-preview">
                         @{profile.username}{profile.is_private ? " · perfil privado" : ""}
@@ -8737,6 +8747,7 @@ function MessagesView({
             <div className="grow chat-title">
               <strong>{title}</strong>
               {selected && <span>{subtitle}</span>}
+              {selected?.type === "direct" && <ListeningPill profile={otherParticipants[0]} className="chat-listening" />}
             </div>
           )}
           {selected && (
