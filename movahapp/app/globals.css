@@ -7333,3 +7333,20 @@ body:has(.media-editor-layer) .toast { top: calc(env(safe-area-inset-top, 0px) +
     padding-bottom: .55rem;
   }
 }
+
+/* ===== Selos do avatar sem empilhar =====
+   No máximo um selo por canto: online embaixo à direita,
+   música em cima à direita quando os dois existem. No próprio
+   story não há bolinha verde pra si mesmo; a música fica em
+   cima e o + de adicionar fica livre embaixo, ancorado na
+   foto (não no fim do bloco), sem cobrir "Seu story" nem a
+   pílula com o nome da música. */
+.avatar-wrap.online .listening-badge { top: -3px; bottom: auto; }
+.story-own-wrap { align-self: start; }
+.story-own-wrap .listening-badge { top: -3px; bottom: auto; }
+.story-add-badge {
+  top: 60px; bottom: auto; right: 3px; z-index: 4;
+}
+@media (max-width: 760px) {
+  .story-add-badge { top: 56px; bottom: auto; }
+}

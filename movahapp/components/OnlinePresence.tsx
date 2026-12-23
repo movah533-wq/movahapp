@@ -42,7 +42,6 @@ export function OnlinePresenceProvider({
 }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [rows, setRows] = useState<OnlineRow[]>([]);
-  const [active, setActive] = useState(false);
   const enabledRef = useRef<boolean | null>(null);
   useEffect(() => { enabledRef.current = enabled; }, [enabled]);
 
@@ -63,7 +62,6 @@ export function OnlinePresenceProvider({
       const detail = (event as CustomEvent<boolean>).detail;
       if (typeof detail === "boolean") {
         setEnabled(detail);
-        if (!detail) setActive(false);
       }
     };
     window.addEventListener("movah-online-presence-setting", onSetting);
@@ -101,11 +99,7 @@ export function OnlinePresenceProvider({
     const supabase = getSupabase();
     const isActiveNow = () => !document.hidden && navigator.onLine;
     const publish = async () => {
-      if (cancelled || !isActiveNow()) {
-        if (!cancelled) setActive(false);
-        return;
-      }
-      setActive(true);
+      if (cancelled || !isActiveNow()) return;
       try {
         await supabase.from("online_presence").upsert({
           user_id: meId,
@@ -117,11 +111,9 @@ export function OnlinePresenceProvider({
       }
     };
     const onVisibility = () => {
-      if (document.hidden) setActive(false);
-      else void publish();
+      if (!document.hidden) void publish();
     };
     const onOnline = () => { void publish(); };
-    const onOffline = () => setActive(false);
     const onPageHide = () => {
       // Fechou/atualizou: tenta apagar já; se não der, expira
       // em segundos pela validade curta.
@@ -131,14 +123,12 @@ export function OnlinePresenceProvider({
     const heartbeat = window.setInterval(() => { void publish(); }, 15000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
     window.addEventListener("pagehide", onPageHide);
     return () => {
       cancelled = true;
       window.clearInterval(heartbeat);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
       window.removeEventListener("pagehide", onPageHide);
     };
   }, [enabled, meId]);
@@ -182,15 +172,14 @@ export function OnlinePresenceProvider({
     const set = new Set<string>();
     if (enabled === true) {
       for (const row of rows) {
-        // A minha linha antiga no banco nunca me acende sozinha
-        // depois de atualizar a página: pra mim vale estar com
-        // o app aberto e ativo agora neste aparelho.
+        // A bolinha verde é pra ver os outros: pra própria
+        // pessoa ela nunca aparece (ela já sabe que está
+        // online) e só polui a foto, como no próprio story.
         if (row.user_id !== meId) set.add(row.user_id);
       }
-      if (active) set.add(meId);
     }
     return set;
-  }, [enabled, rows, active, meId]);
+  }, [enabled, rows, meId]);
 
   return <OnlineContext.Provider value={online}>{children}</OnlineContext.Provider>;
 }
