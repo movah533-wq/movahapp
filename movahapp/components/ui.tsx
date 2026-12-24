@@ -5,6 +5,7 @@ import type { Profile } from "@/lib/types";
 import { Icon, IconButton } from "@/components/icons";
 import { useListeningPresence, useOpenListeningPresence } from "@/components/ListeningPresence";
 import { useOnlinePresence } from "@/components/OnlinePresence";
+import { streakLabel, useWorkoutBadge } from "@/components/WorkoutCheckin";
 import { isTopOverlay, openOverlay } from "@/lib/overlay";
 import { lockScroll } from "@/lib/scrollLock";
 import { signedUrl, signedUrlBatched, signedUrlIssuedAt } from "@/lib/supabase";
@@ -313,7 +314,7 @@ export function ProfileOpenProvider({ onOpenProfile, children }: { onOpenProfile
   return <ProfileOpenContext.Provider value={onOpenProfile}>{children}</ProfileOpenContext.Provider>;
 }
 
-export function Avatar({ profile, size, linkToProfile = true }: { profile?: Profile | null; size?: number; linkToProfile?: boolean }) {
+export function Avatar({ profile, size, linkToProfile = true, hideWorkoutBadge = false }: { profile?: Profile | null; size?: number; linkToProfile?: boolean; hideWorkoutBadge?: boolean }) {
   const openProfile = useContext(ProfileOpenContext);
   const canOpenProfile = Boolean(
     linkToProfile && openProfile && profile?.id && !profile.co_participant_only,
@@ -332,6 +333,10 @@ export function Avatar({ profile, size, linkToProfile = true }: { profile?: Prof
   // Bolinha verde: online agora de verdade. Convive com o selo
   // de ouvindo música sem um cobrir o outro.
   const onlineNow = useOnlinePresence(profile?.id);
+  // Selo de treino do dia: chamazinha no canto inferior esquerdo
+  // (online e música ficam do lado direito, sem empilhar). No
+  // próprio story a tela pede pra esconder e não poluir o "+".
+  const workoutStreak = useWorkoutBadge(hideWorkoutBadge ? null : profile?.id);
   return (
     <span
       className={`avatar-wrap${presence ? " listening" : ""}${onlineNow ? " online" : ""}${canOpenProfile ? " avatar-link" : ""}`}
@@ -369,6 +374,17 @@ export function Avatar({ profile, size, linkToProfile = true }: { profile?: Prof
           initials
         )}
       </span>
+      {workoutStreak !== null && (
+        <span
+          className="workout-badge"
+          role="img"
+          aria-label={workoutStreak > 1 ? `Treinou hoje, ${streakLabel(workoutStreak)}` : "Treinou hoje"}
+          title={workoutStreak > 1 ? `Treinou hoje · ${streakLabel(workoutStreak)}` : "Treinou hoje"}
+        >
+          <Icon name="flame" size={11} />
+          {workoutStreak > 1 && <span>{workoutStreak}</span>}
+        </span>
+      )}
       {onlineNow && (
         <span className="online-dot" role="img" aria-label="Online agora" title="Online agora" />
       )}

@@ -7614,3 +7614,54 @@ html[data-movah-theme="branco"] .admin-drawer-head,
 html[data-movah-theme="branco"] .admin-kanban-column > header,
 html[data-movah-theme="branco"] .admin-users-panel .admin-table th,
 html[data-movah-theme="branco"] .admin-nav { background: #ffffff; }
+
+/* Selo de treino do dia: chamazinha no canto inferior esquerdo do
+   avatar (online/música ficam à direita, sem empilhar selos) e
+   cartão de marcar no início/perfil com a semana. */
+.workout-badge {
+  position: absolute; left: -3px; bottom: -3px; z-index: 3;
+  min-width: clamp(17px, 42%, 28px); height: clamp(17px, 42%, 28px);
+  padding: 0 .28rem; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: .12rem;
+  background: linear-gradient(135deg, #f97316, #ec008c);
+  border: 2px solid var(--bg, #07030d); color: #fff;
+  font-size: .62rem; font-weight: 900; line-height: 1;
+  box-shadow: 0 4px 14px rgba(249, 115, 22, .45);
+  pointer-events: none;
+}
+.workout-card { padding: .9rem 1rem; display: grid; gap: .75rem; }
+.workout-card.trained { border-color: rgba(249, 115, 22, .45); }
+.profile-head .workout-card { margin-top: .8rem; box-shadow: none; }
+.workout-card-main { display: flex; align-items: center; gap: .8rem; }
+.workout-card-flame {
+  flex: 0 0 auto; width: 46px; height: 46px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, #7c3aed, #d946ef 52%, #f97316);
+  box-shadow: 0 6px 18px rgba(217, 70, 239, .35);
+}
+.workout-card-flame.small { width: 34px; height: 34px; }
+.workout-card:not(.trained) .workout-card-flame { filter: saturate(.45); opacity: .75; }
+.workout-card-text { flex: 1 1 auto; min-width: 0; display: grid; gap: .12rem; }
+.workout-card-text strong { font-size: 1rem; }
+.workout-card-text span { color: var(--muted); font-size: .88rem; line-height: 1.35; }
+.workout-toggle { flex: 0 0 auto; white-space: nowrap; }
+.workout-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: .35rem; }
+.workout-day {
+  display: grid; justify-items: center; gap: .22rem;
+  padding: .42rem .1rem .36rem; border-radius: 12px;
+  border: 1px solid var(--line); color: var(--muted);
+  font-size: .68rem; font-weight: 750; text-transform: lowercase;
+}
+.workout-day small { font-size: .68rem; }
+.workout-day.done { color: #ffb37a; border-color: rgba(249, 115, 22, .5); background: rgba(249, 115, 22, .1); }
+.workout-day.today { border-color: rgba(240, 171, 252, .65); color: var(--text); }
+.workout-day.today.done { color: #ffb37a; }
+.workout-day-dot { width: 6px; height: 6px; margin: 4.5px 0; border-radius: 50%; background: currentColor; opacity: .45; }
+.workout-profile { margin-top: .8rem; display: grid; gap: .65rem; }
+.workout-profile-head { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.workout-profile-head strong { font-size: .98rem; }
+.workout-profile-week-count { color: var(--muted); font-size: .85rem; font-weight: 700; }
+@media (max-width: 560px) {
+  .workout-card-main { flex-wrap: wrap; }
+  .workout-toggle { width: 100%; }
+}

@@ -8,6 +8,7 @@ import HealthView, { HealthSettingsSection } from "@/components/HealthView";
 import AudioExperience, { ProfilePlaylists } from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import { OnlinePresenceProvider } from "@/components/OnlinePresence";
+import { WorkoutBadgeProvider, WorkoutProfileSummary, WorkoutTodayCard } from "@/components/WorkoutCheckin";
 import { THEME_PRESETS, applyTheme, presetThemeVars, storedThemeChoice } from "@/lib/theme";
 import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
@@ -1600,6 +1601,7 @@ export default function SocialApp() {
     <ConsentGate me={me}>
     <OnlinePresenceProvider meId={me.id}>
     <ListeningPresenceProvider meId={me.id} ownPresence={ownListeningPresence} onJoin={joinListening}>
+    <WorkoutBadgeProvider meId={me.id}>
     <ProfileOpenProvider onOpenProfile={openProfile}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
@@ -1744,6 +1746,7 @@ export default function SocialApp() {
             ) : (
               <StoriesBar stories={stories} me={me} onOpen={openStory} onOpenDestination={openSalesDestination} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
+            <WorkoutTodayCard meId={me.id} onNotice={showNotice} onError={showError} />
             <ChallengesCarousel onOpen={(challengeId) => openSalesDestination("challenge", challengeId)} />
             <ProgramsCarousel meId={me.id} onOpen={(programId) => openSalesDestination("program", programId)} />
             <GlobalAdBanner onOpenDestination={openSalesDestination} />
@@ -2168,6 +2171,7 @@ export default function SocialApp() {
       )}
     </div>
     </ProfileOpenProvider>
+    </WorkoutBadgeProvider>
     </ListeningPresenceProvider>
     </OnlinePresenceProvider>
     </ConsentGate>
@@ -2202,7 +2206,7 @@ function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stor
           onClick={() => (ownStory ? onOpen(ownStory) : onCreate())}
           aria-label={ownStory ? "Ver seu story" : "Criar story"}
         >
-          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} linkToProfile={false} /></span>
+          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} linkToProfile={false} hideWorkoutBadge /></span>
           <span className="small">Seu story</span>
           <ListeningPill profile={me} className="story-listening" />
         </button>
@@ -4223,6 +4227,9 @@ function ProfileView({
         </div>
         {profile.bio && <p className="caption">{profile.bio}</p>}
         {profile.website && <a className="profile-website" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>}
+        {isMine
+          ? <WorkoutTodayCard meId={me.id} onNotice={onNotice} onError={onError} />
+          : <WorkoutProfileSummary profileId={profile.id} />}
         {!isMine && (
           <div className="profile-actions">
             <button className="btn" onClick={toggleFollow} disabled={busy || blocked}>
