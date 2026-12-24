@@ -72,11 +72,15 @@ export default function AdminChallenges({
   const [editing, setEditing] = useState<Challenge | null>(null);
   const [cover, setCover] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  const [prizeImage, setPrizeImage] = useState<File | null>(null);
+  const [prizeImagePreview, setPrizeImagePreview] = useState<string | null>(null);
   const [step, setStep] = useState(1);
   const [contentChallenge, setContentChallenge] = useState<Challenge | null>(null);
   const [form, setForm] = useState({
     title: "", subtitle: "", description: "", duration_days: "21",
     starts_on: "", ends_on: "", price: "0", max_participants: "", status: "draft",
+    prize_enabled: false, prize_title: "", prize_description: "",
+    prize_winners_count: "1", prize_rules: "",
   });
   const [audience, setAudience] = useState<AudienceFormValue>({ ...EMPTY_AUDIENCE });
   const { options: relatedOptions, loaded: relatedLoaded } = useRelatedOptions(
@@ -106,10 +110,19 @@ export default function AdminChallenges({
     return () => URL.revokeObjectURL(url);
   }, [cover]);
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!prizeImage) { setPrizeImagePreview(null); return; }
+    const url = URL.createObjectURL(prizeImage);
+    setPrizeImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [prizeImage]);
+
   function startEdit(challenge?: Challenge) {
     setEditing(challenge ?? null);
     setAudience(audienceFromRow(challenge));
     setCover(null);
+    setPrizeImage(null);
     setStep(1);
     setForm(challenge ? {
       title: challenge.title,
@@ -121,9 +134,16 @@ export default function AdminChallenges({
       price: String(challenge.price_cents / 100),
       max_participants: challenge.max_participants ? String(challenge.max_participants) : "",
       status: challenge.status,
+      prize_enabled: Boolean(challenge.prize_title?.trim()),
+      prize_title: challenge.prize_title ?? "",
+      prize_description: challenge.prize_description ?? "",
+      prize_winners_count: String(challenge.prize_winners_count ?? 1),
+      prize_rules: challenge.prize_rules ?? "",
     } : {
       title: "", subtitle: "", description: "", duration_days: "21",
       starts_on: "", ends_on: "", price: "0", max_participants: "", status: "draft",
+      prize_enabled: false, prize_title: "", prize_description: "",
+      prize_winners_count: "1", prize_rules: "",
     });
   }
 
@@ -143,6 +163,26 @@ export default function AdminChallenges({
   const priceCents = Math.round((Number(form.price.replace(",", ".")) || 0) * 100);
   const status = form.status as Challenge["status"];
   const previewCover = coverPreview ?? editing?.cover_url ?? null;
+  const previewPrizeImage = prizeImagePreview
+    ?? (form.prize_enabled ? editing?.prize_image_url ?? null : null);
+  const prizeWinnersCount = Math.floor(Number(form.prize_winners_count) || 0);
+
+  // Prêmio é opcional e do seu jeito; o que a lei pede é regra
+  // clara antes de a pessoa entrar: publicado com prêmio exige
+  // título, quantidade de ganhadores e regras escritas.
+  function prizeError(): string | null {
+    if (!form.prize_enabled) return null;
+    if (form.prize_title.trim().length < 3) {
+      return "Dê um nome ao prêmio (pelo menos 3 letras), ou desligue a premiação.";
+    }
+    if (prizeWinnersCount < 1 || prizeWinnersCount > 1000) {
+      return "A quantidade de ganhadores precisa ser de 1 a 1000.";
+    }
+    if (status === "published" && form.prize_rules.trim().length < 10) {
+      return "Para publicar com prêmio, escreva as regras da premiação: a pessoa lê antes de entrar. Se preferir, salve como rascunho e complete depois.";
+    }
+    return null;
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -165,6 +205,12 @@ export default function AdminChallenges({
       onError(audienceError);
       return;
     }
+    const prizeValidationError = prizeError();
+    if (prizeValidationError) {
+      setStep(2);
+      onError(prizeValidationError);
+      return;
+    }
     setBusy(true);
     const supabase = getSupabase();
     // Publicar só depois que a capa subir: sem capa anterior, o
@@ -172,6 +218,8 @@ export default function AdminChallenges({
     const publishAfterCover = Boolean(cover) && status === "published" && !editing?.cover_path;
     let createdRow: Challenge | null = null;
     let coverStored = false;
+    let savedId: string | null = null;
+    let prizeImageStored = false;
     try {
       const payload = {
         title: form.title.trim(),
@@ -184,6 +232,11 @@ export default function AdminChallenges({
         currency: "BRL",
         max_participants: form.max_participants ? Number(form.max_participants) : null,
         status: publishAfterCover ? "draft" as const : status,
+        prize_title: form.prize_enabled ? form.prize_title.trim() : null,
+        prize_description: form.prize_enabled ? form.prize_description : "",
+        prize_winners_count: form.prize_enabled ? prizeWinnersCount : null,
+        prize_rules: form.prize_enabled ? form.prize_rules : "",
+        ...(form.prize_enabled ? {} : { prize_image_path: null }),
         ...audiencePayload(audience),
         published_at: status === "published" && !publishAfterCover
           ? new Date().toISOString()
@@ -203,6 +256,7 @@ export default function AdminChallenges({
         challengeId = data.id;
         createdRow = data as Challenge;
       }
+      savedId = challengeId ?? null;
       const results: OptimizeResult[] = [];
       if (cover && challengeId) {
         const result = await optimizeMediaForUpload(cover);
@@ -216,6 +270,18 @@ export default function AdminChallenges({
         coverStored = true;
         if (createdRow) createdRow = { ...createdRow, cover_path: path };
       }
+      if (form.prize_enabled && prizeImage && challengeId) {
+        const result = await optimizeMediaForUpload(prizeImage);
+        results.push(result);
+        const path = `challenges/${challengeId}/prize/${safeFileName(result.file.name)}`;
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", path, result.file, { upsert: true });
+        if (uploadError) throw uploadError;
+        const { error } = await supabase.from("challenges")
+          .update({ prize_image_path: path }).eq("id", challengeId);
+        if (error) throw error;
+        prizeImageStored = true;
+        if (createdRow) createdRow = { ...createdRow, prize_image_path: path };
+      }
       if (publishAfterCover && challengeId) {
         const { error } = await supabase.from("challenges")
           .update({ status: "published", published_at: new Date().toISOString() })
@@ -225,6 +291,7 @@ export default function AdminChallenges({
       if (challengeId) {
         await logAdminAction(me.id, editing ? "update_challenge" : "create_challenge", "challenge", challengeId, {
           title: payload.title, status, price_cents: payload.price_cents,
+          prize_title: payload.prize_title, prize_winners_count: payload.prize_winners_count,
         });
       }
       onNotice(withOptimizationNotice(
@@ -238,7 +305,18 @@ export default function AdminChallenges({
       startEdit(undefined);
       await load();
     } catch (err) {
-      if (publishAfterCover && (createdRow || editing)) {
+      if (savedId && form.prize_enabled && prizeImage && !prizeImageStored
+          && !(publishAfterCover && (createdRow || editing))) {
+        // O desafio salvou, só a foto do prêmio não subiu: fica
+        // editando o mesmo desafio para tentar de novo sem duplicar.
+        if (createdRow) setEditing(createdRow);
+        else if (editing) setEditing({ ...editing, id: savedId });
+        onError(
+          `O desafio foi salvo, mas a foto do prêmio não subiu: ${errorMessage(err)} ` +
+          "Escolha a foto de novo e salve outra vez.",
+        );
+        await load();
+      } else if (publishAfterCover && (createdRow || editing)) {
         // Nada foi publicado sem capa: fica rascunho e o formulário
         // continua aqui para tentar de novo sem duplicar o cadastro.
         if (createdRow) setEditing(createdRow);
@@ -325,6 +403,11 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
         audience_age_max: challenge.audience_age_max ?? null,
         related_type: challenge.related_type ?? null,
         related_id: challenge.related_id ?? null,
+        prize_title: challenge.prize_title ?? null,
+        prize_description: challenge.prize_description ?? "",
+        prize_image_path: null,
+        prize_winners_count: challenge.prize_winners_count ?? null,
+        prize_rules: challenge.prize_rules ?? "",
         status: "draft",
         published_at: null,
         created_by: me.id,
@@ -340,6 +423,16 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
         const { error: coverError } = await supabase.from("challenges")
           .update({ cover_path: copiedCover }).eq("id", data.id);
         if (coverError) copyFailures.push("a capa");
+      }
+      const copiedPrizeImage = await copyMedia(
+        challenge.prize_image_path ?? null,
+        `challenges/${data.id}/prize`,
+        "a foto do prêmio",
+      );
+      if (copiedPrizeImage) {
+        const { error: prizeError } = await supabase.from("challenges")
+          .update({ prize_image_path: copiedPrizeImage }).eq("id", data.id);
+        if (prizeError) copyFailures.push("a foto do prêmio");
       }
       for (const day of days) {
         const { data: newDay, error: dayError } = await supabase.from("challenge_days").insert({
@@ -444,7 +537,7 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
 
   const query = globalQuery.trim().toLowerCase();
   const visible = challenges.filter((challenge) =>
-    !query || [challenge.title, challenge.subtitle, challenge.status]
+    !query || [challenge.title, challenge.subtitle, challenge.status, challenge.prize_title]
       .some((value) => value?.toLowerCase().includes(query)),
   );
 
@@ -561,6 +654,87 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                 relatedOptions={relatedOptions}
                 itemLabel="este desafio"
               />
+              <fieldset className="admin-prize-fields">
+                <legend>Premiação (opcional)</legend>
+                <label className="admin-prize-toggle">
+                  <input
+                    type="checkbox"
+                    checked={form.prize_enabled}
+                    onChange={(e) => setForm({ ...form, prize_enabled: e.target.checked })}
+                  />
+                  <span>
+                    <strong>Este desafio tem prêmio</strong>
+                    <span className="muted small">
+                      Ganha quem ficar no topo do ranking de participação (itens feitos),
+                      sem sorteio. Você cadastra o prêmio e as regras do seu jeito;
+                      a pessoa lê tudo antes de entrar.
+                    </span>
+                  </span>
+                </label>
+                {form.prize_enabled && (
+                  <>
+                    <div className="form-row">
+                      <label>Nome do prêmio *
+                        <input value={form.prize_title}
+                          onChange={(e) => setForm({ ...form, prize_title: e.target.value })}
+                          placeholder="Ex.: Kit Movah com camiseta e coqueteleira" />
+                        <span className="muted small">É o nome que aparece na página do desafio e no carrossel.</span>
+                      </label>
+                      <label>Quantos ganham *
+                        <input type="number" min={1} max={1000} value={form.prize_winners_count}
+                          onChange={(e) => setForm({ ...form, prize_winners_count: e.target.value })} />
+                        <span className="muted small">
+                          Os primeiros do ranking de participação. Ex.: 3 = 1º, 2º e 3º lugar.
+                        </span>
+                      </label>
+                    </div>
+                    <label>Texto do prêmio
+                      <textarea rows={3} value={form.prize_description}
+                        onChange={(e) => setForm({ ...form, prize_description: e.target.value })}
+                        placeholder="Conte o que a pessoa recebe, sem promessa de resultado de saúde." />
+                      <span className="muted small">Aparece junto do prêmio, antes de a pessoa entrar.</span>
+                    </label>
+                    <label>Foto do prêmio
+                      <FramedFileInput aspect={3 / 2} title="Enquadre a foto do prêmio" onChange={setPrizeImage} onError={onError} />
+                      <span className="muted small">
+                        {editing?.prize_image_url && !prizeImage
+                          ? "Já tem foto do prêmio. Escolha outra só se quiser trocar."
+                          : "Opcional. A foto aparece na página do desafio, antes de a pessoa entrar."}
+                      </span>
+                    </label>
+                    {previewPrizeImage && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img className="admin-ux-preview-cover" src={previewPrizeImage} alt="Foto do prêmio" />
+                    )}
+                    <label>Regras da premiação {status === "published" ? "*" : "(obrigatórias para publicar)"}
+                      <textarea rows={6} value={form.prize_rules}
+                        onChange={(e) => setForm({ ...form, prize_rules: e.target.value })}
+                        placeholder="Escreva as regras do seu jeito: como ganha, como e quando o prêmio é entregue, prazo para retirar, o que acontece se a pessoa não responder..." />
+                      <span className="muted small">
+                        A pessoa lê em “Regras da premiação” na página do desafio, antes de entrar.
+                        O critério de participação (pontos por item feito, empate por quem entrou
+                        primeiro, sem sorteio) já aparece explicado na página.
+                      </span>
+                    </label>
+                    {!form.prize_rules.trim() && (
+                      <button
+                        type="button"
+                        className="btn secondary small"
+                        onClick={() => setForm({
+                          ...form,
+                          prize_rules:
+                            `Quem ganha: as ${Math.max(1, prizeWinnersCount || 1)} primeiras pessoas do ranking de participação deste desafio (cada videoaula, receita ou tarefa marcada como feita vale 1 ponto; no empate, quem entrou primeiro fica na frente). Não é sorteio.\n` +
+                            "Entrega do prêmio: combinada com a Movah pelo WhatsApp oficial depois do encerramento do desafio.\n" +
+                            "Prazo: a pessoa ganhadora tem 15 dias corridos, a partir do encerramento, para responder e combinar a entrega; depois disso, o prêmio passa para a próxima pessoa do ranking.\n" +
+                            "Participação somente para maiores de 18 anos. O prêmio não pode ser trocado por dinheiro.",
+                        })}
+                      >
+                        Preencher com um exemplo de regras (você edita do seu jeito)
+                      </button>
+                    )}
+                  </>
+                )}
+              </fieldset>
             </>
           )}
 
@@ -596,6 +770,9 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                   ? `Datas: ${form.starts_on ? `começa em ${formatDay(form.starts_on)}` : "sem data de início"}${form.ends_on ? `, termina em ${formatDay(form.ends_on)}` : ""}.`
                   : "Datas: sem data marcada, pode entrar a qualquer momento."}</li>
                 <li>Público: {audienceLabel(audiencePayload(audience))}{audience.related ? ` · atrelado a ${relatedOptions.find((o) => `${o.type}:${o.id}` === audience.related)?.title ?? "outro item"}` : ""}.</li>
+                <li>{form.prize_enabled
+                  ? `Premiação: "${form.prize_title.trim() || "sem nome ainda"}" para os ${Math.max(1, prizeWinnersCount || 1)} primeiros do ranking de participação, sem sorteio.${form.prize_rules.trim() ? " Regras escritas e visíveis antes de entrar." : " Ainda faltam as regras (obrigatórias para publicar)."}`
+                  : "Sem premiação neste desafio."}</li>
                 <li>Depois de salvar, monte os dias com videoaulas, receitas e tarefas no botão “Dias e conteúdo”.</li>
               </ul>
             </>
@@ -657,7 +834,13 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                 {challenge.is_example && <span className="badge">Exemplo</span>}{" "}
                 <span className={`badge ${STATUS_BADGE[challenge.status]}`}>
                   {STATUS_LABEL[challenge.status]}
-                </span>
+                </span>{" "}
+                {challenge.prize_title && (
+                  <span className="badge challenge-prize-badge">
+                    <Icon name="trophy" size={14} /> Prêmio: {challenge.prize_title}
+                    {challenge.prize_winners_count ? ` (${challenge.prize_winners_count} ganhadores)` : ""}
+                  </span>
+                )}
                 <div className="muted small">
                   {challenge.duration_days} dias ·{" "}
                   {challenge.price_cents === 0 ? "Grátis" : formatMoney(challenge.price_cents, challenge.currency)}

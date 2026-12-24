@@ -6173,6 +6173,46 @@ h2 { font-size: 1.22rem; letter-spacing: -.015em; }
   filter: drop-shadow(0 2px 10px rgba(0,0,0,.8)); pointer-events: none;
 }
 .challenge-rank-position { min-width: 2rem; text-align: center; }
+.challenge-prize-line {
+  display: inline-flex; align-items: center; gap: .35rem;
+  color: #f0abfc; font-size: .85rem; font-weight: 800;
+}
+.challenge-prize-badge {
+  display: inline-flex; align-items: center; gap: .3rem;
+  background: linear-gradient(90deg, rgba(124,58,237,.35), rgba(217,70,239,.3), rgba(249,115,22,.3));
+  border: 1px solid rgba(240,171,252,.55); color: #fdf4ff;
+}
+.challenge-prize {
+  display: grid; gap: 0; overflow: hidden;
+  border: 1px solid rgba(240,171,252,.5); border-radius: 16px;
+  background: linear-gradient(160deg, rgba(124,58,237,.18), rgba(217,70,239,.1), rgba(249,115,22,.12));
+}
+.challenge-prize-image {
+  width: 100%; max-height: 320px; object-fit: contain; display: block; background: #000;
+}
+.challenge-prize-body { display: grid; gap: .55rem; padding: .9rem; justify-items: start; }
+.challenge-prize-title { margin: 0; font-size: 1.25rem; }
+.challenge-prize-rules { white-space: pre-wrap; margin: 0; }
+.challenge-winners h2 { display: flex; align-items: center; gap: .45rem; }
+.challenge-winner-row, .challenge-in-prize-zone {
+  border: 1px solid rgba(240,171,252,.55); border-radius: 14px;
+  background: linear-gradient(120deg, rgba(124,58,237,.16), rgba(249,115,22,.1));
+  padding: .55rem .7rem;
+}
+.challenge-winner-row .challenge-rank-position {
+  display: inline-flex; align-items: center; gap: .25rem; min-width: 3.2rem;
+}
+.admin-prize-fields {
+  display: grid; gap: .8rem; margin: 0; padding: .9rem;
+  border: 1px solid rgba(240,171,252,.45); border-radius: 14px;
+  background: linear-gradient(160deg, rgba(124,58,237,.12), rgba(249,115,22,.07));
+}
+.admin-prize-fields legend { font-weight: 850; padding: 0 .35rem; }
+.admin-prize-toggle {
+  display: flex; gap: .6rem; align-items: flex-start; cursor: pointer;
+}
+.admin-prize-toggle input { width: 20px; height: 20px; margin-top: .15rem; flex: 0 0 auto; }
+.admin-prize-toggle > span { display: grid; gap: .2rem; }
 .coupon-field { display: grid; gap: .4rem; font-weight: 750; }
 .coupon-field input { text-transform: uppercase; letter-spacing: .06em; }
 

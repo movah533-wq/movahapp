@@ -549,6 +549,13 @@ export interface Challenge {
   tasks_count?: number;
   my_status?: "active" | "revoked" | "refunded" | null;
   my_checkins?: number;
+  /** Premiação opcional cadastrada pelo dono no Admin. */
+  prize_title?: string | null;
+  prize_description?: string;
+  prize_image_path?: string | null;
+  prize_image_url?: string | null;
+  prize_winners_count?: number | null;
+  prize_rules?: string;
 }
 
 export interface ChallengeDay {
@@ -589,7 +596,18 @@ export interface ChallengeRankingRow {
   avatar_external_url: string | null;
   avatar_url?: string | null;
   checkins: number;
+  /** Pontos de participação (= itens feitos). */
+  points?: number;
+  days_done?: number;
   joined_at: string;
+  position?: number;
+  in_prize_zone?: boolean;
+}
+
+export interface ChallengeWinnersResult {
+  ended: boolean;
+  winners_count: number;
+  winners: ChallengeRankingRow[];
 }
 
 export interface ChallengeWhatsappRequestResult {

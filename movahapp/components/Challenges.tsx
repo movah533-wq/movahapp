@@ -14,10 +14,13 @@ import { Avatar, Empty, Loading, SignedImage, VideoThumb } from "@/components/ui
 import { friendlyErrorMessage } from "@/lib/auth";
 import {
   challengeDateLabel,
+  challengeHasEnded,
+  challengeHasPrize,
   challengeSpotsLabel,
   loadChallengeContent,
   loadChallengeDays,
   loadChallengeRanking,
+  loadChallengeWinners,
   loadChallenges,
 } from "@/lib/challenges";
 import {
@@ -172,6 +175,11 @@ export function ChallengesCarousel({ onOpen }: { onOpen: (challengeId: string) =
             </span>
             {challengeSpotsLabel(challenge) && (
               <span className="challenge-spots">{challengeSpotsLabel(challenge)}</span>
+            )}
+            {challengeHasPrize(challenge) && (
+              <span className="challenge-prize-line">
+                <Icon name="trophy" size={15} /> Prêmio: {challenge.prize_title}
+              </span>
             )}
           </button>
         ))}
@@ -343,8 +351,21 @@ export function ChallengesView({
                   )}
                   {challenge.is_example && <span className="badge">Exemplo</span>}
                   {challenge.status === "draft" && <span className="badge">Rascunho (só admin vê)</span>}
+                  {challengeHasPrize(challenge) && (
+                    <span className="badge challenge-prize-badge">
+                      <Icon name="trophy" size={14} /> Com prêmio
+                    </span>
+                  )}
                 </div>
                 <h2 style={{ margin: 0 }}>{challenge.title}</h2>
+                {challengeHasPrize(challenge) && (
+                  <span className="challenge-prize-line">
+                    <Icon name="trophy" size={15} /> Prêmio: {challenge.prize_title}
+                    {challenge.prize_winners_count
+                      ? ` · ${challenge.prize_winners_count} ${challenge.prize_winners_count === 1 ? "ganhador(a)" : "ganhadores"}`
+                      : ""}
+                  </span>
+                )}
                 {challenge.subtitle && <p className="muted" style={{ margin: 0 }}>{challenge.subtitle}</p>}
                 <div className="price">
                   {challenge.price_cents === 0 ? "Grátis" : formatMoney(challenge.price_cents, challenge.currency)}
@@ -399,6 +420,9 @@ function ChallengeDetail({
     : null;
   const [days, setDays] = useState<ChallengeDay[]>([]);
   const [ranking, setRanking] = useState<ChallengeRankingRow[]>([]);
+  const [winners, setWinners] = useState<ChallengeRankingRow[]>([]);
+  const hasPrize = challengeHasPrize(challenge);
+  const ended = challengeHasEnded(challenge);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
@@ -408,22 +432,36 @@ function ChallengeDetail({
 
   const load = useCallback(async () => {
     try {
+      // Ganhadores: só depois de encerrar; o banco calcula dos
+      // dados reais e decide quem pode ver o resultado.
+      const winnersPromise = hasPrize && ended
+        ? loadChallengeWinners(challenge.id)
+            .then((result) => result.winners)
+            .catch(() => [] as ChallengeRankingRow[])
+        : Promise.resolve([] as ChallengeRankingRow[]);
       if (canViewContent) {
-        const [content, rankingRows] = await Promise.all([
+        const [content, rankingRows, winnerRows] = await Promise.all([
           loadChallengeContent(challenge.id, me.id),
           loadChallengeRanking(challenge.id).catch(() => [] as ChallengeRankingRow[]),
+          winnersPromise,
         ]);
         setDays(content);
         setRanking(rankingRows);
+        setWinners(winnerRows);
       } else {
-        setDays(await loadChallengeDays(challenge.id));
+        const [dayRows, winnerRows] = await Promise.all([
+          loadChallengeDays(challenge.id),
+          winnersPromise,
+        ]);
+        setDays(dayRows);
+        setWinners(winnerRows);
       }
     } catch (err) {
       onError(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [challenge.id, canViewContent, me.id, onError]);
+  }, [challenge.id, canViewContent, me.id, onError, hasPrize, ended]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
@@ -667,6 +705,7 @@ function ChallengeDetail({
               <p className="caption">{challenge.description}</p>
             </Accordion>
           )}
+          {hasPrize && <ChallengePrizeBlock challenge={challenge} ended={ended} />}
           <div className="challenge-inside-summary">
             <span><Icon name="video" size={18} /> {challenge.videos_count ?? 0} videoaulas</span>
             <span><Icon name="flame" size={18} /> {challenge.recipes_count ?? 0} receitas</span>
@@ -712,6 +751,13 @@ function ChallengeDetail({
                 onNotice={onNotice}
                 onError={onError}
               />
+            </div>
+          ) : ended && hasPrize && !isParticipant ? (
+            <div className="notice" role="note">
+              Este desafio já terminou e não aceita novas entradas.
+              {pendingPayment && isPaymentPending(pendingPayment)
+                ? ` Se você pagou a solicitação ${pendingPayment.request_code}, fale com a Movah no WhatsApp oficial com o código e o comprovante.`
+                : " Veja quem ganhou logo abaixo."}
             </div>
           ) : isParticipant ? (
             <div className="list">
@@ -828,6 +874,53 @@ function ChallengeDetail({
         </div>
       </section>
 
+      {hasPrize && ended && !loading && (
+        <section className="card panel challenge-winners" aria-label="Ganhadores do desafio">
+          <h2 style={{ marginTop: 0 }}>
+            <Icon name="trophy" size={22} /> Ganhadores
+          </h2>
+          <p className="muted small">
+            Resultado pelo ranking de participação (itens feitos no desafio),
+            sem sorteio. Prêmio: <strong>{challenge.prize_title}</strong>.
+          </p>
+          {winners.length === 0 ? (
+            <p className="muted">
+              Ninguém marcou item neste desafio, então não houve ganhador(a) desta vez.
+            </p>
+          ) : (
+            <div className="list">
+              {winners.map((row) => (
+                <div className="list-item challenge-winner-row" key={row.user_id}>
+                  <strong className="challenge-rank-position">
+                    <Icon name="trophy" size={18} /> {row.position ?? ""}º
+                  </strong>
+                  <Avatar
+                    profile={{
+                      id: row.user_id,
+                      username: row.username,
+                      display_name: row.display_name,
+                      avatar_path: row.avatar_path,
+                      avatar_url: row.avatar_url,
+                    } as Profile}
+                    size={44}
+                  />
+                  <div className="grow">
+                    <strong>{row.display_name || `@${row.username}`}</strong>
+                    <div className="muted small">@{row.username}</div>
+                  </div>
+                  <span className="badge challenge-prize-badge">
+                    {row.points ?? row.checkins} {(row.points ?? row.checkins) === 1 ? "ponto" : "pontos"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="muted small" style={{ marginBottom: 0 }}>
+            A entrega do prêmio segue as regras da premiação, combinada com a Movah.
+          </p>
+        </section>
+      )}
+
       {loading ? <Loading inline /> : days.length === 0 ? (
         <Empty title={startsInFuture ? "Conteúdo abre no início do desafio" : "Conteúdo em preparação"}>
           <p>{startsInFuture && startsOnLabel
@@ -859,7 +952,7 @@ function ChallengeDetail({
                   <ChallengeItemCard
                     key={item.id}
                     item={item}
-                    canCheckin={isParticipant && !startsInFuture}
+                    canCheckin={isParticipant && !startsInFuture && !(hasPrize && ended)}
                     onToggle={() => void toggleCheckin(item)}
                   />
                 ))}
@@ -871,14 +964,25 @@ function ChallengeDetail({
 
       {canViewContent && ranking.length > 0 && (
         <section className="card panel">
-          <h2 style={{ marginTop: 0 }}>Quem está participando</h2>
+          <h2 style={{ marginTop: 0 }}>
+            {hasPrize ? "Ranking de participação" : "Quem está participando"}
+          </h2>
           <p className="muted small">
             A ordem é por itens feitos no desafio — participação, não peso nem medida.
+            {hasPrize && !ended && challenge.prize_winners_count
+              ? ` Quem ficar entre os ${challenge.prize_winners_count} primeiros ganha o prêmio; no empate, quem entrou primeiro fica na frente.`
+              : ""}
+            {hasPrize && ended
+              ? " O desafio terminou: este é o resultado final que definiu os ganhadores."
+              : ""}
           </p>
           <div className="list">
             {ranking.map((row, index) => (
-              <div className="list-item" key={row.user_id}>
-                <strong className="challenge-rank-position">{index + 1}º</strong>
+              <div
+                className={`list-item${row.in_prize_zone ? " challenge-in-prize-zone" : ""}`}
+                key={row.user_id}
+              >
+                <strong className="challenge-rank-position">{row.position ?? index + 1}º</strong>
                 <Avatar
                   profile={{
                     id: row.user_id,
@@ -890,11 +994,24 @@ function ChallengeDetail({
                   size={40}
                 />
                 <div className="grow">
-                  <strong>{row.display_name || `@${row.username}`}</strong>
-                  <div className="muted small">@{row.username}</div>
+                  <strong>
+                    {row.display_name || `@${row.username}`}
+                    {row.user_id === me.id ? " (você)" : ""}
+                  </strong>
+                  <div className="muted small">
+                    @{row.username}
+                    {row.days_done
+                      ? ` · ${row.days_done} ${row.days_done === 1 ? "dia com item feito" : "dias com item feito"}`
+                      : ""}
+                  </div>
                 </div>
+                {hasPrize && row.in_prize_zone && (
+                  <span className="badge challenge-prize-badge">
+                    <Icon name="trophy" size={14} /> {ended ? "Ganhador(a)" : "Na zona do prêmio"}
+                  </span>
+                )}
                 <span className="badge">
-                  {row.checkins} {row.checkins === 1 ? "item feito" : "itens feitos"}
+                  {row.points ?? row.checkins} {(row.points ?? row.checkins) === 1 ? "ponto" : "pontos"}
                 </span>
               </div>
             ))}
@@ -902,6 +1019,62 @@ function ChallengeDetail({
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * Premiação do desafio, visível antes de entrar: o que é o
+ * prêmio, quantos ganham, o critério (participação, sem
+ * sorteio) e as regras do dono em título pequeno clicável.
+ */
+function ChallengePrizeBlock({
+  challenge,
+  ended,
+}: {
+  challenge: Challenge;
+  ended: boolean;
+}) {
+  const winnersCount = challenge.prize_winners_count ?? 1;
+  return (
+    <section className="challenge-prize" aria-label="Premiação do desafio">
+      {challenge.prize_image_url && (
+        <SignedImage
+          bucket={challenge.prize_image_path?.startsWith("examples/") ? undefined : "program-media"}
+          path={challenge.prize_image_path?.startsWith("examples/") ? undefined : challenge.prize_image_path}
+          url={challenge.prize_image_url}
+          alt={challenge.prize_title ?? "Prêmio do desafio"}
+          className="challenge-prize-image"
+          transformWidth={900}
+          width={900}
+          height={600}
+        />
+      )}
+      <div className="challenge-prize-body">
+        <span className="badge challenge-prize-badge">
+          <Icon name="trophy" size={14} /> {ended ? "Premiação encerrada" : "Desafio com prêmio"}
+        </span>
+        <h2 className="challenge-prize-title">{challenge.prize_title}</h2>
+        {challenge.prize_description?.trim() && (
+          <p className="caption" style={{ margin: 0 }}>{challenge.prize_description}</p>
+        )}
+        <p className="muted small" style={{ margin: 0 }}>
+          {winnersCount === 1
+            ? "1 pessoa ganha: quem ficar em 1º lugar no ranking de participação."
+            : `${winnersCount} pessoas ganham: quem ficar entre os ${winnersCount} primeiros no ranking de participação.`}{" "}
+          Cada videoaula, receita ou tarefa marcada como feita vale 1 ponto; no empate,
+          quem entrou primeiro fica na frente. Sem sorteio e sem promessa de resultado —
+          é a sua participação que conta. Só para maiores de 18 anos, como todo desafio da Movah.
+        </p>
+        {challenge.prize_rules?.trim() && (
+          <Accordion
+            title="Regras da premiação"
+            summary="Toque para ler as regras completas antes de entrar."
+          >
+            <p className="caption challenge-prize-rules">{challenge.prize_rules}</p>
+          </Accordion>
+        )}
+      </div>
+    </section>
   );
 }
 

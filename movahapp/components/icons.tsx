@@ -17,7 +17,7 @@ export type IconName =
   | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle"
   | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward"
   | "list" | "printer" | "swap" | "headphones" | "music" | "mic"
-  | "skipNext" | "skipPrev";
+  | "skipNext" | "skipPrev" | "trophy";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -99,6 +99,7 @@ const PATHS: Record<IconName, ReactNode> = {
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" /></>,
   skipNext: <><path d="m6 6 8 6-8 6Z" fill="currentColor" stroke="none" /><path d="M17.5 5.5v13" /></>,
   skipPrev: <><path d="m18 6-8 6 8 6Z" fill="currentColor" stroke="none" /><path d="M6.5 5.5v13" /></>,
+  trophy: <><path d="M8 4h8v5a4 4 0 0 1-8 0Z" /><path d="M8 5.5H5.5a2.5 2.5 0 0 0 2.6 4.4M16 5.5h2.5a2.5 2.5 0 0 1-2.6 4.4" /><path d="M12 13v3.5M8.5 20.5h7M10 16.5h4l.7 4H9.3Z" /></>,
 };
 
 export function Icon({

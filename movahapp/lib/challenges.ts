@@ -5,6 +5,7 @@ import type {
   ChallengeDay,
   ChallengeItem,
   ChallengeRankingRow,
+  ChallengeWinnersResult,
 } from "@/lib/types";
 
 /** Desafios visíveis para mim (publicados, os meus e, se admin, todos). */
@@ -14,14 +15,32 @@ export async function loadChallenges(): Promise<Challenge[]> {
   const rows = (data ?? []) as Challenge[];
   const urls = await signedUrls(
     "program-media",
-    rows.map((row) => row.cover_path).filter((path) => path && !path.startsWith("examples/")),
+    rows.flatMap((row) => [row.cover_path, row.prize_image_path])
+      .filter((path) => path && !path.startsWith("examples/")),
   );
+  const resolve = (path: string | null | undefined) =>
+    path?.startsWith("examples/") ? `/${path}` : path ? urls.get(path) ?? null : null;
   return rows.map((row) => ({
     ...row,
-    cover_url: row.cover_path?.startsWith("examples/")
-      ? `/${row.cover_path}`
-      : row.cover_path ? urls.get(row.cover_path) ?? null : null,
+    cover_url: resolve(row.cover_path),
+    prize_image_url: resolve(row.prize_image_path),
   }));
+}
+
+/** O desafio tem premiação cadastrada pelo dono? */
+export function challengeHasPrize(challenge: Challenge): boolean {
+  return Boolean(challenge.prize_title?.trim());
+}
+
+/**
+ * O desafio terminou? Arquivado, ou a data de término já passou
+ * (no dia do término ainda está valendo). Mesma regra do banco.
+ */
+export function challengeHasEnded(challenge: Challenge): boolean {
+  if (challenge.status === "archived") return true;
+  if (!challenge.ends_on) return false;
+  const todayIso = new Date().toLocaleDateString("en-CA");
+  return challenge.ends_on < todayIso;
 }
 
 /** Dias do desafio (títulos aparecem pra todo mundo no publicado). */
@@ -109,6 +128,33 @@ export async function loadChallengeRanking(
       ? urls.get(row.avatar_path) ?? row.avatar_external_url ?? null
       : row.avatar_external_url ?? null,
   }));
+}
+
+/**
+ * Ganhadores da premiação, calculados pelo banco dos dados reais
+ * ao encerrar (topo do ranking de participação). Antes de
+ * encerrar volta vazio, com ended=false.
+ */
+export async function loadChallengeWinners(
+  challengeId: string,
+): Promise<ChallengeWinnersResult> {
+  const { data, error } = await getSupabase().rpc("challenge_winners", {
+    target_challenge_id: challengeId,
+  });
+  if (error) throw error;
+  const result = (data ?? { ended: false, winners_count: 0, winners: [] }) as ChallengeWinnersResult;
+  const winners = result.winners ?? [];
+  const urls = await signedUrls("avatars", winners.map((row) => row.avatar_path));
+  return {
+    ended: Boolean(result.ended),
+    winners_count: result.winners_count ?? 0,
+    winners: winners.map((row) => ({
+      ...row,
+      avatar_url: row.avatar_path
+        ? urls.get(row.avatar_path) ?? row.avatar_external_url ?? null
+        : row.avatar_external_url ?? null,
+    })),
+  };
 }
 
 export function challengeDateLabel(challenge: Challenge): string | null {
