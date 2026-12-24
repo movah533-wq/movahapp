@@ -191,7 +191,7 @@ async function canBackfill(bucket: string, path: string): Promise<boolean> {
     return role === "admin" || role === "moderator";
   }
   if (bucket === "message-media") return parts[1] === id;
-  // avatars, post-media, story-media, evolution-media: pasta do dono.
+  // avatars, post-media, story-media, evolution-media, game-media: pasta do dono.
   return parts[0] === id;
 }
 

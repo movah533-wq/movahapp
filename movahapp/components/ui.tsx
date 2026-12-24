@@ -6,6 +6,7 @@ import { Icon, IconButton } from "@/components/icons";
 import { useListeningPresence, useOpenListeningPresence } from "@/components/ListeningPresence";
 import { useOnlinePresence } from "@/components/OnlinePresence";
 import { streakLabel, useWorkoutBadge } from "@/components/WorkoutCheckin";
+import { GameAvatarBadge, useGamePoints } from "@/components/GameBadge";
 import { isTopOverlay, openOverlay } from "@/lib/overlay";
 import { lockScroll } from "@/lib/scrollLock";
 import { signedUrl, signedUrlBatched, signedUrlIssuedAt } from "@/lib/supabase";
@@ -314,7 +315,7 @@ export function ProfileOpenProvider({ onOpenProfile, children }: { onOpenProfile
   return <ProfileOpenContext.Provider value={onOpenProfile}>{children}</ProfileOpenContext.Provider>;
 }
 
-export function Avatar({ profile, size, linkToProfile = true, hideWorkoutBadge = false }: { profile?: Profile | null; size?: number; linkToProfile?: boolean; hideWorkoutBadge?: boolean }) {
+export function Avatar({ profile, size, linkToProfile = true, hideWorkoutBadge = false, hideGameBadge = false }: { profile?: Profile | null; size?: number; linkToProfile?: boolean; hideWorkoutBadge?: boolean; hideGameBadge?: boolean }) {
   const openProfile = useContext(ProfileOpenContext);
   const canOpenProfile = Boolean(
     linkToProfile && openProfile && profile?.id && !profile.co_participant_only,
@@ -337,6 +338,10 @@ export function Avatar({ profile, size, linkToProfile = true, hideWorkoutBadge =
   // (online e música ficam do lado direito, sem empilhar). No
   // próprio story a tela pede pra esconder e não poluir o "+".
   const workoutStreak = useWorkoutBadge(hideWorkoutBadge ? null : profile?.id);
+  // Selo de nível do Movah Game: canto superior esquerdo, o
+  // único livre (online/música à direita, chamazinha embaixo
+  // à esquerda). No próprio story a tela pede pra esconder.
+  const gamePoints = useGamePoints(hideGameBadge ? null : profile?.id);
   return (
     <span
       className={`avatar-wrap${presence ? " listening" : ""}${onlineNow ? " online" : ""}${canOpenProfile ? " avatar-link" : ""}`}
@@ -374,6 +379,7 @@ export function Avatar({ profile, size, linkToProfile = true, hideWorkoutBadge =
           initials
         )}
       </span>
+      {gamePoints !== null && <GameAvatarBadge points={gamePoints} />}
       {workoutStreak !== null && (
         <span
           className="workout-badge"

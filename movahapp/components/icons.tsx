@@ -17,7 +17,8 @@ export type IconName =
   | "dumbbell" | "shield" | "flash" | "flashOff" | "switchCamera" | "xCircle"
   | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward"
   | "list" | "printer" | "swap" | "headphones" | "music" | "mic"
-  | "skipNext" | "skipPrev" | "trophy" | "moon" | "briefcase" | "badgeCheck";
+  | "skipNext" | "skipPrev" | "trophy" | "moon" | "briefcase" | "badgeCheck"
+  | "game" | "crown" | "apple";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -103,6 +104,9 @@ const PATHS: Record<IconName, ReactNode> = {
   briefcase: <><rect x="3" y="8" width="18" height="12" rx="2.5" /><path d="M9 8V6a3 3 0 0 1 3-3h0a3 3 0 0 1 3 3v2M3 13h18" /></>,
   badgeCheck: <><path d="m12 3 1.9 1.7 2.5-.4.9 2.4 2.4.9-.4 2.5L21 12l-1.7 1.9.4 2.5-2.4.9-.9 2.4-2.5-.4L12 21l-1.9-1.7-2.5.4-.9-2.4-2.4-.9.4-2.5L3 12l1.7-1.9-.4-2.5 2.4-.9.9-2.4 2.5.4Z" /><path d="m9.3 12.3 1.9 1.9 3.6-3.9" /></>,
   trophy: <><path d="M8 4h8v5a4 4 0 0 1-8 0Z" /><path d="M8 5.5H5.5a2.5 2.5 0 0 0 2.6 4.4M16 5.5h2.5a2.5 2.5 0 0 1-2.6 4.4" /><path d="M12 13v3.5M8.5 20.5h7M10 16.5h4l.7 4H9.3Z" /></>,
+  game: <><path d="M7.5 8h9a5 5 0 0 1 5 5c0 2-1.4 3.5-3.2 3.5-1.2 0-2-.6-2.8-1.5H8.5c-.8.9-1.6 1.5-2.8 1.5C3.9 16.5 2.5 15 2.5 13a5 5 0 0 1 5-5Z" /><path d="M7 11v3M5.5 12.5h3" /><circle cx="15.8" cy="11.2" r="1" fill="currentColor" stroke="none" /><circle cx="18" cy="13.4" r="1" fill="currentColor" stroke="none" /></>,
+  crown: <><path d="m3.5 8 4.2 3.6L12 5l4.3 6.6L20.5 8l-1.6 9.5H5.1Z" /><path d="M5.5 20.5h13" /></>,
+  apple: <><path d="M12 7.5c.2-2 1.4-3.4 3.5-3.8.1 2.1-1.1 3.6-3.5 3.8Z" /><path d="M12 8c-1-1.2-2.6-1.8-4.2-1.2C5.4 7.7 4.3 10.4 5 13.4c.7 3.2 2.7 6.6 4.6 6.6 1 0 1.4-.5 2.4-.5s1.4.5 2.4.5c1.9 0 3.9-3.4 4.6-6.6.7-3-.4-5.7-2.8-6.6C14.6 6.2 13 6.8 12 8Z" /></>,
 };
 
 export function Icon({

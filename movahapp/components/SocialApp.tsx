@@ -9,6 +9,8 @@ import AudioExperience, { ProfilePlaylists } from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import { OnlinePresenceProvider } from "@/components/OnlinePresence";
 import { WorkoutBadgeProvider, WorkoutProfileSummary, WorkoutTodayCard } from "@/components/WorkoutCheckin";
+import { GameBadgeProvider } from "@/components/GameBadge";
+import { GameFeedProofs, GameLevelChip, GameProfileProofs, GameView } from "@/components/MovahGame";
 import { ProfessionalBadge, ProfessionalExploreStrip, ProfessionalTab } from "@/components/ProfessionalProfile";
 import { THEME_PRESETS, applyTheme, presetThemeVars, storedThemeChoice } from "@/lib/theme";
 import type { AudioCatalogItem } from "@/lib/types";
@@ -137,7 +139,7 @@ function isSupplementProduct(product: { name: string; description?: string | nul
   return /suplemento|whey|creatina|proteína|proteina|pré-treino|pre-treino|termogênico|termogenico|vitamina|colágeno|colageno|bcaa|glutamina|hipercalórico|hipercalorico/.test(text);
 }
 
-type View = "feed" | "explore" | "reels" | "create" | "shopping" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health" | "podcasts" | "radio";
+type View = "feed" | "explore" | "reels" | "create" | "shopping" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health" | "podcasts" | "radio" | "game";
 type NavTarget = View | "evolution" | "professional" | "admin";
 type NavItem = { target: NavTarget; label: string };
 
@@ -148,6 +150,7 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { target: "feed", label: "Início" },
       { target: "explore", label: "Explorar" },
       { target: "reels", label: "Movah Play" },
+      { target: "game", label: "Movah Game" },
       { target: "podcasts", label: "Podcasts" },
       { target: "radio", label: "Rádio Movah" },
       { target: "create", label: "Publicar" },
@@ -190,7 +193,7 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
     feed: "home", explore: "compass", reels: "reels", create: "create",
     shopping: "shop", challenges: "flame", programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
     messages: "message", notifications: "bell", profile: "profile",
-    settings: "settings", admin: "shield", evolution: "chart", professional: "briefcase", health: "activity", podcasts: "mic", radio: "music",
+    settings: "settings", admin: "shield", evolution: "chart", professional: "briefcase", health: "activity", podcasts: "mic", radio: "music", game: "game",
     menu: "menu", close: "close",
   };
   return <Icon name={names[target]} size={22} className="nav-icon" />;
@@ -220,6 +223,7 @@ const VIEW_HASH: Record<View, string> = {
   health: "#/saude",
   podcasts: "#/podcasts",
   radio: "#/radio",
+  game: "#/game",
 };
 
 const VIEW_LABEL: Record<View, string> = {
@@ -240,6 +244,7 @@ const VIEW_LABEL: Record<View, string> = {
   health: "Saúde",
   podcasts: "Podcasts",
   radio: "Rádio Movah",
+  game: "Movah Game",
 };
 
 /** Sem tela anterior no histórico (abriu direto aqui): volta pra tela-mãe. */
@@ -255,6 +260,7 @@ const VIEW_FALLBACK: Partial<Record<View, View>> = {
   health: "feed",
   podcasts: "explore",
   radio: "explore",
+  game: "feed",
   messages: "feed",
   notifications: "feed",
 };
@@ -1606,6 +1612,7 @@ export default function SocialApp() {
     <OnlinePresenceProvider meId={me.id}>
     <ListeningPresenceProvider meId={me.id} ownPresence={ownListeningPresence} onJoin={joinListening}>
     <WorkoutBadgeProvider meId={me.id}>
+    <GameBadgeProvider meId={me.id}>
     <ProfileOpenProvider onOpenProfile={openProfile}>
     <div className={`shell ${view === "messages" ? "shell-messages" : ""} ${sidebarCollapsed ? "shell-collapsed" : ""}`}>
       <aside className="sidebar">
@@ -1752,6 +1759,7 @@ export default function SocialApp() {
               <StoriesBar stories={stories} me={me} onOpen={openStory} onOpenDestination={openSalesDestination} onCreate={() => { setCreateInitialMode("story"); setCreateLocked(true); setCreateKey((key) => key + 1); void changeView("create"); }} />
             )}
             <WorkoutTodayCard meId={me.id} onNotice={showNotice} onError={showError} />
+            <GameFeedProofs onOpenProfile={openProfile} onOpenGame={() => navigate("game")} />
             <ChallengesCarousel onOpen={(challengeId) => openSalesDestination("challenge", challengeId)} />
             <ProgramsCarousel meId={me.id} onOpen={(programId) => openSalesDestination("program", programId)} />
             <GlobalAdBanner onOpenDestination={openSalesDestination} />
@@ -2057,6 +2065,15 @@ export default function SocialApp() {
             }}
           />
         )}
+        {view === "game" && (
+          <GameView
+            me={me}
+            onNotice={showNotice}
+            onError={showError}
+            onOpenProfile={openProfile}
+            backBar={backBar}
+          />
+        )}
         {view === "health" && (
           <HealthView
             me={me}
@@ -2177,6 +2194,7 @@ export default function SocialApp() {
       )}
     </div>
     </ProfileOpenProvider>
+    </GameBadgeProvider>
     </WorkoutBadgeProvider>
     </ListeningPresenceProvider>
     </OnlinePresenceProvider>
@@ -2212,7 +2230,7 @@ function StoriesBar({ stories, me, onOpen, onCreate, onOpenDestination }: { stor
           onClick={() => (ownStory ? onOpen(ownStory) : onCreate())}
           aria-label={ownStory ? "Ver seu story" : "Criar story"}
         >
-          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} linkToProfile={false} hideWorkoutBadge /></span>
+          <span className={`story-ring ${ownStory ? "" : "viewed"}`}><Avatar profile={me} linkToProfile={false} hideWorkoutBadge hideGameBadge /></span>
           <span className="small">Seu story</span>
           <ListeningPill profile={me} className="story-listening" />
         </button>
@@ -4236,6 +4254,7 @@ function ProfileView({
               {profile.role === "admin" && <span className="badge green">Admin da Movah</span>}
               {profile.role === "moderator" && <span className="badge">Moderação</span>}
               <ProfessionalBadge specialty={profile.professional_specialty} />
+              <GameLevelChip profileId={profile.id} onOpenGame={isMine ? () => onNavigate("game") : undefined} />
               {profile.fitness_goal && <span className="badge">Meta: {profile.fitness_goal}</span>}
             </div>
         </div>
@@ -4244,6 +4263,7 @@ function ProfileView({
         {isMine
           ? <WorkoutTodayCard meId={me.id} onNotice={onNotice} onError={onError} />
           : <WorkoutProfileSummary profileId={profile.id} />}
+        <GameProfileProofs profileId={profile.id} isMine={isMine} />
         {!isMine && (
           <div className="profile-actions">
             <button className="btn" onClick={toggleFollow} disabled={busy || blocked}>

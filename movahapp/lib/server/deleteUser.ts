@@ -123,12 +123,19 @@ async function collectStoragePaths(
   const seen = new Map<string, Set<string>>();
   const add = (bucket: string, path: string | null | undefined) => {
     if (!path) return;
+    // Miniaturas leves (.w360/.w720/.w1080.webp) saem junto da
+    // original, senão ficam órfãs no Storage depois da exclusão.
+    const expanded = /\.w(360|720|1080)\.webp$/.test(path)
+      ? [path]
+      : [path, `${path}.w360.webp`, `${path}.w720.webp`, `${path}.w1080.webp`];
     const bucketSeen = seen.get(bucket) ?? new Set<string>();
-    if (bucketSeen.has(path)) return;
-    bucketSeen.add(path);
-    seen.set(bucket, bucketSeen);
     const current = paths.get(bucket) ?? [];
-    current.push(path);
+    for (const item of expanded) {
+      if (bucketSeen.has(item)) continue;
+      bucketSeen.add(item);
+      current.push(item);
+    }
+    seen.set(bucket, bucketSeen);
     paths.set(bucket, current);
   };
   add("avatars", target.avatar_path);
@@ -136,7 +143,7 @@ async function collectStoragePaths(
   // Paginado: conta com milhares de posts/stories/mensagens não pode
   // deixar arquivo órfão por teto de leitura (o padrão do PostgREST
   // cortaria em 1.000 linhas sem avisar).
-  const [posts, stories, evolution, messages] = await Promise.all([
+  const [posts, stories, evolution, messages, gameProofs] = await Promise.all([
     collectAll<{ id: string }>((from, to) =>
       service.from("posts").select("id").eq("author_id", target.id)
         .order("created_at", { ascending: true }).range(from, to)),
@@ -150,6 +157,10 @@ async function collectStoragePaths(
       service.from("messages").select("media_path").eq("sender_id", target.id)
         .not("media_path", "is", null)
         .order("created_at", { ascending: true }).range(from, to)),
+    collectAll<{ proof_photo_path: string | null }>((from, to) =>
+      service.from("game_completions").select("proof_photo_path").eq("user_id", target.id)
+        .not("proof_photo_path", "is", null)
+        .order("created_at", { ascending: true }).range(from, to)),
   ]);
   const postIds = posts.map((post) => post.id);
   for (let index = 0; index < postIds.length; index += 200) {
@@ -162,6 +173,7 @@ async function collectStoragePaths(
   for (const story of stories) add("story-media", story.storage_path);
   for (const entry of evolution) add("evolution-media", entry.photo_path);
   for (const message of messages) add("message-media", message.media_path);
+  for (const proof of gameProofs) add("game-media", proof.proof_photo_path);
   return paths;
 }
 

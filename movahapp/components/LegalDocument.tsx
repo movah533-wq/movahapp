@@ -135,7 +135,7 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         “público” continua só para seguidores aceitos enquanto o perfil
         estiver privado. Compartilhar mostra também título, anotação, peso e
         medidas daquele registro para quem pode ver. A administração e a moderação{" "}
-        <strong>não leem sua evolução privada nem suas mensagens privadas</strong>,
+        <strong>não leem sua evolução privada, suas mensagens privadas nem a prova privada das missões do Movah Game</strong>,
         nem mesmo quando há denúncia. Denúncia serve para a equipe avaliar o
         conteúdo público denunciado, remover o que quebra as regras e suspender
         contas quando necessário.
@@ -294,6 +294,16 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         </li>
         <li><strong>Mensagens:</strong> conteúdo das conversas, visível só para os participantes. A administração não lê sua caixa de mensagens.</li>
         <li>
+          <strong>Movah Game:</strong> missões que você aceita, pontos, nível e a
+          prova que você enviar (foto e/ou texto). A prova nasce privada — só
+          você vê, nem a administração — e só aparece no seu perfil e no feed
+          de quem te segue se você escolher mostrar. Foto e texto da prova são
+          apagados depois de 30 dias; os pontos e o registro da missão ficam
+          enquanto sua conta existir. Nível e pontos aparecem no seu perfil e
+          no ranking entre amigos, respeitando perfil privado e bloqueio.
+          Base: execução do contrato e, para mostrar a prova, sua escolha.
+        </li>
+        <li>
           <strong>Presença no aplicativo:</strong> enquanto você usa a Movah,
           uma bolinha verde pode mostrar que você está online e, se você
           estiver ouvindo música/podcast ou assistindo ao Movah Play, o selo
@@ -345,6 +355,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
         <li>Denúncias e registros de moderação podem ficar pelo tempo necessário para segurança da comunidade e defesa de direitos, sem expor sua evolução ou mensagens privadas.</li>
         <li>Avisos no aparelho (push): o cadastro do aparelho fica enquanto os avisos estiverem ativados; desativar ou excluir a conta apaga. Notificação lida some em 30 minutos; não lida fica até você ler ou excluir a conta.</li>
         <li>Saúde e evolução: ficam enquanto você mantiver (evolução privada e Saúde são suas; apagar nas telas próprias remove de verdade, inclusive a foto da evolução). Revogar a Saúde para a coleta na hora; o que já estava guardado só sai se você mandar apagar.</li>
+        <li>Movah Game: foto e texto da prova da missão são apagados após 30 dias (a limpeza roda quando você abre o Movah Game); pontos, nível e o registro da missão ficam enquanto sua conta existir e são apagados ao excluir a conta.</li>
         <li>Mensagem apagada só pra você sai da sua tela na hora; mensagem apagada pra todos vira um aviso de “mensagem apagada” na conversa, sem o conteúdo nem a mídia.</li>
       </ul>
 

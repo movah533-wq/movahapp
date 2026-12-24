@@ -107,6 +107,15 @@ const SECTIONS: Array<{
     icon: <><path d="M4.5 15v-2.5a7.5 7.5 0 0 1 15 0V15" /><rect x="3.5" y="14" width="4" height="6.5" rx="1.8" /><rect x="16.5" y="14" width="4" height="6.5" rx="1.8" /></>,
   },
   {
+    id: "game",
+    group: "Divulgação",
+    label: "Movah Game",
+    shortLabel: "Game",
+    description: "Missões diárias do Movah Game: cadastrar, editar, ativar ou desativar. As prontas e as suas.",
+    adminOnly: true,
+    icon: <><path d="M7.5 8h9a5 5 0 0 1 5 5c0 2-1.4 3.5-3.2 3.5-1.2 0-2-.6-2.8-1.5H8.5c-.8.9-1.6 1.5-2.8 1.5C3.9 16.5 2.5 15 2.5 13a5 5 0 0 1 5-5Z" /><path d="M7 11v3M5.5 12.5h3" /><circle cx="15.8" cy="11.2" r="1" fill="currentColor" stroke="none" /><circle cx="18" cy="13.4" r="1" fill="currentColor" stroke="none" /></>,
+  },
+  {
     id: "users",
     group: "Pessoas e comunidade",
     label: "Usuários",
@@ -162,6 +171,7 @@ const SHORTCUTS: Array<{ section: AdminSection; label: string }> = [
   { section: "programs", label: "+ Novo programa" },
   { section: "products", label: "+ Novo produto" },
   { section: "marketing", label: "+ Novo anúncio" },
+  { section: "game", label: "+ Nova missão" },
 ];
 
 // Busca da própria tela: cada seção procura só dentro dela.
@@ -175,6 +185,7 @@ const SEARCH_PLACEHOLDERS: Partial<Record<AdminSection, string>> = {
   official: "Buscar publicação oficial...",
   users: "Buscar nome ou @usuário...",
   professionals: "Buscar profissional ou especialidade...",
+  game: "Buscar missão...",
   content: "Buscar texto ou @usuário...",
   reports: "Buscar denúncia...",
   audit: "Buscar no histórico...",
@@ -183,7 +194,7 @@ const SEARCH_PLACEHOLDERS: Partial<Record<AdminSection, string>> = {
 // Busca só onde ela ajuda a achar algo na lista da seção.
 const SEARCH_SECTIONS = new Set<AdminSection>([
   "orders", "crm", "marketing", "challenges", "programs", "products",
-  "official", "users", "professionals", "content", "reports", "audit",
+  "official", "users", "professionals", "content", "reports", "audit", "game",
 ]);
 
 function SectionIcon({ children }: { children: ReactNode }) {

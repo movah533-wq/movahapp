@@ -10,6 +10,7 @@ import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } fr
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
 import AdminProfessionals from "@/components/AdminProfessionals";
+import AdminGame from "@/components/AdminGame";
 import { AdminAudioManager } from "@/components/AudioModules";
 import { IngredientEditor, type IngredientDraft } from "@/components/ShoppingList";
 import { loadRecipeIngredients, saveRecipeIngredients, validateRecipeIngredients } from "@/lib/shoppingList";
@@ -151,7 +152,7 @@ function adminUxPriceLabel(value: string): string {
   return Number.isFinite(amount) && amount > 0 ? formatMoney(Math.round(amount * 100), "BRL") : "Gratuito";
 }
 
-export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit" | "audio" | "professionals";
+export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit" | "audio" | "professionals" | "game";
 
 /** Submenus dentro de Pedidos e Pix: configurações fora da lista de pedidos. */
 export type OrdersSubmenu = "pedidos" | "pix" | "frete" | "lei";
@@ -865,6 +866,9 @@ export default function AdminPanel({
           onError={onError}
           onOpenProfile={onOpenProfile}
         />
+      )}
+      {isAdmin && tab === "game" && (
+        <AdminGame me={me} globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
       )}
       {isAdmin && tab === "marketing" && (
         <AdminAdsAndLeads me={me} globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
