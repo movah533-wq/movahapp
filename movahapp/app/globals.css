@@ -8019,3 +8019,58 @@ html[data-movah-theme="preto"] .story .avatar,
 html[data-movah-theme="preto"] .profile-top .avatar { border-color: #000000; }
 html[data-movah-theme="preto"] .btn.google { border-color: rgba(255,255,255,.35); }
 html[data-movah-theme="preto"] .health-cup { color: rgba(201,201,201,.55); }
+
+/* ===== Modo bolso da música (v90) =====
+   Tela quase preta por cima da navegação (abaixo da barrinha e
+   do tocador oficial, que seguem visíveis e vivos como já
+   funcionam — nada cobre o YouTube). Fora do playerzinho, o
+   toque fica bloqueado nesta camada; sair é segurar pressionado
+   até a barrinha encher. Preto de verdade em qualquer tema da
+   pessoa, pra gastar menos bateria com a tela acesa no bolso. */
+.audio-pocket {
+  position: fixed; inset: 0; z-index: 59;
+  background: #000000; color: #f5f5f7;
+  display: grid; place-items: center;
+  padding: 2rem 1.5rem calc(var(--mobile-nav-h, 68px) + var(--safe-bottom, 0px) + 9.5rem);
+  touch-action: none; overscroll-behavior: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  cursor: pointer;
+}
+.audio-pocket-hint {
+  display: grid; justify-items: center; gap: .55rem;
+  max-width: 320px; text-align: center; pointer-events: none;
+}
+.audio-pocket-moon {
+  width: 64px; height: 64px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid rgba(255,255,255,.22);
+  color: #c4b5fd; margin-bottom: .35rem;
+}
+.audio-pocket-hint strong { font-size: 1.15rem; letter-spacing: .01em; }
+.audio-pocket-hint p { margin: 0; color: #b9b9c6; line-height: 1.55; font-size: .95rem; }
+.audio-pocket-hold {
+  margin-top: .8rem; width: 168px; height: 5px; border-radius: 999px;
+  background: rgba(255,255,255,.16); overflow: hidden;
+}
+.audio-pocket-hold-fill {
+  display: block; height: 100%; width: 0; border-radius: inherit;
+  background: linear-gradient(90deg, #7c3aed, #d946ef, #f97316);
+}
+.audio-pocket-hold-fill.holding { width: 100%; transition: width 1.6s linear; }
+body.audio-pocket-open { overflow: hidden; }
+/* Playerzinho no bolso: fundo preto e texto claro em qualquer
+   tema (inclusive Branco), sem brilho nem sombra. */
+body.audio-pocket-open .audio-mini {
+  background: #050505; color: #f5f5f7;
+  border: 1px solid rgba(255,255,255,.16);
+  backdrop-filter: none; box-shadow: none;
+}
+body.audio-pocket-open .audio-mini .muted { color: #b9b9c6; }
+body.audio-pocket-open .audio-mini .round-icon-btn {
+  background: rgba(255,255,255,.08); color: #f5f5f7;
+  border-color: rgba(255,255,255,.18);
+}
+body.audio-pocket-open .audio-mini-main { color: #f5f5f7; }
+body.audio-pocket-open .audio-mini-main:disabled { opacity: 1; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .audio-pocket-hold-fill.holding { transition: width 1.6s linear; }
+}

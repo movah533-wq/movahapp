@@ -114,6 +114,14 @@ export default function AudioExperience({
     () => typeof window !== "undefined" && window.localStorage.getItem(MUTE_KEY) === "1",
   );
   const [volume, setVolume] = useState(100);
+  // Modo bolso: tela quase preta por cima da navegação, toque
+  // bloqueado fora do playerzinho, música tocando. O tocador
+  // oficial continua visível na barrinha, como já funciona —
+  // nada cobre o YouTube.
+  const [pocket, setPocket] = useState(false);
+  const [pocketHolding, setPocketHolding] = useState(false);
+  const pocketHoldTimerRef = useRef<number | null>(null);
+  const pocketPointerRef = useRef<number | null>(null);
   const [progress, setProgress] = useState<{ current: number; duration: number }>({ current: 0, duration: 0 });
   const frameRef = useRef<HTMLIFrameElement>(null);
   const readyRef = useRef(false);
@@ -445,6 +453,75 @@ export default function AudioExperience({
     return () => document.body.classList.remove("audio-mini-open");
   }, [current, active]);
 
+  const pocketOpen = pocket && Boolean(current) && !suspended;
+
+  // Movah Play na frente pausa o áudio: o modo bolso sai junto,
+  // pra pessoa não ficar numa tela preta sem música.
+  useEffect(() => {
+    if (suspended && pocket) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPocket(false);
+      setPocketHolding(false);
+    }
+  }, [suspended, pocket]);
+
+  useEffect(() => {
+    document.body.classList.toggle("audio-pocket-open", pocketOpen);
+    return () => document.body.classList.remove("audio-pocket-open");
+  }, [pocketOpen]);
+
+  // No bolso, a tela fica acesa (quase preta) enquanto toca, pra
+  // o aparelho não apagar e pausar a música sozinho. Pausou ou
+  // saiu do modo bolso, solta. Aparelho sem suporte: segue sem,
+  // e vale o limite de sempre do tocador incorporado ao bloquear.
+  useEffect(() => {
+    if (!pocketOpen || !playing || !("wakeLock" in navigator)) return;
+    let sentinel: WakeLockSentinel | null = null;
+    let cancelled = false;
+    const request = () => {
+      if (document.hidden) return;
+      navigator.wakeLock.request("screen")
+        .then((lock) => {
+          if (cancelled) { void lock.release().catch(() => undefined); return; }
+          sentinel = lock;
+        })
+        .catch(() => undefined);
+    };
+    request();
+    // Ao voltar pra frente o sistema solta a trava: pede de novo.
+    const onVisibility = () => { if (!document.hidden && !sentinel) request(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (sentinel) void sentinel.release().catch(() => undefined);
+      sentinel = null;
+    };
+  }, [pocketOpen, playing]);
+
+  // Sair do modo bolso é segurar pressionado na tela escura até
+  // a barrinha encher — toque solto no bolso não sai. Esc também
+  // sai, pra quem está no computador.
+  const cancelPocketHold = useCallback(() => {
+    if (pocketHoldTimerRef.current !== null) {
+      window.clearTimeout(pocketHoldTimerRef.current);
+      pocketHoldTimerRef.current = null;
+    }
+    pocketPointerRef.current = null;
+    setPocketHolding(false);
+  }, []);
+  useEffect(() => {
+    if (!pocketOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { cancelPocketHold(); setPocket(false); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pocketOpen, cancelPocketHold]);
+  useEffect(() => () => {
+    if (pocketHoldTimerRef.current !== null) window.clearTimeout(pocketHoldTimerRef.current);
+  }, []);
+
   const tabItems = useMemo(
     () => (items ?? []).filter((item) => item.kind === tab),
     [items, tab],
@@ -474,7 +551,7 @@ export default function AudioExperience({
   };
 
   const player = current ? (
-    <div className={active ? "audio-player card" : "audio-docked"}>
+    <div className={active && !pocketOpen ? "audio-player card" : "audio-docked"}>
       <div className="audio-player-frame">
         <iframe
           key={current.id}
@@ -499,7 +576,7 @@ export default function AudioExperience({
           }}
         />
       </div>
-      {active && (
+      {active && !pocketOpen && (
       <div className="audio-player-info">
         <strong>{current.title}</strong>
         <span className="muted">
@@ -541,6 +618,15 @@ export default function AudioExperience({
               if (value > 0) sendCommand("setVolume", [value]);
             }}
           />
+          <button
+            type="button"
+            className="round-icon-btn"
+            onClick={() => setPocket(true)}
+            aria-label="Modo bolso: escurecer a tela e bloquear os toques"
+            title="Modo bolso"
+          >
+            <Icon name="moon" size={20} />
+          </button>
         </div>
       </div>
       )}
@@ -549,6 +635,38 @@ export default function AudioExperience({
 
   return (
     <>
+      {pocketOpen && current && (
+        <div
+          className="audio-pocket"
+          role="dialog"
+          aria-label="Modo bolso"
+          onContextMenu={(event) => event.preventDefault()}
+          onPointerDown={(event) => {
+            if (pocketPointerRef.current !== null) return;
+            pocketPointerRef.current = event.pointerId;
+            setPocketHolding(true);
+            pocketHoldTimerRef.current = window.setTimeout(() => {
+              pocketHoldTimerRef.current = null;
+              pocketPointerRef.current = null;
+              setPocketHolding(false);
+              setPocket(false);
+            }, 1600);
+          }}
+          onPointerUp={(event) => { if (event.pointerId === pocketPointerRef.current) cancelPocketHold(); }}
+          onPointerCancel={(event) => { if (event.pointerId === pocketPointerRef.current) cancelPocketHold(); }}
+          onPointerLeave={(event) => { if (event.pointerId === pocketPointerRef.current) cancelPocketHold(); }}
+        >
+          <div className="audio-pocket-hint">
+            <span className="audio-pocket-moon" aria-hidden="true"><Icon name="moon" size={30} /></span>
+            <strong>Modo bolso</strong>
+            <p>A música continua tocando. Pode guardar o celular: o resto da tela não aceita toque.</p>
+            <p>Pra sair, segure pressionado aqui até a barrinha encher.</p>
+            <span className="audio-pocket-hold" aria-hidden="true">
+              <span className={pocketHolding ? "audio-pocket-hold-fill holding" : "audio-pocket-hold-fill"} />
+            </span>
+          </div>
+        </div>
+      )}
       {/* Tocador único, sempre montado no mesmo lugar: na tela de
           Podcasts/Rádio ele é grande; navegando, encolhe pra barrinha
           sem reiniciar. O player do YouTube fica visível, como pedem
@@ -670,10 +788,15 @@ export default function AudioExperience({
         </section>
       )}
 
-      {!active && current && (
+      {(!active || pocketOpen) && current && (
         <div className="audio-mini card" role="region" aria-label="Tocando agora">
           <span className="audio-mini-spacer" aria-hidden="true" />
-          <button type="button" className="audio-mini-main" onClick={() => onOpenTab(current.kind)}>
+          <button
+            type="button"
+            className="audio-mini-main"
+            disabled={pocketOpen}
+            onClick={() => onOpenTab(current.kind)}
+          >
             <span className="audio-item-text">
               <strong>{current.title}</strong>
               <span className="muted">{current.kind === "podcast" ? "Podcast" : "Rádio Movah"} · {current.channel_name}</span>
@@ -685,6 +808,18 @@ export default function AudioExperience({
           <button type="button" className="round-icon-btn" onClick={() => step(1)} aria-label="Próximo">
             <Icon name="skipNext" size={18} />
           </button>
+          {!pocketOpen && (
+          <button
+            type="button"
+            className="round-icon-btn"
+            onClick={() => setPocket(true)}
+            aria-label="Modo bolso: escurecer a tela e bloquear os toques"
+            title="Modo bolso"
+          >
+            <Icon name="moon" size={17} />
+          </button>
+          )}
+          {!pocketOpen && (
           <button
             type="button"
             className="round-icon-btn"
@@ -700,6 +835,7 @@ export default function AudioExperience({
           >
             <Icon name="close" size={16} />
           </button>
+          )}
           <span className="audio-mini-progress" aria-hidden="true">
             <span style={{ width: `${progress.duration > 0 ? Math.min(100, (progress.current / progress.duration) * 100) : 0}%` }} />
           </span>
