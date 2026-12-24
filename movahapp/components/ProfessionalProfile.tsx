@@ -453,15 +453,15 @@ function MyProfessionalManager({
       {!professional && (
         <p className="muted" style={{ margin: 0 }}>
           Você é personal, nutricionista ou trabalha com saúde e bem-estar?
-          Solicite sua página de profissional: o dono da Movah analisa e, se aprovar,
+          Solicite sua página de profissional: a equipe Movah analisa e, se aprovar,
           seu perfil ganha o selo com sua especialidade e você cadastra serviços
           com preço pra receber contratações pelo Pix manual da Movah.
         </p>
       )}
       {status === "pending" && (
         <div className="notice" role="status">
-          Sua solicitação está aguardando a análise do dono da Movah. Você recebe
-          uma notificação quando ele aprovar ou recusar. Enquanto isso, o selo e
+          Sua solicitação está aguardando a análise da equipe Movah. Você recebe
+          uma notificação quando a Movah aprovar ou recusar. Enquanto isso, o selo e
           os serviços ainda não aparecem pra ninguém.
         </div>
       )}
@@ -643,7 +643,7 @@ function ProfessionalRequestForm({
       }
       const message = saved.status === "approved"
         ? "Página de profissional atualizada."
-        : "Solicitação enviada! O dono da Movah vai analisar e você recebe uma notificação com a resposta.";
+        : "Solicitação enviada! A equipe Movah vai analisar e você recebe uma notificação com a resposta.";
       await onSaved(photo ? withOptimizationNotice(message, optimization ? [optimization] : []) : message);
     } catch (err) {
       if (uploadedPath) {
@@ -666,7 +666,7 @@ function ProfessionalRequestForm({
             ))}
             <option value="__outra">Outra especialidade...</option>
           </select>
-          <span className="muted small">Outra especialidade também passa pela análise do dono.</span>
+          <span className="muted small">Outra especialidade também passa pela análise da equipe Movah.</span>
         </label>
         {specialtyChoice === "__outra" && (
           <label>
@@ -759,7 +759,7 @@ function ProfessionalRequestForm({
       </button>
       <Accordion title="Como a Movah aprova e como você recebe">
         <p>
-          O dono da Movah lê sua solicitação e aprova, recusa ou pede ajuste —
+          A equipe Movah lê sua solicitação e aprova, recusa ou pede ajuste —
           você é avisado por notificação. Aprovado, seu selo aparece no perfil e
           você cadastra serviços com preço. Quem contrata paga pelo Pix manual no
           WhatsApp de vendas da Movah; depois que a Movah confirma o Pix, vocês

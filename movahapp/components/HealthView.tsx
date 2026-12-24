@@ -1371,7 +1371,7 @@ function CaloriesTool({
           <section className="card panel">
             <h2>Se quiser, conheça a Movah</h2>
             <p className="muted">
-              Programas e produtos oficiais, vendidos só pelo dono da plataforma.
+              Programas e produtos oficiais, vendidos só pela Movah.
               Isso é opcional e não muda nada do resultado acima — nenhum
               programa ou produto promete resultado.
             </p>

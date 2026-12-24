@@ -165,7 +165,7 @@ const GRADIENTS = [
 function seedState(): LocalState {
   return {
     users: [
-      { id: "eu", username: "voce", name: "Você (dono)", bio: "Testando a Movah no modo local.", hue: 275, followers: 128, following: false, role: "Admin (local)", joined: "dez/2026", totalSpent: 0 },
+      { id: "eu", username: "voce", name: "Você (equipe Movah)", bio: "Testando a Movah no modo local.", hue: 275, followers: 128, following: false, role: "Admin (local)", joined: "dez/2026", totalSpent: 0 },
       { id: "ana", username: "ana.treina", name: "Ana (exemplo)", bio: "Musculação e corrida.", hue: 320, followers: 4820, following: true, role: "Usuária", joined: "dez/2026", totalSpent: 37960 },
       { id: "leo", username: "leo.fit", name: "Leo (exemplo)", bio: "Hipertrofia sem enrolação.", hue: 25, followers: 9100, following: true, role: "Moderador", joined: "dez/2026", totalSpent: 4990 },
       { id: "mia", username: "mia.movah", name: "Mia (exemplo)", bio: "Yoga e bem-estar.", hue: 190, followers: 1320, following: false, role: "Usuária", joined: "dez/2026", totalSpent: 23970 },
@@ -313,7 +313,7 @@ function seedState(): LocalState {
     cart: {},
     enrolled: [],
     settings: {
-      name: "Você (dono)", bio: "Testando a Movah no modo local.", goal: "Lançar a Movah",
+      name: "Você (equipe Movah)", bio: "Testando a Movah no modo local.", goal: "Lançar a Movah",
       privateProfile: false, notifLikes: true, notifMessages: true,
     },
   };
@@ -1116,7 +1116,7 @@ function ProgramsLocal({ state, update, go, showToast }: {
   return (
     <>
       <h2 style={{ margin: 0 }}>Programas de treinamento</h2>
-      <p className="muted">Somente você, dono da Movah, publica programas pagos. Exemplos abaixo.</p>
+      <p className="muted">Somente a Movah publica programas pagos. Exemplos abaixo.</p>
       <div className="cards-grid">
         {state.programs.map((program) => (
           <article className="card product-card" key={program.id}>
@@ -1290,7 +1290,7 @@ function PurchasesLocal({ state, go }: { state: LocalState; go: (v: View) => voi
             {money(order.total)} · {order.kind === "programa" ? "Programa" : "Loja"} · {order.createdLabel}
           </p>
           {order.status === "Aguardando Pix" && (
-            <p className="notice">Teste local: no app real, você pagaria via Pix na conversa do WhatsApp Business e o dono confirmaria no Admin. Para ver o fluxo andar, mova este pedido no Admin local.</p>
+            <p className="notice">Teste local: no app real, você pagaria via Pix na conversa do WhatsApp Business e a equipe Movah confirmaria no Admin. Para ver o fluxo andar, mova este pedido no Admin local.</p>
           )}
           {order.status === "Acesso liberado" && <p className="success">Acesso liberado neste teste local. Veja o programa em Programas.</p>}
           <button className="btn secondary small" onClick={() => go("admin")}>Ver no Admin local</button>

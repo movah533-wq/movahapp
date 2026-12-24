@@ -333,7 +333,7 @@ export default function AdminPage() {
         }
         if (profile.role !== "admin" && profile.role !== "moderator") {
           setMe(profile);
-          setDenied("Acesso negado. Esta página é somente para o dono/admin e moderadores autorizados da Movah.");
+          setDenied("Acesso negado. Esta página é somente para a equipe Movah e moderadores autorizados.");
           return;
         }
         setMe(profile);

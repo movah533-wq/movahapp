@@ -8307,3 +8307,111 @@ button.badge.game-level-chip { cursor: pointer; font: inherit; font-size: .78rem
 @media (prefers-reduced-motion: reduce) {
   .game-progress span { transition: none; }
 }
+
+/* ===== Seletores radio/checkbox (v94) =====
+   Print do dono na prova da missão: bolinhas gigantes e texto
+   cortado. Causa: a regra global de campo de texto
+   (input { width: 100%; padding grande; min-height no celular e
+   no Admin }) pegava também radio/checkbox; só alguns lugares
+   zeravam a largura, e a prova não zerava nada. Aqui radio e
+   checkbox voltam ao tamanho normal em todo o app (prova,
+   perfil privado, configurações, cadastro, consentimento,
+   saúde, profissional, Admin/desafio/produto/anúncio/jogo),
+   a linha inteira é tocável e o texto quebra dentro da tela.
+   Fundo sólido das variáveis do tema: legível no Movah, nas
+   cores, no Preto e no Branco. */
+html input[type="radio"],
+html input[type="checkbox"] {
+  width: 22px; height: 22px;
+  min-width: 22px; min-height: 22px; max-width: 22px; max-height: 22px;
+  padding: 0; margin: 0; flex: 0 0 auto;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  accent-color: #d946ef; cursor: pointer; vertical-align: middle;
+}
+html input[type="radio"]:focus,
+html input[type="checkbox"]:focus { box-shadow: none; }
+html input[type="radio"]:focus-visible,
+html input[type="checkbox"]:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+html input[type="radio"]:disabled,
+html input[type="checkbox"]:disabled { cursor: not-allowed; }
+
+/* Linha de opção: toque grande, texto inteiro cabendo. */
+.checkbox, .check-label, .admin-prize-toggle, .admin-game-active {
+  min-height: 44px; min-width: 0; max-width: 100%;
+  align-items: center; cursor: pointer; overflow-wrap: anywhere;
+}
+.checkbox > span, .check-label > span,
+.admin-prize-toggle > span, .admin-game-active > span {
+  flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.45;
+}
+.check-label {
+  display: flex; gap: .6rem; padding: .55rem .75rem;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--text);
+}
+.ad-placements { background: var(--card); min-width: 0; }
+.ad-placements legend { font-weight: 850; padding: 0 .35rem; color: var(--text); }
+.admin-prize-toggle, .admin-game-active {
+  padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--text);
+}
+.checkbox { align-items: flex-start; padding-block: .55rem; }
+.checkbox input { margin-top: .08rem; }
+.create-toggle-row { min-width: 0; background: var(--card); }
+.create-toggle-row > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+/* Prova da missão: opções em cartões sólidos, bolinha normal. */
+.game-visibility {
+  min-width: 0; max-width: 100%;
+  background: var(--card); color: var(--text);
+  padding: .85rem; gap: .6rem;
+}
+.game-visibility legend { color: var(--text); }
+.game-visibility label {
+  display: flex; align-items: flex-start; gap: .7rem;
+  min-height: 56px; min-width: 0; max-width: 100%;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: var(--card-2); color: var(--text);
+  cursor: pointer; overflow-wrap: anywhere;
+}
+.game-visibility label:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent) inset;
+}
+.game-visibility label > span {
+  flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.45;
+}
+.game-visibility input { margin-top: .12rem; }
+.game-visibility p { color: var(--muted); overflow-wrap: anywhere; }
+
+/* Segmentos em botão (evolução, escala, duração, saúde):
+   fundo sólido do tema e texto cabendo no celular. */
+.evo-visibility { min-width: 0; max-width: 100%; }
+.evo-visibility button {
+  min-height: 56px; background: var(--card); color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.evo-visibility button.active {
+  background: linear-gradient(135deg, rgba(124,58,237,.22), rgba(249,115,22,.14)), var(--card-2);
+  color: var(--text);
+}
+.evo-scale-tabs { background: var(--card); min-width: 0; max-width: 100%; }
+.evo-scale-tabs button { min-width: 0; overflow-wrap: anywhere; padding-inline: .35rem; }
+.create-duration-tabs button, .health-choice { min-width: 0; overflow-wrap: anywhere; }
+.health-choice { background: var(--card); }
+.health-choice.selected {
+  background: linear-gradient(135deg, rgba(124,58,237,.24), rgba(249,115,22,.15)), var(--card-2);
+  color: var(--text);
+}
+.audience-fields, .admin-prize-fields { background: var(--card); min-width: 0; max-width: 100%; }
+.audience-fields legend, .admin-prize-fields legend { color: var(--text); }
+@media (max-width: 400px) {
+  .evo-visibility { gap: .4rem; }
+  .evo-visibility button { padding: .7rem .25rem; }
+  .evo-visibility button strong { font-size: .88rem; }
+  .game-visibility { padding: .7rem; }
+  .game-visibility label { padding: .7rem; }
+}

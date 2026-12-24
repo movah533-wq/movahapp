@@ -9375,7 +9375,7 @@ function MessagesView({
                     <strong>{profile.display_name}{profile.id === me.id ? " (você)" : ""}</strong>
                     <span className="muted small" style={{ display: "block" }}>
                       @{profile.username}
-                      {role === "owner" ? " · dono do grupo" : role === "admin" ? " · admin do grupo" : ""}
+                      {role === "owner" ? " · criador do grupo" : role === "admin" ? " · admin do grupo" : ""}
                       {profile.blocked_between ? " · bloqueio entre vocês" : ""}
                       {profile.is_suspended ? " · conta suspensa" : ""}
                     </span>
@@ -10505,7 +10505,7 @@ function SettingsView({
         <p className="muted">
           {me.professional_specialty
             ? `Você é profissional aprovado (${me.professional_specialty}). Gerencie sua página e seus serviços na aba Profissional do seu perfil.`
-            : "Personal, nutricionista ou outra especialidade de saúde e bem-estar? Solicite sua página de profissional: com a aprovação do dono, seu perfil ganha o selo e você cadastra serviços com preço."}
+            : "Personal, nutricionista ou outra especialidade de saúde e bem-estar? Solicite sua página de profissional: com a aprovação da equipe Movah, seu perfil ganha o selo e você cadastra serviços com preço."}
         </p>
         <button type="button" className="btn secondary" onClick={onOpenProfessional}>
           <Icon name="briefcase" size={18} />
