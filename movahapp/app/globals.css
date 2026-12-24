@@ -8308,6 +8308,72 @@ button.badge.game-level-chip { cursor: pointer; font: inherit; font-size: .78rem
   .game-progress span { transition: none; }
 }
 
+/* ===== Movah Game em abas (v95) =====
+   Uma seção por vez: Missões, Ranking, Níveis e Meu progresso.
+   Topo enxuto com nível/pontos (some quando Meu progresso abre,
+   pra não duplicar) e barra de abas harmônica com os cards:
+   ativa no degradê roxo → magenta → laranja com texto branco,
+   inativas nas variáveis do tema (legível no Movah, nas cores,
+   no Preto e no Branco). No celular as 4 cabem lado a lado,
+   ícone em cima e rótulo embaixo, sem rolar de lado. */
+.game-top { display: flex; gap: .85rem; align-items: center; padding: .8rem 1rem; }
+.game-top .game-seal { width: 48px; height: 48px; }
+.game-top-text { flex: 1 1 auto; min-width: 0; display: grid; gap: .12rem; }
+.game-top-text p, .game-top-text strong { margin: 0; }
+.game-top-text strong { font-size: 1.08rem; overflow-wrap: anywhere; }
+.game-progress-mini { display: block; height: 6px; margin-top: .35rem; }
+.game-tabs {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem;
+  padding: .35rem; border: 1px solid var(--line); border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.025));
+  box-shadow: var(--shadow);
+}
+.game-tabs button {
+  display: flex; align-items: center; justify-content: center; gap: .45rem;
+  min-height: 48px; min-width: 0; padding: .55rem .4rem;
+  border: 1px solid transparent; border-radius: 14px;
+  background: transparent; color: var(--muted);
+  font: inherit; font-weight: 850; font-size: .95rem; cursor: pointer;
+  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+}
+.game-tabs button > span { overflow-wrap: anywhere; line-height: 1.15; }
+.game-tabs button:hover { color: var(--text); background: rgba(127,127,160,.14); }
+.game-tabs button.active {
+  color: #ffffff; border-color: rgba(255,255,255,.22);
+  background: linear-gradient(120deg, #7c3aed, #d946ef 52%, #f97316);
+  box-shadow: 0 8px 22px rgba(217,70,239,.32);
+}
+.game-tabs button.active:hover { color: #ffffff; }
+.game-tab-count {
+  flex: 0 0 auto; padding: .08rem .42rem; border-radius: 999px;
+  background: rgba(127,127,160,.22); color: inherit;
+  font-size: .72rem; font-weight: 900; line-height: 1.35;
+}
+.game-tabs button.active .game-tab-count { background: rgba(255,255,255,.24); color: #ffffff; }
+.game-tab-panel { display: grid; gap: 1rem; }
+html[data-movah-theme="branco"] .game-tabs { background: #ffffff; box-shadow: 0 10px 34px rgba(22,18,29,.08); }
+html[data-movah-theme="branco"] .game-tabs button:hover { background: rgba(22,18,29,.06); }
+html[data-movah-theme="branco"] .game-tabs button.active { color: #ffffff; }
+html[data-movah-theme="branco"] .game-tab-count { background: rgba(22,18,29,.08); }
+html[data-movah-theme="branco"] .game-tabs button.active .game-tab-count { background: rgba(255,255,255,.24); }
+@media (max-width: 640px) {
+  .game-tabs { gap: .25rem; padding: .3rem; border-radius: 16px; }
+  .game-tabs button {
+    flex-direction: column; gap: .18rem; min-height: 58px;
+    padding: .45rem .15rem; border-radius: 13px; font-size: .8rem;
+  }
+  .game-tab-count { position: absolute; }
+  .game-tabs button { position: relative; }
+  .game-tabs .game-tab-count {
+    top: .3rem; right: .3rem; padding: .02rem .34rem; font-size: .66rem;
+  }
+  .game-top { padding: .7rem .85rem; }
+  .game-top .game-seal { width: 42px; height: 42px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-tabs button { transition: none; }
+}
+
 /* ===== Seletores radio/checkbox (v94) =====
    Print do dono na prova da missão: bolinhas gigantes e texto
    cortado. Causa: a regra global de campo de texto

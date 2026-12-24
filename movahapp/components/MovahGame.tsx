@@ -6,7 +6,8 @@
  * A prova nasce privada — mostrar no feed/perfil é escolha da
  * pessoa — e foto/texto somem depois de 30 dias pra gastar
  * pouco banco (os pontos ficam). Pontos e regras são do banco;
- * aqui é só a tela. Nível no perfil é só o número com o selo;
+ * aqui é só a tela, em abas (Missões, Ranking, Níveis e Meu
+ * progresso — uma seção por vez). Nível no perfil é só o número com o selo;
  * nome/faixa/tabela completa moram nesta tela.
  */
 
@@ -139,6 +140,15 @@ function proofStillVisible(completion: GameCompletion): boolean {
 // Tela do Movah Game.
 // ----------------------------------------------------------------
 
+type GameTab = "missoes" | "ranking" | "niveis" | "progresso";
+
+const GAME_TABS: Array<{ id: GameTab; label: string; icon: IconName }> = [
+  { id: "missoes", label: "Missões", icon: "checkCircle" },
+  { id: "ranking", label: "Ranking", icon: "trophy" },
+  { id: "niveis", label: "Níveis", icon: "list" },
+  { id: "progresso", label: "Meu progresso", icon: "chart" },
+];
+
 interface RankingRow {
   user_id: string;
   username: string;
@@ -172,6 +182,9 @@ export function GameView({
   const [ranking, setRanking] = useState<RankingRow[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [proofFor, setProofFor] = useState<{ mission: GameMission; completion: GameCompletion } | null>(null);
+  // Uma seção por vez: a tela abre nas missões do dia e a pessoa
+  // escolhe Ranking, Níveis ou Meu progresso nas abas.
+  const [tab, setTab] = useState<GameTab>("missoes");
 
   const load = useCallback(async () => {
     const supabase = getSupabase();
@@ -327,20 +340,20 @@ export function GameView({
   return (
     <section className="game-view" aria-label="Movah Game">
       {backBar}
-      <header className="card game-hero">
-        <GameSeal points={summary?.total_points ?? 0} big />
-        <div className="game-hero-text">
-          <p className="game-hero-kicker"><Icon name="game" size={16} /> Movah Game</p>
-          <h2>Nível {progress.current.level} · {progress.current.name}</h2>
-          <p className="muted">
-            {summary?.total_points ?? 0} pontos · {summary?.missions_done ?? 0}{" "}
-            {(summary?.missions_done ?? 0) === 1 ? "missão feita" : "missões feitas"}
-            {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} pontos</>}
-          </p>
-          {progress.next ? (
-            <>
-              <div
-                className="game-progress"
+      {tab !== "progresso" && (
+        <header className="card game-top">
+          <GameSeal points={summary?.total_points ?? 0} />
+          <div className="game-top-text">
+            <p className="game-hero-kicker"><Icon name="game" size={15} /> Movah Game</p>
+            <strong>Nível {progress.current.level} · {progress.current.name}</strong>
+            <span className="muted small">
+              {summary?.total_points ?? 0} pontos · {summary?.missions_done ?? 0}{" "}
+              {(summary?.missions_done ?? 0) === 1 ? "missão feita" : "missões feitas"}
+              {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} pontos</>}
+            </span>
+            {progress.next && (
+              <span
+                className="game-progress game-progress-mini"
                 role="progressbar"
                 aria-valuemin={progress.current.points}
                 aria-valuemax={progress.next.points}
@@ -348,18 +361,49 @@ export function GameView({
                 aria-label={`Progresso pro nível ${progress.next.level}`}
               >
                 <span style={{ width: `${Math.round(progress.fraction * 100)}%` }} />
-              </div>
-              <p className="muted small">
-                Faltam {progress.missing} pontos pro Nível {progress.next.level} · {progress.next.name}
-              </p>
-            </>
-          ) : (
-            <p className="muted small">Você chegou no topo da escada. Lenda!</p>
-          )}
-        </div>
-      </header>
+              </span>
+            )}
+          </div>
+        </header>
+      )}
 
-      <section className="card game-section" aria-label="Missões de hoje">
+      <nav className="game-tabs" role="tablist" aria-label="Seções do Movah Game">
+        {GAME_TABS.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`game-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`game-panel-${item.id}`}
+            tabIndex={tab === item.id ? 0 : -1}
+            className={tab === item.id ? "active" : ""}
+            onClick={() => setTab(item.id)}
+            onKeyDown={(event) => {
+              const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+              if (!keys.includes(event.key)) return;
+              event.preventDefault();
+              const nextIndex = event.key === "Home" ? 0
+                : event.key === "End" ? GAME_TABS.length - 1
+                : (index + (event.key === "ArrowRight" ? 1 : -1) + GAME_TABS.length) % GAME_TABS.length;
+              const next = GAME_TABS[nextIndex];
+              setTab(next.id);
+              document.getElementById(`game-tab-${next.id}`)?.focus();
+            }}
+          >
+            <Icon name={item.icon} size={19} />
+            <span>{item.label}</span>
+            {item.id === "missoes" && missions.length > 0 && (
+              <small className="game-tab-count" aria-label={`${summary?.today_done ?? 0} de ${missions.length} missões feitas hoje`}>
+                {summary?.today_done ?? 0}/{missions.length}
+              </small>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "missoes" && (
+      <section className="card game-section" role="tabpanel" id="game-panel-missoes" aria-labelledby="game-tab-missoes" aria-label="Missões de hoje">
         <h3>Missões de hoje</h3>
         <p className="muted small">
           Aceita a missão, faz no seu ritmo e prova com foto, texto ou os dois.
@@ -453,8 +497,10 @@ export function GameView({
           </ul>
         )}
       </section>
+      )}
 
-      <section className="card game-section" aria-label="Ranking entre amigos">
+      {tab === "ranking" && (
+      <section className="card game-section" role="tabpanel" id="game-panel-ranking" aria-labelledby="game-tab-ranking" aria-label="Ranking entre amigos">
         <h3>Ranking entre amigos</h3>
         <p className="muted small">Você, quem você segue e quem te segue. Perfil privado só aparece pra seguidor aceito.</p>
         {ranking.length <= 1 ? (
@@ -493,9 +539,17 @@ export function GameView({
           })}
         </ol>
       </section>
+      )}
 
-      <section className="card game-section" aria-label="Tabela de níveis">
+      {tab === "niveis" && (
+      <section className="card game-section" role="tabpanel" id="game-panel-niveis" aria-labelledby="game-tab-niveis" aria-label="Tabela de níveis">
         <h3>Escada de níveis</h3>
+        <p className="muted small">
+          Você está no Nível {progress.current.level} · {progress.current.name}
+          {progress.next
+            ? <> — faltam {progress.missing} pontos pro Nível {progress.next.level}.</>
+            : <> — o topo da escada.</>}
+        </p>
         <ol className="game-levels">
           {GAME_LEVELS.map((level) => {
             const reached = (summary?.total_points ?? 0) >= level.points;
@@ -516,10 +570,47 @@ export function GameView({
           })}
         </ol>
       </section>
+      )}
 
-      {history.length > 0 && (
+      {tab === "progresso" && (
+        <div className="game-tab-panel" role="tabpanel" id="game-panel-progresso" aria-labelledby="game-tab-progresso">
+      <header className="card game-hero">
+        <GameSeal points={summary?.total_points ?? 0} big />
+        <div className="game-hero-text">
+          <p className="game-hero-kicker"><Icon name="game" size={16} /> Movah Game</p>
+          <h2>Nível {progress.current.level} · {progress.current.name}</h2>
+          <p className="muted">
+            Faixa {GAME_TIER_LABEL[progress.current.tier]} · {summary?.total_points ?? 0} pontos · {summary?.missions_done ?? 0}{" "}
+            {(summary?.missions_done ?? 0) === 1 ? "missão feita" : "missões feitas"}
+            {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} pontos</>}
+          </p>
+          {progress.next ? (
+            <>
+              <div
+                className="game-progress"
+                role="progressbar"
+                aria-valuemin={progress.current.points}
+                aria-valuemax={progress.next.points}
+                aria-valuenow={summary?.total_points ?? 0}
+                aria-label={`Progresso pro nível ${progress.next.level}`}
+              >
+                <span style={{ width: `${Math.round(progress.fraction * 100)}%` }} />
+              </div>
+              <p className="muted small">
+                Faltam {progress.missing} pontos pro Nível {progress.next.level} · {progress.next.name}
+              </p>
+            </>
+          ) : (
+            <p className="muted small">Você chegou no topo da escada. Lenda!</p>
+          )}
+        </div>
+      </header>
+
         <section className="card game-section" aria-label="Suas missões feitas">
           <h3>Suas missões feitas</h3>
+          {history.length === 0 ? (
+            <p className="muted">Nenhuma missão feita ainda. Aceita a primeira na aba Missões e ela aparece aqui.</p>
+          ) : (
           <ul className="game-history">
             {history.map((completion) => (
               <li key={completion.id}>
@@ -552,7 +643,9 @@ export function GameView({
               </li>
             ))}
           </ul>
+          )}
         </section>
+        </div>
       )}
 
       {proofFor && (
