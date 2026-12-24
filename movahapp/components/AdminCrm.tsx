@@ -90,7 +90,7 @@ function salesColumnFor(payment: Payment, order: Order | null): SalesColumnId {
     return "closed";
   }
   // approved
-  if (payment.program_id || payment.challenge_id) return "access";
+  if (payment.program_id || payment.challenge_id || payment.professional_service_id) return "access";
   if (!order) return "paid";
   if (order.fulfillment_status === "cancelled" || order.status === "cancelled" || order.status === "refunded") {
     return "closed";
@@ -155,7 +155,7 @@ export function AdminSalesKanban({
       .filter((payment) => payment.provider === "manual_whatsapp")
       .map((payment) => {
         const order = payment.order_id ? orderById.get(payment.order_id) ?? null : null;
-        const cardKind: SalesCard["kind"] = payment.program_id || payment.challenge_id ? "program" : "shop";
+        const cardKind: SalesCard["kind"] = payment.program_id || payment.challenge_id || payment.professional_service_id ? "program" : "shop";
         const expiresAt = payment.pix_expires_at ?? order?.expires_at ?? null;
         const column = salesColumnFor(payment, order);
         return {
@@ -163,7 +163,10 @@ export function AdminSalesKanban({
           order,
           kind: cardKind,
           column,
-          title: payment.challenge ? `Desafio: ${payment.challenge.title}` : payment.program?.title
+          title: payment.challenge ? `Desafio: ${payment.challenge.title}`
+            : payment.professional_service_id
+              ? `Serviço: ${payment.professional_service_title ?? ""} de @${payment.professional_username ?? ""}`
+              : payment.program?.title
             ?? (order?.items?.length
               ? order.items.map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")
               : "Pedido da loja"),

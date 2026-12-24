@@ -9,6 +9,7 @@ import { captureVideoFrame, optimizeMediaForUpload, withOptimizationNotice, type
 import { AdminActivityFeed, AdminDashboard, AdminUserDirectory, downloadCsv } from "@/components/AdminInsights";
 import { AdminReportsKanban, AdminSalesKanban } from "@/components/AdminCrm";
 import AdminChallenges from "@/components/AdminChallenges";
+import AdminProfessionals from "@/components/AdminProfessionals";
 import { AdminAudioManager } from "@/components/AudioModules";
 import { IngredientEditor, type IngredientDraft } from "@/components/ShoppingList";
 import { loadRecipeIngredients, saveRecipeIngredients, validateRecipeIngredients } from "@/lib/shoppingList";
@@ -150,7 +151,7 @@ function adminUxPriceLabel(value: string): string {
   return Number.isFinite(amount) && amount > 0 ? formatMoney(Math.round(amount * 100), "BRL") : "Gratuito";
 }
 
-export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit" | "audio";
+export type AdminSection = "dashboard" | "crm" | "users" | "content" | "official" | "challenges" | "marketing" | "programs" | "products" | "orders" | "reports" | "audit" | "audio" | "professionals";
 
 /** Submenus dentro de Pedidos e Pix: configurações fora da lista de pedidos. */
 export type OrdersSubmenu = "pedidos" | "pix" | "frete" | "lei";
@@ -857,6 +858,14 @@ export default function AdminPanel({
       {isAdmin && tab === "audio" && (
         <AdminAudioManager onNotice={onNotice} onError={onError} />
       )}
+      {isAdmin && tab === "professionals" && (
+        <AdminProfessionals
+          globalQuery={globalQuery}
+          onNotice={onNotice}
+          onError={onError}
+          onOpenProfile={onOpenProfile}
+        />
+      )}
       {isAdmin && tab === "marketing" && (
         <AdminAdsAndLeads me={me} globalQuery={globalQuery} onNotice={onNotice} onError={onError} />
       )}
@@ -1120,7 +1129,7 @@ function AdminMobileDashboard({
                 <strong className="purchase-code">{payment.request_code}</strong>
                 <div className="muted small">
                   {payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)"}
-                  {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · ${payment.program.title}` : " · Pedido da loja"}
+                  {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · ${payment.program.title}` : payment.professional_service_id ? ` · Serviço: ${payment.professional_service_title ?? ""} de @${payment.professional_username ?? ""}` : " · Pedido da loja"}
                   {" · "}{timeAgo(payment.created_at)}
                   {payment.buyer_paid_reported_at
                     ? " · 💸 comprador avisou que já pagou"
@@ -2903,7 +2912,7 @@ function AdminOrders({
                   )}
                   <div className="muted small">
                     {payment.buyer ? `@${payment.buyer.username}` : "Comprador (conta excluída)"}
-                    {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · Programa: ${payment.program.title}` : ""}
+                    {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · Programa: ${payment.program.title}` : payment.professional_service_id ? ` · Serviço: ${payment.professional_service_title ?? ""} de @${payment.professional_username ?? ""}` : ""}
                     {order ? ` · Loja: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}` : ""}
                     {" · "}{formatDate(payment.created_at)}
                     {isPaymentPending(payment) && payment.buyer_paid_reported_at
@@ -2993,7 +3002,7 @@ function AdminOrders({
                 </strong>
                 <div className="muted small">
                   {payment.buyer ? `@${payment.buyer.username}` : "Pagador (conta excluída)"}
-                  {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · Programa: ${payment.program.title}` : ""}
+                  {payment.challenge ? ` · Desafio: ${payment.challenge.title}` : payment.program ? ` · Programa: ${payment.program.title}` : payment.professional_service_id ? ` · Serviço: ${payment.professional_service_title ?? ""} de @${payment.professional_username ?? ""}` : ""}
                   {payment.request_code ? ` · ${payment.request_code}` : ` · ${payment.provider_payment_id}`}
                   {" · "}{formatDate(payment.created_at)}
                 </div>

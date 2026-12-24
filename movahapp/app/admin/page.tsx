@@ -116,6 +116,15 @@ const SECTIONS: Array<{
     icon: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.2-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 15.4c1.7.7 2.7 2.2 3 4.6" /></>,
   },
   {
+    id: "professionals",
+    group: "Pessoas e comunidade",
+    label: "Profissionais",
+    shortLabel: "Profissionais",
+    description: "Personal, nutricionista e outras especialidades: aprovar páginas, comissão e vendas de serviços.",
+    adminOnly: true,
+    icon: <><rect x="3" y="8" width="18" height="12" rx="2.5" /><path d="M9 8V6a3 3 0 0 1 3-3h0a3 3 0 0 1 3 3v2M3 13h18" /></>,
+  },
+  {
     id: "content",
     group: "Pessoas e comunidade",
     label: "Conteúdo",
@@ -165,6 +174,7 @@ const SEARCH_PLACEHOLDERS: Partial<Record<AdminSection, string>> = {
   products: "Buscar produto...",
   official: "Buscar publicação oficial...",
   users: "Buscar nome ou @usuário...",
+  professionals: "Buscar profissional ou especialidade...",
   content: "Buscar texto ou @usuário...",
   reports: "Buscar denúncia...",
   audit: "Buscar no histórico...",
@@ -173,7 +183,7 @@ const SEARCH_PLACEHOLDERS: Partial<Record<AdminSection, string>> = {
 // Busca só onde ela ajuda a achar algo na lista da seção.
 const SEARCH_SECTIONS = new Set<AdminSection>([
   "orders", "crm", "marketing", "challenges", "programs", "products",
-  "official", "users", "content", "reports", "audit",
+  "official", "users", "professionals", "content", "reports", "audit",
 ]);
 
 function SectionIcon({ children }: { children: ReactNode }) {
@@ -225,7 +235,7 @@ export default function AdminPage() {
     });
   }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number }>({ pix: 0, reports: 0 });
+  const [pendingCounts, setPendingCounts] = useState<{ pix: number; reports: number; professionals: number }>({ pix: 0, reports: 0, professionals: 0 });
   // Sinal discreto (!) no submenu quando falta configuração de venda:
   // sem bloco de aviso grande duplicado dentro do conteúdo.
   const [salesSetupMissing, setSalesSetupMissing] = useState<{ pix: boolean; lei: boolean }>({ pix: false, lei: false });
@@ -401,12 +411,13 @@ export default function AdminPage() {
       const { data, error: rpcError } = await getSupabase().rpc("admin_pending_counts");
       if (cancelled || rpcError || !data) return;
       const row = (Array.isArray(data) ? data[0] : data) as
-        | { pending_pix?: number; open_reports?: number }
+        | { pending_pix?: number; open_reports?: number; pending_professionals?: number }
         | undefined;
       if (row) {
         setPendingCounts({
           pix: Number(row.pending_pix ?? 0),
           reports: Number(row.open_reports ?? 0),
+          professionals: Number(row.pending_professionals ?? 0),
         });
       }
     };
@@ -566,6 +577,9 @@ export default function AdminPage() {
   const navBadge = (id: AdminSection) => {
     if ((id === "orders" || id === "crm") && pendingCounts.pix > 0) {
       return <span className="badge green admin-nav-badge" aria-label={`${pendingCounts.pix} Pix aguardando confirmação`}>{pendingCounts.pix > 99 ? "99+" : pendingCounts.pix}</span>;
+    }
+    if (id === "professionals" && pendingCounts.professionals > 0) {
+      return <span className="badge green admin-nav-badge" aria-label={`${pendingCounts.professionals} profissionais aguardando análise`}>{pendingCounts.professionals > 99 ? "99+" : pendingCounts.professionals}</span>;
     }
     if (id === "reports" && pendingCounts.reports > 0) {
       return <span className="badge green admin-nav-badge" aria-label={`${pendingCounts.reports} denúncias abertas`}>{pendingCounts.reports > 99 ? "99+" : pendingCounts.reports}</span>;

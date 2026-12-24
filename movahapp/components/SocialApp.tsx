@@ -9,6 +9,7 @@ import AudioExperience, { ProfilePlaylists } from "@/components/AudioModules";
 import { ListeningPill, ListeningPresenceProvider, type ListeningNow, type ListeningPresence } from "@/components/ListeningPresence";
 import { OnlinePresenceProvider } from "@/components/OnlinePresence";
 import { WorkoutBadgeProvider, WorkoutProfileSummary, WorkoutTodayCard } from "@/components/WorkoutCheckin";
+import { ProfessionalBadge, ProfessionalExploreStrip, ProfessionalTab } from "@/components/ProfessionalProfile";
 import { THEME_PRESETS, applyTheme, presetThemeVars, storedThemeChoice } from "@/lib/theme";
 import type { AudioCatalogItem } from "@/lib/types";
 import { ChallengesCarousel, ChallengesView, ProgramsCarousel } from "@/components/Challenges";
@@ -137,7 +138,7 @@ function isSupplementProduct(product: { name: string; description?: string | nul
 }
 
 type View = "feed" | "explore" | "reels" | "create" | "shopping" | "challenges" | "programs" | "shop" | "cart" | "purchases" | "messages" | "notifications" | "profile" | "settings" | "health" | "podcasts" | "radio";
-type NavTarget = View | "evolution" | "admin";
+type NavTarget = View | "evolution" | "professional" | "admin";
 type NavItem = { target: NavTarget; label: string };
 
 const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
@@ -170,6 +171,7 @@ const NAV_SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     title: "Conta",
     items: [
       { target: "profile", label: "Meu perfil" },
+      { target: "professional", label: "Ser profissional" },
       { target: "settings", label: "Configurações" },
     ],
   },
@@ -188,7 +190,7 @@ function NavIcon({ target }: { target: NavTarget | "menu" | "close" }) {
     feed: "home", explore: "compass", reels: "reels", create: "create",
     shopping: "shop", challenges: "flame", programs: "dumbbell", shop: "shop", cart: "cart", purchases: "receipt",
     messages: "message", notifications: "bell", profile: "profile",
-    settings: "settings", admin: "shield", evolution: "chart", health: "activity", podcasts: "mic", radio: "music",
+    settings: "settings", admin: "shield", evolution: "chart", professional: "briefcase", health: "activity", podcasts: "mic", radio: "music",
     menu: "menu", close: "close",
   };
   return <Icon name={names[target]} size={22} className="nav-icon" />;
@@ -642,7 +644,7 @@ export default function SocialApp() {
       return !collapsed;
     });
   }, []);
-  const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution" | "playlists">("posts");
+  const [profileInitialTab, setProfileInitialTab] = useState<"posts" | "evolution" | "playlists" | "professional">("posts");
   const [ctaProgramId, setCtaProgramId] = useState<string | null>(null);
   const [ctaProductId, setCtaProductId] = useState<string | null>(null);
   const [ctaChallengeId, setCtaChallengeId] = useState<string | null>(null);
@@ -1315,11 +1317,11 @@ export default function SocialApp() {
     void changeView("messages");
   }
 
-  function openProfile(profileId: string) {
+  function openProfile(profileId: string, tab: "posts" | "professional" = "posts") {
     setMenuOpen(false);
     setStoryAuthorId(null);
     if (historyReadyRef.current) pushHistory("profile", profileId);
-    setProfileInitialTab("posts");
+    setProfileInitialTab(tab);
     setProfileViewKey((key) => key + 1);
     setSelectedProfileId(profileId);
     setView("profile");
@@ -1453,14 +1455,15 @@ export default function SocialApp() {
       router.push("/admin");
       return;
     }
-    if (target === "evolution") {
+    if (target === "evolution" || target === "professional") {
       if (!me) return;
-      if (historyReadyRef.current) pushHistory("profile", me.id, "Evolução");
-      setProfileInitialTab("evolution");
+      if (historyReadyRef.current) {
+        pushHistory("profile", me.id, target === "evolution" ? "Evolução" : "Profissional");
+      }
+      setProfileInitialTab(target);
       setProfileViewKey((key) => key + 1);
       setSelectedProfileId(me.id);
       setView("profile");
-      
       return;
     }
     if (target === "profile") {
@@ -1495,6 +1498,7 @@ export default function SocialApp() {
 
   function isNavActive(target: NavTarget) {
     if (target === "evolution") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "evolution";
+    if (target === "professional") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "professional";
     if (target === "profile") return view === "profile" && selectedProfileId === me?.id && profileInitialTab === "posts";
     if (target === "admin") return false;
     if (target === "shopping") return ["shopping", "challenges", "programs", "shop", "cart", "purchases"].includes(view);
@@ -1722,6 +1726,7 @@ export default function SocialApp() {
               }}
               onGoalFilter={(goal) => void applyExploreGoal(goal)}
               onOpenProfile={openProfile}
+              onOpenProfessional={(profileId) => openProfile(profileId, "professional")}
               onOpenReel={(post) => { openReel(post); void changeView("reels"); }}
               followStatusById={followStatusById}
               onFollowChanged={handleFollowChanged}
@@ -1918,6 +1923,7 @@ export default function SocialApp() {
               setPlaylistPlayRequest((current) => ({ items, startIndex, nonce: (current?.nonce ?? 0) + 1 }));
             }}
             onOpenSettings={() => void changeView("settings")}
+            onOpenPurchases={() => void changeView("purchases")}
             onHashtag={(tag) => {
               sessionStorage.setItem(`movah-explore-term:${me.id}`, `#${tag}`);
               void changeView("explore");
@@ -2085,7 +2091,7 @@ export default function SocialApp() {
         />
         {view === "settings" && backBar}
         {view === "settings" && (
-          <SettingsView me={me} onProfileUpdated={setMe} onNotice={showNotice} onError={showError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} />
+          <SettingsView me={me} onProfileUpdated={setMe} onNotice={showNotice} onError={showError} onSignOut={signOut} onOpenHealth={() => void changeView("health")} onOpenProfessional={() => navigate("professional")} />
         )}
       </main>
 
@@ -2312,7 +2318,7 @@ function DiscoveryShortcuts({ onNavigate, includeEvolution = true }: { onNavigat
 
 function ExploreView({
   me, posts, busy, hasMore, loadingMore, loadMoreRef, onLoadMore,
-  onSearchPage, onGoalFilter, onOpenProfile, onOpenReel,
+  onSearchPage, onGoalFilter, onOpenProfile, onOpenProfessional, onOpenReel,
   onOpenProgram, onOpenProduct, onCreate, onReport, onRefreshPost,
   onOpenCta, onError, onNotice, followStatusById, onFollowChanged, onEngagementChanged, onNavigate,
 }: {
@@ -2326,6 +2332,7 @@ function ExploreView({
   onSearchPage: (page: Page<Post>, term: string) => void;
   onGoalFilter: (goal: string | null) => void;
   onOpenProfile: (id: string) => void;
+  onOpenProfessional: (id: string) => void;
   onOpenReel: (post: Post) => void;
   onOpenProgram: (id: string) => void;
   onOpenProduct: (id: string) => void;
@@ -2536,6 +2543,7 @@ function ExploreView({
           {profile.suggestion_reason ? ` · ${profile.suggestion_reason}` : profile.fitness_goal ? ` · ${profile.fitness_goal}` : ""}
         </span>
         <ListeningPill profile={profile} className="person-listening" />
+        <ProfessionalBadge specialty={profile.professional_specialty} />
       </button>
       {profile.is_private && <span className="badge"><Icon name="lock" size={14} />Privado</span>}
       <button
@@ -2772,6 +2780,10 @@ function ExploreView({
             ))}
           </DragRail>
         </section>
+      )}
+
+      {!searching && (
+        <ProfessionalExploreStrip meId={me.id} onOpenProfessional={onOpenProfessional} />
       )}
 
       {searching && (tab === "all" || tab === "people") && profiles.length > 0 && (
@@ -3830,11 +3842,11 @@ function CreateView({
 
 function ProfileView({
   me, profileId, initialTab = "posts", onOpenProfile, onReport, onOpenCta, onOpenReel, onNotice, onError, onMessage,
-  onCreatePost, onOpenSettings, onHashtag, onMention, followStatusById, onFollowChanged, onNavigate, onPlayPlaylist,
+  onCreatePost, onOpenSettings, onOpenPurchases, onHashtag, onMention, followStatusById, onFollowChanged, onNavigate, onPlayPlaylist,
 }: {
   me: Profile;
   profileId: string;
-  initialTab?: "posts" | "evolution" | "playlists";
+  initialTab?: "posts" | "evolution" | "playlists" | "professional";
   onOpenProfile: (id: string) => void;
   onReport: (type: string, id: string) => void;
   onOpenCta: (post: Post) => void;
@@ -3844,6 +3856,7 @@ function ProfileView({
   onMessage: (profileId: string) => Promise<void>;
   onCreatePost: () => void;
   onOpenSettings: () => void;
+  onOpenPurchases: () => void;
   onHashtag: (tag: string) => void;
   onMention: (username: string) => void;
   followStatusById: Record<string, "pending" | "accepted" | null>;
@@ -3854,7 +3867,7 @@ function ProfileView({
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [saved, setSaved] = useState<Post[]>([]);
-  const [tab, setTab] = useState<"posts" | "saved" | "evolution" | "playlists">(initialTab);
+  const [tab, setTab] = useState<"posts" | "saved" | "evolution" | "playlists" | "professional">(initialTab);
   const [followStatus, setFollowStatus] = useState<"none" | "pending" | "accepted">("none");
   const [blocked, setBlocked] = useState(false);
   const [counts, setCounts] = useState({ posts: 0, followers: 0, following: 0 });
@@ -4222,6 +4235,7 @@ function ProfileView({
               {profile.is_private && <span className="badge">Perfil privado</span>}
               {profile.role === "admin" && <span className="badge green">Admin da Movah</span>}
               {profile.role === "moderator" && <span className="badge">Moderação</span>}
+              <ProfessionalBadge specialty={profile.professional_specialty} />
               {profile.fitness_goal && <span className="badge">Meta: {profile.fitness_goal}</span>}
             </div>
         </div>
@@ -4287,10 +4301,23 @@ function ProfileView({
           {isMine && <button role="tab" aria-selected={tab === "saved"} aria-label="Salvos" title="Salvos" className={tab === "saved" ? "active" : ""} onClick={() => setTab("saved")}><Icon name="bookmark" filled={tab === "saved"} /></button>}
           <button role="tab" aria-selected={tab === "evolution"} aria-label="Evolução" title="Evolução" className={tab === "evolution" ? "active" : ""} onClick={() => setTab("evolution")}><Icon name="chart" /></button>
           <button role="tab" aria-selected={tab === "playlists"} aria-label="Playlists" title="Playlists" className={tab === "playlists" ? "active" : ""} onClick={() => setTab("playlists")}><Icon name="music" /></button>
+          {(isMine || profile.professional_specialty) && (
+            <button role="tab" aria-selected={tab === "professional"} aria-label="Profissional" title={isMine ? "Ser profissional" : "Profissional"} className={tab === "professional" ? "active" : ""} onClick={() => setTab("professional")}><Icon name="briefcase" /></button>
+          )}
         </div>
       </section>
 
-      {tab === "playlists" ? (
+      {tab === "professional" ? (
+        <ProfessionalTab
+          me={me}
+          profile={profile}
+          isMine={isMine}
+          onNotice={onNotice}
+          onError={onError}
+          onMessage={onMessage}
+          onOpenPurchases={onOpenPurchases}
+        />
+      ) : tab === "playlists" ? (
         <ProfilePlaylists
           meId={me.id}
           profileId={profile.id}
@@ -4343,7 +4370,7 @@ function ProfileView({
           })}
         </section>
       )}
-      {tab !== "evolution" && tab !== "playlists" && (tab === "saved" ? savedHasMore : postsHasMore) && (
+      {tab !== "evolution" && tab !== "playlists" && tab !== "professional" && (tab === "saved" ? savedHasMore : postsHasMore) && (
         <div className="load-more-row">
           <button type="button" className="btn secondary" disabled={loadingMore} onClick={() => void loadMoreProfilePosts()}>
             {loadingMore ? <MovahLoader small /> : "Carregar mais publicações"}
@@ -6835,7 +6862,9 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onOpe
         ? `Desafio: ${payment.challenge.title}`
         : payment.program
           ? `Programa: ${payment.program.title}`
-          : order
+          : payment.professional_service_id
+            ? `Serviço: ${payment.professional_service_title ?? "serviço"} de @${payment.professional_username ?? "profissional"}`
+            : order
           ? `Pedido: ${(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ")}`
           : "Compra na Movah",
       `Valor: ${formatMoney(payment.amount_cents, payment.currency)}`,
@@ -7005,7 +7034,9 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onOpe
                 ? <>Desafio: <strong>{payment.challenge.title}</strong>{payment.discount_cents ? <> · cupom aplicado (-{formatMoney(payment.discount_cents, payment.currency)})</> : null}</>
                 : payment.program
                   ? <>Programa: <strong>{payment.program.title}</strong>{payment.discount_cents ? <> · cupom aplicado (-{formatMoney(payment.discount_cents, payment.currency)})</> : null}</>
-                  : order
+                  : payment.professional_service_id
+                    ? <>Serviço de profissional: <strong>{payment.professional_service_title ?? "Serviço"}</strong> de @{payment.professional_username ?? "profissional"}</>
+                    : order
                   ? <>Pedido da loja: <strong>{(order.items ?? []).map((item) => `${item.quantity}× ${item.product_name}${item.variant_name ? ` (${item.variant_name})` : ""}`).join(", ") || "itens do pedido"}</strong></>
                   : "Compra na Movah"}
             </p>
@@ -7197,6 +7228,11 @@ function PurchasesView({ me, onNotice, onError, onPrograms, onOpenProgram, onOpe
               <button className="btn small" onClick={() => onOpenChallenge(payment.challenge_id!)}>
                 <Icon name="flame" size={18} />Abrir meu desafio
               </button>
+            )}
+            {status === "approved" && payment.professional_id && (
+              <p className="muted small" style={{ margin: 0 }}>
+                Contratação confirmada. Combine a entrega com @{payment.professional_username ?? "o profissional"} pela conversa na Movah ou pelo WhatsApp de vendas.
+              </p>
             )}
           </article>
         );
@@ -9431,7 +9467,7 @@ function NotificationsView({
   onOpenPost, onOpenConversation, onOpenProgram, onOpenProduct, onOpenChallenge, onOpenPurchases, onOpenStory,
 }: {
   me: Profile;
-  onOpenProfile: (id: string) => void;
+  onOpenProfile: (id: string, tab?: "posts" | "professional") => void;
   onNotice: (m: string) => void;
   onError: (m: string) => void;
   onRead: () => Promise<void>;
@@ -9607,6 +9643,7 @@ function NotificationsView({
     if (["admin_sale", "admin_pix_reported", "admin_buyer_cancelled", "admin_address_corrected"].includes(notification.type)) return "orders";
     if (notification.type === "admin_report") return "reports";
     if (notification.type === "admin_user") return "users";
+    if (notification.type === "admin_professional") return "professionals";
     return null;
   }
 
@@ -9634,6 +9671,9 @@ function NotificationsView({
         return;
       case "profile":
         onOpenProfile(entityId ?? notification.actor_id ?? me.id);
+        return;
+      case "professional_profile":
+        onOpenProfile(entityId ?? me.id, "professional");
         return;
       case "program":
         if (entityId) await onOpenProgram(entityId);
@@ -9681,6 +9721,7 @@ function NotificationsView({
       case "story": return "toque para ver o story";
       case "conversation": return "toque para abrir a conversa";
       case "profile": return "toque para ver o perfil";
+      case "professional_profile": return "toque para ver sua página de profissional";
       case "program": return "toque para ver o programa";
       case "product": return "toque para ver o produto";
       case "challenge": return "toque para ver o desafio";
@@ -9752,7 +9793,7 @@ function NotificationsView({
                 >
                   {adminSection ? (
                     <span className="admin-notification-icon" aria-hidden="true">
-                      <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : "cart"} />
+                      <Icon name={notification.type === "admin_report" ? "flag" : notification.type === "admin_user" ? "shield" : notification.type === "admin_professional" ? "briefcase" : "cart"} />
                     </span>
                   ) : (
                     <Avatar profile={notification.actor} />
@@ -9801,7 +9842,7 @@ function NotificationsView({
 }
 
 function SettingsView({
-  me, onProfileUpdated, onNotice, onError, onSignOut, onOpenHealth,
+  me, onProfileUpdated, onNotice, onError, onSignOut, onOpenHealth, onOpenProfessional,
 }: {
   me: Profile;
   onProfileUpdated: (profile: Profile) => void;
@@ -9809,6 +9850,7 @@ function SettingsView({
   onError: (m: string) => void;
   onSignOut: () => Promise<void>;
   onOpenHealth: () => void;
+  onOpenProfessional: () => void;
 }) {
   const [form, setForm] = useState({
     display_name: me.display_name,
@@ -10436,6 +10478,19 @@ function SettingsView({
           <a href="/privacidade" target="_blank" rel="noreferrer">Política de Privacidade</a>
           <a href="/regras" target="_blank" rel="noreferrer">Regras da Comunidade</a>
         </p>
+      </section>
+
+      <section className="card panel">
+        <h2>Ser profissional na Movah</h2>
+        <p className="muted">
+          {me.professional_specialty
+            ? `Você é profissional aprovado (${me.professional_specialty}). Gerencie sua página e seus serviços na aba Profissional do seu perfil.`
+            : "Personal, nutricionista ou outra especialidade de saúde e bem-estar? Solicite sua página de profissional: com a aprovação do dono, seu perfil ganha o selo e você cadastra serviços com preço."}
+        </p>
+        <button type="button" className="btn secondary" onClick={onOpenProfessional}>
+          <Icon name="briefcase" size={18} />
+          {me.professional_specialty ? "Gerenciar minha página" : "Solicitar página de profissional"}
+        </button>
       </section>
 
       <HealthSettingsSection me={me} onNotice={onNotice} onError={onError} onOpenHealth={onOpenHealth} />

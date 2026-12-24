@@ -12,6 +12,7 @@ import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame, useVariantPoster }
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 import { youTubeThumbnailUrl } from "@/lib/youtube";
 import { ListeningPill } from "@/components/ListeningPresence";
+import { ProfessionalBadge } from "@/components/ProfessionalProfile";
 
 /**
  * Proporção da mídia no feed, estilo Instagram: a primeira mídia manda
@@ -254,6 +255,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
             @{post.author?.username ?? "usuario"}
           </button>
           <ListeningPill profile={post.author} className="post-listening" />
+          <ProfessionalBadge specialty={post.author?.professional_specialty} className="post-professional-badge" />
           <div className="muted small">
             {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             {post.post_type === "reel" ? " · Movah Play" : ""}

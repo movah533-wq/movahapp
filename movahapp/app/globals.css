@@ -8074,3 +8074,30 @@ body.audio-pocket-open .audio-mini-main:disabled { opacity: 1; cursor: default; 
 @media (prefers-reduced-motion: reduce) {
   .audio-pocket-hold-fill.holding { transition: width 1.6s linear; }
 }
+
+/* Perfil de profissional (selo aprovado pelo dono) */
+.badge.professional-badge {
+  color: var(--text);
+  border-color: var(--accent);
+  background: linear-gradient(135deg, rgba(124,58,237,.28), rgba(217,70,239,.2), rgba(249,115,22,.2));
+  font-weight: 850;
+}
+.post-professional-badge { margin-left: .45rem; vertical-align: middle; }
+.professional-head { display: grid; gap: .8rem; }
+.professional-head-top { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.professional-photo {
+  width: 84px; height: 84px; border-radius: 50%; object-fit: cover; flex: none;
+  border: 2px solid var(--accent);
+}
+.professional-photo.small { width: 56px; height: 56px; }
+.professional-service { display: grid; gap: .7rem; }
+.professional-explore-rail {
+  display: flex; gap: .8rem; overflow-x: auto; padding-bottom: .4rem;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.professional-explore-rail::-webkit-scrollbar { display: none; }
+.professional-explore-card {
+  flex: 0 0 190px; display: grid; gap: .45rem; justify-items: center;
+  text-align: center; padding: 1rem .8rem;
+}
+.professional-explore-card .professional-photo { width: 64px; height: 64px; }

@@ -88,6 +88,9 @@ function Termos({ identity }: { identity: LegalIdentity }) {
         evolução corporal e pode comprar programas de treinamento e produtos
         fitness vendidos <strong>somente pela própria Movah</strong>. Usuários
         comuns não vendem produtos nem programas dentro da plataforma.
+        Profissionais aprovados pela Movah (personal, nutricionista e outras
+        especialidades) podem oferecer os próprios serviços na página deles,
+        contratados pelo mesmo Pix manual (item 7).
       </p>
       <SellerIdentityBlock identity={identity} />
 
@@ -185,6 +188,17 @@ function Termos({ identity }: { identity: LegalIdentity }) {
           (vitalício)</strong>, sem mensalidade, enquanto sua conta existir e o
           programa estiver na Movah; a duração em dias exibida no programa é a
           do conteúdo de treino, não a do acesso.
+        </li>
+        <li>
+          <strong>Serviços de profissionais aprovados:</strong> quem tem página de
+          profissional aprovada pela Movah cadastra os próprios serviços com
+          preço e responde pelo atendimento. A contratação usa o mesmo Pix
+          manual pelo WhatsApp de vendas da Movah, com código e prazo de 48
+          horas; a Movah pode ficar com uma comissão combinada sobre a venda
+          confirmada. O selo mostra a especialidade aprovada; o registro
+          profissional exibido foi informado pela própria pessoa. Nenhum
+          serviço promete resultado de saúde nem substitui diagnóstico ou
+          tratamento médico.
         </li>
         <li>
           <strong>Arrependimento (Código de Defesa do Consumidor):</strong> em
@@ -293,6 +307,7 @@ function Privacidade({ identity }: { identity: LegalIdentity }) {
           configurações valendo a qualquer momento.
         </li>
         <li><strong>Compras:</strong> pedidos, itens, endereço de entrega (inclusive correções feitas por você enquanto o pedido aguarda Pix), código da solicitação, status do Pix manual e o aviso “já paguei”, quando você o envia. O comprovante e a conversa ficam no WhatsApp. Base: execução do contrato e obrigação fiscal/contábil.</li>
+        <li><strong>Página de profissional (se você solicitar):</strong> especialidade, texto sobre seu trabalho, foto, registro profissional informado por você, forma e local de atendimento e serviços com preço. Aprovada, a página aparece para quem pode ver seu perfil (perfil privado: só seguidores aceitos). Vendas dos seus serviços e a comissão da Movah ficam registradas para a administração. Base: execução do contrato e obrigação fiscal/contábil.</li>
         <li><strong>Uso e segurança:</strong> registros técnicos dos provedores (acesso, erros) para operar e proteger o serviço. Notificações lidas são removidas automaticamente após 30 minutos.</li>
         <li>
           <strong>Avisos no aparelho (push), só se você ativar:</strong> guardamos
@@ -396,7 +411,7 @@ function Regras() {
         <li>Qualquer conteúdo sexual envolvendo menores: tolerância zero, conta encerrada e denúncia às autoridades.</li>
         <li>Pornografia explícita. Foto de treino/evolução com roupa adequada é bem-vinda.</li>
         <li>Violência, apologia a crime, venda de produtos ilícitos e golpe financeiro.</li>
-        <li>Spam, corrente, robô de engajamento e venda por fora se passando pela loja oficial. Na Movah, só a Movah vende.</li>
+        <li>Spam, corrente, robô de engajamento e venda por fora se passando pela loja oficial. Na Movah, só a Movah vende produtos e programas; serviço só na página de profissional aprovado, sem promessa de resultado.</li>
         <li>Conteúdo que viola direito autoral ou imagem de terceiros sem autorização.</li>
       </ul>
             </Accordion>      <Accordion title="Denúncia e moderação">

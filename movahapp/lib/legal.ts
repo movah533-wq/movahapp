@@ -6,9 +6,9 @@ import type { PlatformSettings, UserLegalConsent } from "@/lib/types";
  * Ao mudar o texto de forma relevante, suba a versão: quem já
  * aceitou a anterior verá a tela de aceite de novo no próximo acesso.
  */
-export const TERMS_VERSION = "2026-12-21.1";
-export const PRIVACY_VERSION = "2026-12-22.1";
-export const LEGAL_UPDATED_LABEL = "22 de dezembro de 2026";
+export const TERMS_VERSION = "2026-12-23.1";
+export const PRIVACY_VERSION = "2026-12-23.1";
+export const LEGAL_UPDATED_LABEL = "23 de dezembro de 2026";
 export const MINIMUM_AGE = 18;
 
 /** Colunas públicas de platform_settings (vendas + identidade legal + confiança na compra). */

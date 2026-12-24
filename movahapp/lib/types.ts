@@ -31,6 +31,8 @@ export interface Profile {
   blocked_between?: boolean;
   /** Cor escolhida pela pessoa: o perfil dela aparece nessa cor pra quem visita. */
   theme?: string;
+  /** Selo de profissional aprovado pelo dono (especialidade). Nulo = sem selo. */
+  professional_specialty?: string | null;
 }
 
 export interface PostMedia {
@@ -378,6 +380,11 @@ export interface Payment {
   order_id: string | null;
   program_id: string | null;
   challenge_id?: string | null;
+  /** Contratação de serviço de profissional aprovado. */
+  professional_id?: string | null;
+  professional_service_id?: string | null;
+  professional_service_title?: string | null;
+  professional_username?: string | null;
   coupon_id?: string | null;
   discount_cents?: number;
   provider: string;
@@ -1066,4 +1073,132 @@ export interface PlaylistItem {
   channel_name: string;
   position: number;
   created_at: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Perfil de profissional (aprovado pelo dono no Admin)               */
+/* ------------------------------------------------------------------ */
+
+export type ProfessionalStatus = "pending" | "approved" | "rejected" | "suspended";
+export type ProfessionalServiceMode = "online" | "presencial" | "ambos";
+
+export interface ProfessionalProfile {
+  user_id: string;
+  specialty: string;
+  professional_bio: string;
+  photo_path: string | null;
+  photo_url?: string | null;
+  registration_label: string | null;
+  service_mode: ProfessionalServiceMode;
+  location_text: string | null;
+  status: ProfessionalStatus;
+  is_active: boolean;
+  requested_at: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfessionalService {
+  id: string;
+  professional_id: string;
+  title: string;
+  description: string;
+  price_cents: number;
+  currency: string;
+  duration_text: string | null;
+  service_mode: ProfessionalServiceMode;
+  is_active: boolean;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfessionalServiceWhatsappResult {
+  payment: Payment;
+  service_title: string;
+  professional_username: string;
+  professional_display_name: string;
+  specialty: string;
+  settings: PlatformSettings;
+  reused: boolean;
+}
+
+export type CommissionType = "percent" | "fixed";
+
+export interface ProfessionalCommissionSettings {
+  id: string;
+  commission_type: CommissionType;
+  commission_percent: number;
+  commission_fixed_cents: number;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfessionalCommissionOverride {
+  user_id: string;
+  commission_type: CommissionType;
+  commission_percent: number;
+  commission_fixed_cents: number;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminProfessionalRow {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_path: string | null;
+  avatar_external_url: string | null;
+  avatar_url?: string | null;
+  is_private: boolean;
+  is_suspended: boolean;
+  specialty: string;
+  professional_bio: string;
+  photo_path: string | null;
+  photo_url?: string | null;
+  registration_label: string | null;
+  service_mode: ProfessionalServiceMode;
+  location_text: string | null;
+  status: ProfessionalStatus;
+  is_active: boolean;
+  requested_at: string;
+  reviewed_by: string | null;
+  reviewed_by_username: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+  services: ProfessionalService[];
+  commission_override: ProfessionalCommissionOverride | null;
+  sales_confirmed_count: number;
+  sales_revenue_cents: number;
+  commission_confirmed_cents: number;
+  sales_pending_count: number;
+}
+
+export interface AdminProfessionalCommissionRow {
+  id: string;
+  payment_id: string;
+  request_code: string | null;
+  buyer_username: string | null;
+  professional_id: string | null;
+  professional_username: string;
+  service_title: string;
+  amount_cents: number;
+  commission_type: CommissionType;
+  commission_percent: number;
+  commission_fixed_cents: number;
+  commission_cents: number;
+  status: "pending" | "confirmed" | "reversed" | "cancelled";
+  confirmed_at: string | null;
+  created_at: string;
+}
+
+export interface AdminProfessionalsData {
+  settings: ProfessionalCommissionSettings | null;
+  professionals: AdminProfessionalRow[];
+  commissions: AdminProfessionalCommissionRow[];
 }

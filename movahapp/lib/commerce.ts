@@ -19,7 +19,8 @@ export const ORDER_BUYER_COLUMNS =
   "shipping_address_updated_at,address_correction_count,shipping_agreed_at," +
   "created_at,updated_at";
 export const PAYMENT_BUYER_COLUMNS =
-  "id,user_id,order_id,program_id,challenge_id,provider,provider_payment_id,payment_method," +
+  "id,user_id,order_id,program_id,challenge_id,professional_id,professional_service_id," +
+  "professional_service_title,professional_username,provider,provider_payment_id,payment_method," +
   "pix_expires_at,status,amount_cents,currency,request_code,purchase_channel," +
   "confirmed_by,confirmed_at,cancelled_by,cancelled_at,cancellation_reason," +
   "buyer_paid_reported_at,buyer_paid_reported_by,sales_whatsapp_number_snapshot," +
