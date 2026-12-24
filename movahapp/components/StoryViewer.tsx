@@ -2,7 +2,7 @@
 
 import { withVariantPaths } from "@/lib/mediaVariants";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Avatar, ConfirmDialog, MovahLoader, SignedImage } from "@/components/ui";
+import { Avatar, ConfirmDialog, MovahLoader, ProfileName, SignedImage } from "@/components/ui";
 import { ActionMenu, Icon } from "@/components/icons";
 import { loadStoryViewers } from "@/lib/data";
 import { getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
@@ -480,7 +480,7 @@ export default function StoryViewer({
         <div className="story-head">
           <Avatar profile={story.author} size={36} />
           <span className="story-author">
-            <strong>@{story.author?.username ?? "usuario"}</strong>
+            <ProfileName profile={story.author}><strong>@{story.author?.username ?? "usuario"}</strong></ProfileName>
             <span>{timeAgo(story.created_at)}</span>
             <ListeningPill profile={story.author} className="story-viewer-listening" />
           </span>
@@ -580,8 +580,8 @@ export default function StoryViewer({
                 <li key={profile.id}>
                   <Avatar profile={profile} size={40} />
                   <span className="grow">
-                    <strong>@{profile.username}</strong>
-                    <span className="story-viewer-name">{profile.display_name}</span>
+                    <ProfileName profile={profile}><strong>@{profile.username}</strong></ProfileName>
+                    <ProfileName profile={profile} className="story-viewer-name">{profile.display_name}</ProfileName>
                   </span>
                   {liked && (
                     <span className="story-viewer-liked" aria-label="Curtiu seu story" title="Curtiu">

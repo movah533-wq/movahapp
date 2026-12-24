@@ -315,6 +315,49 @@ export function ProfileOpenProvider({ onOpenProfile, children }: { onOpenProfile
   return <ProfileOpenContext.Provider value={onOpenProfile}>{children}</ProfileOpenContext.Provider>;
 }
 
+// Nome ou @ ao lado da foto abre o perfil igual à foto: clicar só
+// na foto e o nome ficar morto é estranho. O toque para aqui
+// (stopPropagation) pra não disparar o vizinho — conversa, story,
+// notificação e submenu continuam abrindo pelo resto da linha.
+export function ProfileName({
+  profile,
+  className,
+  children,
+}: {
+  profile?: { id?: string | null; username?: string | null; co_participant_only?: boolean | null } | null;
+  className?: string;
+  children: ReactNode;
+}) {
+  const openProfile = useContext(ProfileOpenContext);
+  const canOpenProfile = Boolean(openProfile && profile?.id && !profile.co_participant_only);
+  if (!canOpenProfile) return <span className={className}>{children}</span>;
+  return (
+    <span
+      className={`profile-name-link${className ? ` ${className}` : ""}`}
+      role="button"
+      tabIndex={0}
+      aria-label={`Abrir perfil de @${profile?.username ?? "usuario"}`}
+      title={`Ver perfil de @${profile?.username ?? "usuario"}`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.stopPropagation()}
+      onClick={(event: ReactMouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (profile?.id) openProfile?.(profile.id);
+      }}
+      onKeyDown={(event: ReactKeyboardEvent) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (profile?.id) openProfile?.(profile.id);
+        }
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
 export function Avatar({ profile, size, linkToProfile = true, hideWorkoutBadge = false, hideGameBadge = false }: { profile?: Profile | null; size?: number; linkToProfile?: boolean; hideWorkoutBadge?: boolean; hideGameBadge?: boolean }) {
   const openProfile = useContext(ProfileOpenContext);
   const canOpenProfile = Boolean(

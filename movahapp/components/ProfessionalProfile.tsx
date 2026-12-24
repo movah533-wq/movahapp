@@ -5,7 +5,7 @@ import { Accordion } from "@/components/Accordion";
 import { ConsumerRightsBlock, PixTrustBlock } from "@/components/CommerceInfo";
 import { Icon } from "@/components/icons";
 import MediaPicker from "@/components/MediaPicker";
-import { Avatar, Empty, Loading, Modal } from "@/components/ui";
+import { Avatar, Empty, Loading, Modal, ProfileName } from "@/components/ui";
 import { friendlyErrorMessage } from "@/lib/auth";
 import {
   isWhatsappSalesActive,
@@ -954,7 +954,7 @@ export function ProfessionalExploreStrip({
             ) : (
               <Avatar profile={profile} size={64} linkToProfile={false} />
             )}
-            <strong>{profile.display_name}</strong>
+            <ProfileName profile={profile}><strong>{profile.display_name}</strong></ProfileName>
             <ProfessionalBadge specialty={professional.specialty} />
             <span className="muted small">
               {servicesCount === 0

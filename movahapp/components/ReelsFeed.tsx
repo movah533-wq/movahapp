@@ -8,7 +8,7 @@ import { friendlyErrorMessage } from "@/lib/auth";
 import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, type Post, type Profile } from "@/lib/types";
-import { Avatar, ConfirmDialog, Empty, Loading, SignedImage, useVariantPoster } from "@/components/ui";
+import { Avatar, ConfirmDialog, Empty, Loading, ProfileName, SignedImage, useVariantPoster } from "@/components/ui";
 import { youTubeEmbedUrl, youTubeThumbnailUrl, youTubeVerticalThumbnailUrl } from "@/lib/youtube";
 import { ActionMenu, Icon } from "@/components/icons";
 import { ListeningPill } from "@/components/ListeningPresence";
@@ -994,7 +994,7 @@ function ReelItem({
               @{post.author?.username ?? "usuario"}
             </button>
             <div className="reel-meta">
-              {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
+              <ProfileName profile={post.author}>{post.author?.display_name}</ProfileName> · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             </div>
             <ListeningPill profile={post.author} className="reel-listening" />
             {post.is_official && (

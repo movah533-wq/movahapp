@@ -10,7 +10,7 @@ import {
 } from "@/lib/shoppingList";
 import { ConsumerRightsBlock, PixTrustBlock } from "@/components/CommerceInfo";
 import { Icon } from "@/components/icons";
-import { Avatar, Empty, Loading, SignedImage, VideoThumb } from "@/components/ui";
+import { Avatar, Empty, Loading, ProfileName, SignedImage, VideoThumb } from "@/components/ui";
 import { friendlyErrorMessage } from "@/lib/auth";
 import {
   challengeDateLabel,
@@ -905,8 +905,8 @@ function ChallengeDetail({
                     size={44}
                   />
                   <div className="grow">
-                    <strong>{row.display_name || `@${row.username}`}</strong>
-                    <div className="muted small">@{row.username}</div>
+                    <ProfileName profile={{ id: row.user_id, username: row.username }}><strong>{row.display_name || `@${row.username}`}</strong></ProfileName>
+                    <div className="muted small"><ProfileName profile={{ id: row.user_id, username: row.username }}>@{row.username}</ProfileName></div>
                   </div>
                   <span className="badge challenge-prize-badge">
                     {row.points ?? row.checkins} {(row.points ?? row.checkins) === 1 ? "ponto" : "pontos"}
@@ -994,12 +994,12 @@ function ChallengeDetail({
                   size={40}
                 />
                 <div className="grow">
-                  <strong>
+                  <ProfileName profile={{ id: row.user_id, username: row.username }}><strong>
                     {row.display_name || `@${row.username}`}
                     {row.user_id === me.id ? " (você)" : ""}
-                  </strong>
+                  </strong></ProfileName>
                   <div className="muted small">
-                    @{row.username}
+                    <ProfileName profile={{ id: row.user_id, username: row.username }}>@{row.username}</ProfileName>
                     {row.days_done
                       ? ` · ${row.days_done} ${row.days_done === 1 ? "dia com item feito" : "dias com item feito"}`
                       : ""}

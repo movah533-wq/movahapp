@@ -36,7 +36,7 @@ import MediaPicker, { CameraCapture, type CaptureMode } from "@/components/Media
 import StoryViewer from "@/components/StoryViewer";
 import { lockScroll } from "@/lib/scrollLock";
 import { notificationSoundsEnabled, playNotificationSound, setNotificationSoundsEnabled, unlockNotificationSounds } from "@/lib/notificationSounds";
-import { Avatar, ConfirmDialog, ProfileOpenProvider, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
+import { Avatar, ConfirmDialog, ProfileName, ProfileOpenProvider, Empty, Loading, MediaOptimizeProgress, Modal, MovahLoader, PasswordField, SignedImage, VideoThumb, primeVideoFrame } from "@/components/ui";
 import VideoCoverPicker from "@/components/VideoCoverPicker";
 import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
 import PreviewVideo from "@/components/PreviewVideo";
@@ -1636,8 +1636,8 @@ export default function SocialApp() {
         <div className="row sidebar-profile">
           <Avatar profile={me} />
           <div className="grow">
-            <div className="username">@{me.username}</div>
-            <div className="muted small">{me.display_name}</div>
+            <div className="username"><ProfileName profile={me}>@{me.username}</ProfileName></div>
+            <div className="muted small"><ProfileName profile={me}>{me.display_name}</ProfileName></div>
             <ListeningPill profile={me} className="sidebar-listening" />
           </div>
         </div>
@@ -2736,7 +2736,7 @@ function ExploreView({
                     ? <img src={youTubeThumbnailUrl(post.youtube_video_id)} alt="" loading="lazy" />
                     : media?.url && <VideoThumb src={media.url} coverUrl={media.cover_url} coverPath={media.cover_path} />}
                   <span className="explore-tile-play"><Icon name="play" filled /></span>
-                  <span className="explore-reel-author">@{post.author?.username}</span>
+                  <ProfileName profile={post.author} className="explore-reel-author">@{post.author?.username}</ProfileName>
                 </button>
               );
             })}
@@ -8837,7 +8837,7 @@ function MessagesView({
                     aria-label={`Conversar com ${profile.display_name}, @${profile.username}`}
                   >
                     <span className="conversation-avatar"><Avatar profile={profile} size={58} /></span>
-                    <span className="messages-person-name">{profile.display_name}</span>
+                    <ProfileName profile={profile} className="messages-person-name">{profile.display_name}</ProfileName>
                     <ListeningPill profile={profile} className="messages-person-listening" />
                   </button>
                 ))}
@@ -8903,7 +8903,7 @@ function MessagesView({
                   )}
                 <span className="conversation-copy">
                   <span className="conversation-title-row">
-                    <strong>{conversationTitle(conversation, me.id)}</strong>
+                    <strong>{conversation.type !== "group" && others[0] ? <ProfileName profile={others[0]}>{conversationTitle(conversation, me.id)}</ProfileName> : conversationTitle(conversation, me.id)}</strong>
                     <time className={unread > 0 ? "unread-time" : ""}>
                       {conversationTime(conversation.last_message?.created_at ?? conversation.updated_at)}
                     </time>
@@ -8951,11 +8951,11 @@ function MessagesView({
                 >
                   <span className="conversation-avatar"><Avatar profile={profile} size={64} /></span>
                   <span className="conversation-copy">
-                    <span className="conversation-title-row"><strong>{profile.display_name}</strong></span>
+                    <span className="conversation-title-row"><strong><ProfileName profile={profile}>{profile.display_name}</ProfileName></strong></span>
                     <ListeningPill profile={profile} className="conversation-listening" />
                     <span className="conversation-preview-row">
                       <span className="conversation-preview">
-                        @{profile.username}{profile.is_private ? " · perfil privado" : ""}
+                        <ProfileName profile={profile}>@{profile.username}</ProfileName>{profile.is_private ? " · perfil privado" : ""}
                       </span>
                     </span>
                   </span>
@@ -9004,7 +9004,7 @@ function MessagesView({
             </button>
           ) : (
             <div className="grow chat-title">
-              <strong>{title}</strong>
+              <strong>{otherParticipants[0] ? <ProfileName profile={otherParticipants[0]}>{title}</ProfileName> : title}</strong>
               {selected && <span>{subtitle}</span>}
               {selected?.type === "direct" && <ListeningPill profile={otherParticipants[0]} className="chat-listening" />}
             </div>
@@ -9315,9 +9315,9 @@ function MessagesView({
                       ? <span className="avatar group-avatar" aria-hidden="true">{(conversation.title || "G").slice(0, 1).toUpperCase()}</span>
                       : <Avatar profile={others[0]} />}
                     <span className="grow">
-                      <strong>{conversationTitle(conversation, me.id)}</strong>
+                      <strong>{conversation.type !== "group" && others[0] ? <ProfileName profile={others[0]}>{conversationTitle(conversation, me.id)}</ProfileName> : conversationTitle(conversation, me.id)}</strong>
                       <span className="muted small" style={{ display: "block" }}>
-                        {conversation.type === "group" ? "Grupo" : others[0] ? `@${others[0].username}` : "Conversa"}
+                        {conversation.type === "group" ? "Grupo" : others[0] ? <ProfileName profile={others[0]}>@{others[0].username}</ProfileName> : "Conversa"}
                       </span>
                     </span>
                     <button
@@ -9339,8 +9339,8 @@ function MessagesView({
                 <div className="list-item" key={profile.id}>
                   <Avatar profile={profile} />
                   <span className="grow">
-                    <strong>{profile.display_name}</strong>
-                    <span className="muted small" style={{ display: "block" }}>@{profile.username}</span>
+                    <strong><ProfileName profile={profile}>{profile.display_name}</ProfileName></strong>
+                    <span className="muted small" style={{ display: "block" }}><ProfileName profile={profile}>@{profile.username}</ProfileName></span>
                   </span>
                   <button
                     type="button"
@@ -9372,9 +9372,9 @@ function MessagesView({
                 <div className="list-item" key={profile.id}>
                   <Avatar profile={profile} />
                   <span className="grow">
-                    <strong>{profile.display_name}{profile.id === me.id ? " (você)" : ""}</strong>
+                    <strong><ProfileName profile={profile}>{profile.display_name}{profile.id === me.id ? " (você)" : ""}</ProfileName></strong>
                     <span className="muted small" style={{ display: "block" }}>
-                      @{profile.username}
+                      <ProfileName profile={profile}>@{profile.username}</ProfileName>
                       {role === "owner" ? " · criador do grupo" : role === "admin" ? " · admin do grupo" : ""}
                       {profile.blocked_between ? " · bloqueio entre vocês" : ""}
                       {profile.is_suspended ? " · conta suspensa" : ""}
@@ -9418,8 +9418,8 @@ function MessagesView({
                   <div className="list-item" key={profile.id}>
                     <Avatar profile={profile} />
                     <span className="grow">
-                      <strong>@{profile.username}</strong>
-                      <span className="muted small" style={{ display: "block" }}>{profile.display_name}</span>
+                      <strong><ProfileName profile={profile}>@{profile.username}</ProfileName></strong>
+                      <span className="muted small" style={{ display: "block" }}><ProfileName profile={profile}>{profile.display_name}</ProfileName></span>
                     </span>
                     <button
                       type="button"
@@ -9457,7 +9457,7 @@ function MessagesView({
               {groupCandidates.map((profile) => (
                 <div className="list-item" key={profile.id}>
                   <Avatar profile={profile} />
-                  <span className="grow"><strong>@{profile.username}</strong><span className="muted small" style={{ display: "block" }}>{profile.display_name}</span></span>
+                  <span className="grow"><strong><ProfileName profile={profile}>@{profile.username}</ProfileName></strong><span className="muted small" style={{ display: "block" }}><ProfileName profile={profile}>{profile.display_name}</ProfileName></span></span>
                   <button type="button" className="icon-action" onClick={() => {
                     setGroupMembers((rows) => [...rows, profile]);
                     setGroupCandidates((rows) => rows.filter((row) => row.id !== profile.id));
@@ -9826,12 +9826,12 @@ function NotificationsView({
                       </>
                     ) : (
                       <>
-                        {notification.actor ? <strong>@{notification.actor.username}</strong> : <strong>Movah</strong>}{" "}
+                        {notification.actor ? <ProfileName profile={notification.actor}><strong>@{notification.actor.username}</strong></ProfileName> : <strong>Movah</strong>}{" "}
                         {notification.message}
                       </>
                     )}
                     <span className="muted small" style={{ display: "block" }}>
-                      {adminSection && notification.actor ? `@${notification.actor.username} · ` : ""}
+                      {adminSection && notification.actor ? <><ProfileName profile={notification.actor}>@{notification.actor.username}</ProfileName>{" · "}</> : ""}
                       {timeAgo(notification.created_at)}{notification.read_at ? " · lida" : " · nova"} · {destinationLabel(notification)}
                     </span>
                   </span>
@@ -10254,7 +10254,7 @@ function SettingsView({
       <section className="card panel">
         <h1>Configurações da conta</h1>
         <form className="form" onSubmit={saveProfile}>
-          <div className="row"><Avatar profile={me} size={72} /><div className="grow settings-profile-summary"><strong>@{me.username}</strong><div className="muted">{me.display_name}</div></div></div>
+          <div className="row"><Avatar profile={me} size={72} /><div className="grow settings-profile-summary"><strong><ProfileName profile={me}>@{me.username}</ProfileName></strong><div className="muted"><ProfileName profile={me}>{me.display_name}</ProfileName></div></div></div>
           <MediaPicker
             label="Foto de perfil"
             frameAspect={1}

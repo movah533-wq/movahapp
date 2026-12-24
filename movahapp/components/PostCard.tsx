@@ -8,7 +8,7 @@ import Comments, { RichText } from "@/components/Comments";
 import { markExternalUiOpening } from "@/lib/notificationSounds";
 import { formatMoney, getSupabase, signedUrl, timeAgo } from "@/lib/supabase";
 import { isOfficialPostActive, temporaryPostLabel, type Post, type PostMedia, type Profile } from "@/lib/types";
-import { Avatar, ConfirmDialog, SignedImage, primeVideoFrame, useVariantPoster } from "@/components/ui";
+import { Avatar, ConfirmDialog, ProfileName, SignedImage, primeVideoFrame, useVariantPoster } from "@/components/ui";
 import { ActionMenu, Icon, IconButton } from "@/components/icons";
 import { youTubeThumbnailUrl } from "@/lib/youtube";
 import { ListeningPill } from "@/components/ListeningPresence";
@@ -257,7 +257,7 @@ export default function PostCard({ post, me, onOpenProfile, onReport, onChanged,
           <ListeningPill profile={post.author} className="post-listening" />
           <ProfessionalBadge specialty={post.author?.professional_specialty} className="post-professional-badge" />
           <div className="muted small">
-            {post.author?.display_name} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
+            <ProfileName profile={post.author}>{post.author?.display_name}</ProfileName> · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ""}
             {post.post_type === "reel" ? " · Movah Play" : ""}
             {temporaryPostLabel(post) ? <> · <Icon name="timer" size={13} /> {temporaryPostLabel(post)}</> : ""}
           </div>

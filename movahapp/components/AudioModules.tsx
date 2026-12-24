@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { Empty, Loading } from "@/components/ui";
+import { Empty, Loading, ProfileName } from "@/components/ui";
 import { getSupabase } from "@/lib/supabase";
 import { checkYouTubeVideo, parseYouTubeVideoId, youTubeEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
 import type { AudioCatalogItem, PlaylistItem, UserPlaylist } from "@/lib/types";
@@ -1436,9 +1436,9 @@ export function FollowedPlaylists({
                   </span>
                 )}
                 <span className="audio-item-text">
-                  <strong>{person.display_name}</strong>
+                  <ProfileName profile={person}><strong>{person.display_name}</strong></ProfileName>
                   <span className="muted">
-                    @{person.username} · {person.playlists.length} {person.playlists.length === 1 ? "playlist" : "playlists"}
+                    <ProfileName profile={person}>@{person.username}</ProfileName> · {person.playlists.length} {person.playlists.length === 1 ? "playlist" : "playlists"}
                   </span>
                 </span>
                 <Icon name={open ? "chevronDown" : "chevronRight"} size={20} />
