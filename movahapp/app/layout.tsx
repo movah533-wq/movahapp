@@ -47,7 +47,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               // de pintar, pra não piscar o roxo padrão.
               "try{var tc=localStorage.getItem('movah-theme-choice');var tv=localStorage.getItem('movah-theme-vars');" +
               "if(tc&&tc!=='movah'&&tv){document.documentElement.dataset.movahTheme=tc.indexOf('custom:')===0?'custom':tc;" +
-              "var vars=JSON.parse(tv);for(var k in vars)document.documentElement.style.setProperty(k,vars[k]);}}catch(e){}",
+              "var vars=JSON.parse(tv);for(var k in vars)document.documentElement.style.setProperty(k,vars[k]);" +
+              "var m=document.querySelector('meta[name=\"theme-color\"]');if(m&&vars['--bg'])m.setAttribute('content',vars['--bg']);}}catch(e){}",
           }}
         />
         <AppGuard />

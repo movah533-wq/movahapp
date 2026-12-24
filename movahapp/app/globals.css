@@ -7705,3 +7705,317 @@ html[data-movah-theme="branco"] .admin-nav { background: #ffffff; }
   .workout-card-main { flex-wrap: wrap; }
   .workout-toggle { width: 100%; }
 }
+
+/* ===== Contraste em todos os temas (varredura v89) =====
+   Print do dono no Branco: pílula/botão com fundo escuro e texto
+   sumido + faixa preta vazia no topo. Causas: superfícies e
+   textos com cor escura/clara fixa do tema padrão que não
+   seguiam a cor escolhida, e o fundo do <html> (só o <body>
+   seguia o tema) pintando a área do topo/overscroll de roxo
+   escuro. Aqui tudo segue as variáveis do tema; no Branco os
+   acentos claros viram tons escuros conferidos por cálculo
+   (texto >= 4.5:1 sobre branco/#f2f2f5). Mídia em tela cheia
+   (story, Movah Play, câmera, editor) continua escura sobre o
+   vídeo de propósito, com texto branco legível. */
+
+/* Faixa do topo: o fundo da página inteira segue o tema. */
+html[data-movah-theme]:not([data-movah-theme="movah"]) {
+  background: var(--bg);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) body {
+  background: radial-gradient(circle at top left, var(--theme-glow) 0, var(--bg) 42rem);
+}
+html[data-movah-theme="preto"] { color-scheme: dark; }
+
+/* Superfícies que eram roxo-escuro fixo: seguem o tema em
+   qualquer cor (inclusive personalizada), sem texto sumido. */
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-chip,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-variant,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-stepper,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-search,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-section-actions button,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .back-bar-btn,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .ad-menu,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .chat-menu-popover,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .bubble-menu-popover,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .message-action,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-period-chips button,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-visibility button,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-scale-tabs,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-empty,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .follow-row,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .follow-screen-note,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .profile-state-note,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .shared-post-banner,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .explore-person-card,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .explore-official-card,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-card,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .accordion,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .legal-body .accordion,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .audience-fields,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .empty,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .action-menu-sheet,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .listening-sheet,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .chat-reply-bar,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-search-results,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-more-actions-menu,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-preview,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-preview-card,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-list-card,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-empty,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-summary,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-module,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-lesson,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-create-shortcuts {
+  background: var(--card);
+  color: var(--text);
+  border-color: var(--line);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-variant.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-stepper button,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-search button,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .message-action:hover,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .accordion-head:hover,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-ux-step,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-orders-subnav button,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-tool-btn {
+  background: var(--card-2);
+  color: var(--text);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .chat-head,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .chat-form,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-buy-actions,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .create-details-foot,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-nav,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-mobile-top,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-mobile-nav,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-kanban-column > header,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-users-panel .admin-table th {
+  background: var(--theme-topbar);
+  color: var(--text);
+  border-color: var(--line);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-shell,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .follow-screen,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .messages-layout.chat-open .chat {
+  background: radial-gradient(circle at top left, var(--theme-glow) 0, var(--bg) 34rem), var(--bg);
+  color: var(--text);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .admin-sidebar,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .drawer,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-panel,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .create-details {
+  background: radial-gradient(circle at top left, var(--theme-glow), transparent 17rem), linear-gradient(180deg, var(--card), var(--theme-deep) 62%);
+  color: var(--text);
+}
+html[data-movah-theme]:not([data-movah-theme="movah"]) .audio-mini {
+  background: var(--card);
+  color: var(--text);
+  border-color: var(--line);
+}
+/* Pílulas/abas ativas e botão principal: degradê do tema com
+   paradas escuras o bastante pro texto branco passar de 4.5:1. */
+html[data-movah-theme]:not([data-movah-theme="movah"]) .goal-chip.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .store-chip.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .explore-tabs button.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .follow-screen-tabs button.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-period-chips button.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .evo-scale-tabs button.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .create-duration-tabs button.active,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .chat-send,
+html[data-movah-theme]:not([data-movah-theme="movah"]) .auth-download-btn {
+  background: linear-gradient(135deg, var(--theme-btn-a), var(--theme-btn-b) 52%, var(--theme-btn-c)) !important;
+  color: #ffffff !important;
+  border-color: transparent;
+}
+
+/* ===== Tema Branco: acentos escuros e legíveis ===== */
+html[data-movah-theme="branco"] .badge.green,
+html[data-movah-theme="branco"] .audio-chip.badge.green {
+  background: rgba(124,58,237,.12); color: #5b21b6; border-color: rgba(124,58,237,.4);
+}
+html[data-movah-theme="branco"] .badge { background: rgba(22,18,29,.05); color: var(--muted); }
+html[data-movah-theme="branco"] .badge.danger-badge { background: rgba(220,38,38,.1); color: #b91c1c; }
+html[data-movah-theme="branco"] .official-badge,
+html[data-movah-theme="branco"] .official-cta,
+html[data-movah-theme="branco"] .listening-pill,
+html[data-movah-theme="branco"] .challenge-prize-badge,
+html[data-movah-theme="branco"] .admin-ux-badge-official,
+html[data-movah-theme="branco"] .admin-ux-shortcut,
+html[data-movah-theme="branco"] .admin-brand .admin-create-menu summary,
+html[data-movah-theme="branco"] .sidebar-expand,
+html[data-movah-theme="branco"] .admin-sidebar-expand {
+  background: linear-gradient(135deg, #6d28d9, #a21caf 55%, #c2410c);
+  color: #ffffff; border-color: transparent;
+}
+html[data-movah-theme="branco"] .listening-pill .listening-eq i { background: #ffffff; }
+html[data-movah-theme="branco"] .tabs button.active,
+html[data-movah-theme="branco"] .nav button.active,
+html[data-movah-theme="branco"] .admin-submenu button.active,
+html[data-movah-theme="branco"] .admin-drawer-nav button.active,
+html[data-movah-theme="branco"] .admin-mobile-nav button.active,
+html[data-movah-theme="branco"] .admin-ux-step.active,
+html[data-movah-theme="branco"] .admin-ux-step.is-current,
+html[data-movah-theme="branco"] .admin-ux-step-active,
+html[data-movah-theme="branco"] .admin-ux-step.is-current button,
+html[data-movah-theme="branco"] .admin-ux-step.admin-ux-step-active button {
+  background: rgba(124,58,237,.14); color: #5b21b6;
+}
+html[data-movah-theme="branco"] .icon-btn.active,
+html[data-movah-theme="branco"] .evo-visibility button.active,
+html[data-movah-theme="branco"] .request-actions .accept {
+  background: rgba(124,58,237,.14); color: #5b21b6; border-color: rgba(124,58,237,.45);
+}
+html[data-movah-theme="branco"] .discovery-shortcut {
+  background: #ffffff; border-color: var(--line); color: var(--text);
+}
+html[data-movah-theme="branco"] .discovery-shortcut:hover { background: rgba(124,58,237,.08); }
+html[data-movah-theme="branco"] .discovery-shortcut-icon { background: rgba(124,58,237,.14); color: #6d28d9; }
+html[data-movah-theme="branco"] .discovery-shortcut small,
+html[data-movah-theme="branco"] .nav-section-title,
+html[data-movah-theme="branco"] .admin-nav-group-title,
+html[data-movah-theme="branco"] .post-head .muted.small,
+html[data-movah-theme="branco"] .muted.small,
+html[data-movah-theme="branco"] .icon-action-count,
+html[data-movah-theme="branco"] .bubble-meta,
+html[data-movah-theme="branco"] .message-ticks,
+html[data-movah-theme="branco"] .bubble-menu summary,
+html[data-movah-theme="branco"] .bubble-file small,
+html[data-movah-theme="branco"] .admin-ux-step button:disabled {
+  color: var(--muted); opacity: 1;
+}
+html[data-movah-theme="branco"] .profile-website { color: #6d28d9; }
+html[data-movah-theme="branco"] .hashtag-link,
+html[data-movah-theme="branco"] .icon-action.active,
+html[data-movah-theme="branco"] .icon-action.active .icon-action-count,
+html[data-movah-theme="branco"] .comment-send,
+html[data-movah-theme="branco"] .action-menu-selected,
+html[data-movah-theme="branco"] .draft-preview,
+html[data-movah-theme="branco"] .conversation-title-row time.unread-time,
+html[data-movah-theme="branco"] .bubble-sender,
+html[data-movah-theme="branco"] .create-publish-link,
+html[data-movah-theme="branco"] .challenge-spots,
+html[data-movah-theme="branco"] .challenge-prize-line,
+html[data-movah-theme="branco"] .ad-badge,
+html[data-movah-theme="branco"] .admin-inline-link,
+html[data-movah-theme="branco"] .admin-kanban-card-top code,
+html[data-movah-theme="branco"] .drawer-profile-link,
+html[data-movah-theme="branco"] .store-card-category,
+html[data-movah-theme="branco"] .store-section-actions .store-see-all,
+html[data-movah-theme="branco"] .shopping-section h3,
+html[data-movah-theme="branco"] .listening-sheet-kicker,
+html[data-movah-theme="branco"] .topbar-radio-btn.active,
+html[data-movah-theme="branco"] .action-menu-item-icon {
+  color: #a21caf;
+}
+html[data-movah-theme="branco"] .admin-inline-link:hover,
+html[data-movah-theme="branco"] .admin-sort-button:hover,
+html[data-movah-theme="branco"] .admin-kanban-total,
+html[data-movah-theme="branco"] .bubble-quote strong,
+html[data-movah-theme="branco"] .chat-reply-copy strong,
+html[data-movah-theme="branco"] .evo-now,
+html[data-movah-theme="branco"] .evo-compare-side figcaption,
+html[data-movah-theme="branco"] .store-discount-text,
+html[data-movah-theme="branco"] .workout-day.done,
+html[data-movah-theme="branco"] .workout-day.today.done {
+  color: #c2410c;
+}
+html[data-movah-theme="branco"] .icon-action.danger,
+html[data-movah-theme="branco"] .action-menu-item.danger,
+html[data-movah-theme="branco"] .action-menu-item.danger .action-menu-item-icon,
+html[data-movah-theme="branco"] .message-action.danger,
+html[data-movah-theme="branco"] .admin-alert-danger,
+html[data-movah-theme="branco"] .admin-kanban-alert,
+html[data-movah-theme="branco"] .bubble-retry,
+html[data-movah-theme="branco"] .field-hint.bad,
+html[data-movah-theme="branco"] .store-stock,
+html[data-movah-theme="branco"] .shopping-item.status-not_found .shopping-check,
+html[data-movah-theme="branco"] .shopping-action-on {
+  color: #b91c1c !important;
+}
+html[data-movah-theme="branco"] .field-hint.ok,
+html[data-movah-theme="branco"] .onboarding-steps li.done,
+html[data-movah-theme="branco"] .report-already .ui-icon,
+html[data-movah-theme="branco"] .store-stock.ok,
+html[data-movah-theme="branco"] .admin-kanban-alert.reported,
+html[data-movah-theme="branco"] .admin-ux-step.is-done button,
+html[data-movah-theme="branco"] .admin-ux-step.admin-ux-step-done button,
+html[data-movah-theme="branco"] .admin-ux-step.done,
+html[data-movah-theme="branco"] .admin-ux-step.is-done,
+html[data-movah-theme="branco"] .admin-ux-step-done {
+  color: #047857;
+}
+html[data-movah-theme="branco"] .admin-kanban-card.waiting-long .admin-kanban-alert,
+html[data-movah-theme="branco"] .shopping-item.status-substituted .shopping-check {
+  color: #92400e;
+}
+html[data-movah-theme="branco"] .message-ticks.read,
+html[data-movah-theme="branco"] .conversation-preview .message-ticks.read { color: #0e7490; }
+html[data-movah-theme="branco"] .conversation-item.unread .conversation-title-row strong,
+html[data-movah-theme="branco"] .conversation-item.unread .conversation-preview,
+html[data-movah-theme="branco"] .onboarding-steps li.active,
+html[data-movah-theme="branco"] .action-menu-item,
+html[data-movah-theme="branco"] .chat-menu summary:hover,
+html[data-movah-theme="branco"] .evo-period.current .evo-label,
+html[data-movah-theme="branco"] .admin-ux-breadcrumb strong,
+html[data-movah-theme="branco"] .admin-ux-preview-price,
+html[data-movah-theme="branco"] .admin-submenu button:hover,
+html[data-movah-theme="branco"] .admin-orders-subnav button:hover,
+html[data-movah-theme="branco"] .sidebar-toggle:hover,
+html[data-movah-theme="branco"] .admin-sidebar-toggle:hover,
+html[data-movah-theme="branco"] .create-mode-tabs button,
+html[data-movah-theme="branco"] .create-mode-tabs button.active,
+html[data-movah-theme="branco"] .store-hero .ui-icon {
+  color: var(--text);
+}
+html[data-movah-theme="branco"] .action-menu-cancel { background: rgba(22,18,29,.07); color: var(--text); }
+html[data-movah-theme="branco"] .chat-menu summary:hover,
+html[data-movah-theme="branco"] .admin-submenu button:hover { background: rgba(22,18,29,.06); }
+html[data-movah-theme="branco"] .bubble-file { background: rgba(22,18,29,.08); color: var(--text); }
+html[data-movah-theme="branco"] .admin-ux-step button,
+html[data-movah-theme="branco"] .admin-ux-step-num,
+html[data-movah-theme="branco"] .admin-ux-step .admin-ux-step-num {
+  background: rgba(22,18,29,.06); color: var(--text);
+}
+html[data-movah-theme="branco"] .admin-ux-step.is-current .admin-ux-step-num,
+html[data-movah-theme="branco"] .admin-ux-step.admin-ux-step-active .admin-ux-step-num {
+  background: linear-gradient(135deg, #6d28d9, #a21caf 55%, #c2410c); color: #ffffff;
+}
+html[data-movah-theme="branco"] .health-cup { color: rgba(82,76,94,.55); background: rgba(22,18,29,.04); }
+html[data-movah-theme="branco"] .store-hero,
+html[data-movah-theme="branco"] .store-gallery-main,
+html[data-movah-theme="branco"] .auth-download {
+  background: linear-gradient(150deg, #f5f0ff, #ffffff 62%);
+  color: var(--text); border-color: var(--line);
+}
+html[data-movah-theme="branco"] .store-hero p { color: var(--muted); }
+html[data-movah-theme="branco"] .cover,
+html[data-movah-theme="branco"] .challenge-card-cover,
+html[data-movah-theme="branco"] .store-card-fallback,
+html[data-movah-theme="branco"] .admin-ux-preview-cover,
+html[data-movah-theme="branco"] .playlist-cover-empty,
+html[data-movah-theme="branco"] .media-box {
+  background: linear-gradient(135deg, #ede9fe, #ffedd5);
+  color: #5b21b6;
+}
+html[data-movah-theme="branco"] .challenge-card-fallback { color: #5b21b6; }
+html[data-movah-theme="branco"] .evo-dot { background: rgba(124,58,237,.35); }
+html[data-movah-theme="branco"] .side-banner-dots button { background: rgba(22,18,29,.3); }
+html[data-movah-theme="branco"] .icon-badge,
+html[data-movah-theme="branco"] .mobile-nav button.create { border-color: #ffffff; }
+html[data-movah-theme="branco"] .btn.google { border-color: var(--line); }
+html[data-movah-theme="branco"] .profile-actions .icon-action,
+html[data-movah-theme="branco"] .profile-actions .action-menu-trigger,
+html[data-movah-theme="branco"] .hashtag-chip,
+html[data-movah-theme="branco"] .goal-chip,
+html[data-movah-theme="branco"] .list-item {
+  background: rgba(22,18,29,.04); color: var(--text);
+}
+
+/* ===== Tema Preto: bordas e superfícies no preto de verdade ===== */
+html[data-movah-theme="preto"] .icon-badge,
+html[data-movah-theme="preto"] .mobile-nav button.create,
+html[data-movah-theme="preto"] .story .avatar,
+html[data-movah-theme="preto"] .profile-top .avatar { border-color: #000000; }
+html[data-movah-theme="preto"] .btn.google { border-color: rgba(255,255,255,.35); }
+html[data-movah-theme="preto"] .health-cup { color: rgba(201,201,201,.55); }
