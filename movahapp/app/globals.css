@@ -8020,18 +8020,22 @@ html[data-movah-theme="preto"] .profile-top .avatar { border-color: #000000; }
 html[data-movah-theme="preto"] .btn.google { border-color: rgba(255,255,255,.35); }
 html[data-movah-theme="preto"] .health-cup { color: rgba(201,201,201,.55); }
 
-/* ===== Modo bolso da música (v90) =====
+/* ===== Modo bolso da música (v90; sem menus a pedido do dono) =====
    Tela quase preta por cima da navegação (abaixo da barrinha e
    do tocador oficial, que seguem visíveis e vivos como já
-   funcionam — nada cobre o YouTube). Fora do playerzinho, o
-   toque fica bloqueado nesta camada; sair é segurar pressionado
-   até a barrinha encher. Preto de verdade em qualquer tema da
-   pessoa, pra gastar menos bateria com a tela acesa no bolso. */
+   funcionam — nada cobre o YouTube). No bolso some os dois
+   menus — barra superior e menu inferior no celular, menu
+   lateral e coluna da direita no computador, e o menu lateral
+   aberto — ficando só o playerzinho e o texto de segurar pra
+   sair. Fora do playerzinho, o toque fica bloqueado nesta
+   camada; sair é segurar pressionado até a barrinha encher.
+   Preto de verdade em qualquer tema da pessoa, pra gastar
+   menos bateria com a tela acesa no bolso. */
 .audio-pocket {
   position: fixed; inset: 0; z-index: 59;
   background: #000000; color: #f5f5f7;
   display: grid; place-items: center;
-  padding: 2rem 1.5rem calc(var(--mobile-nav-h, 68px) + var(--safe-bottom, 0px) + 9.5rem);
+  padding: 2rem 1.5rem calc(var(--safe-bottom, 0px) + 7.5rem);
   touch-action: none; overscroll-behavior: none;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   cursor: pointer;
@@ -8057,6 +8061,27 @@ html[data-movah-theme="preto"] .health-cup { color: rgba(201,201,201,.55); }
 }
 .audio-pocket-hold-fill.holding { width: 100%; transition: width 1.6s linear; }
 body.audio-pocket-open { overflow: hidden; }
+/* Nenhuma barra/menu visível nem clicável no bolso, em qualquer
+   tema (Branco e Preto inclusos): some de verdade, sem receber
+   toque nem foco de teclado. É só esconder — nada é desmontado,
+   então a música não reinicia e, ao sair, os menus voltam
+   exatamente como estavam (posição da página e menu recolhido
+   ou aberto inclusos). */
+body.audio-pocket-open .topbar,
+body.audio-pocket-open .mobile-nav,
+body.audio-pocket-open .sidebar,
+body.audio-pocket-open .rightbar,
+body.audio-pocket-open .drawer-layer {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+/* Sem o menu inferior, o playerzinho desce pro rodapé da tela
+   escura no celular (o tocador oficial acompanha, alinhado
+   dentro dele). No computador ele já fica no rodapé. */
+@media (max-width: 1024px) {
+  body.audio-pocket-open .audio-mini { bottom: calc(var(--safe-bottom, 0px) + 18px); }
+  body.audio-pocket-open .audio-docked { bottom: calc(var(--safe-bottom, 0px) + 26px); }
+}
 /* Playerzinho no bolso: fundo preto e texto claro em qualquer
    tema (inclusive Branco), sem brilho nem sombra. */
 body.audio-pocket-open .audio-mini {
