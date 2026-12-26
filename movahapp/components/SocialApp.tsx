@@ -5725,6 +5725,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
         {content.youtube_video_id ? (
           <>
             <iframe
+              className="challenge-video"
               src={youTubeLessonEmbedUrl(content.youtube_video_id)}
               title={lesson.title}
               allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen"
@@ -5737,6 +5738,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
           </>
         ) : content.video_url ? (
           <video
+            className="challenge-video"
             key={lesson.id}
             src={content.video_url}
             poster={content.cover_url ?? undefined}
@@ -5991,7 +5993,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
           )}
         />
       ) : previewLesson ? (
-        <section className="card panel" aria-label="Aula liberada grátis">
+        <section className="card panel preview-lesson" aria-label="Aula liberada grátis">
           <div className="row" style={{ flexWrap: "wrap" }}>
             <h2 style={{ margin: 0 }}>Assista grátis: como vai ser</h2>
             <span className="badge green">Aula liberada</span>
@@ -6002,19 +6004,25 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
               ? " depois que o pagamento for confirmado pela Movah."
               : " assim que você se matricular."}
           </p>
-          <div className="list-item">
-            <div className="grow">
-              <strong>{previewLesson.title}</strong>
-              <div className="muted small">
-                {lessonTypeLabel(previewLesson.lesson_type)}
-                {previewLesson.duration_seconds ? ` · ${Math.ceil(previewLesson.duration_seconds / 60)} min` : ""}
-              </div>
-              {previewLesson.description && <div className="muted small">{previewLesson.description}</div>}
-            </div>
-            <button className="btn small" onClick={() => void openLesson(previewLesson)} disabled={busy}>
+          <div className="grow">
+            <span className="muted small">{lessonTypeLabel(previewLesson.lesson_type)}{previewLesson.duration_seconds ? ` · ${Math.ceil(previewLesson.duration_seconds / 60)} min` : ""}</span>
+            <h3 style={{ margin: "2px 0" }}>{previewLesson.title}</h3>
+            {previewLesson.description && <div className="muted small">{previewLesson.description}</div>}
+          </div>
+          {previewLesson.youtube_video_id ? (
+            <iframe
+              className="challenge-video"
+              src={youTubeLessonEmbedUrl(previewLesson.youtube_video_id)}
+              title={previewLesson.title}
+              allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen"
+              allowFullScreen
+              loading="lazy"
+            />
+          ) : (
+            <button className="btn" onClick={() => void openLesson(previewLesson)} disabled={busy}>
               <Icon name="play" size={18} />Assistir agora
             </button>
-          </div>
+          )}
           <p className="muted small" style={{ marginBottom: 0 }}>
             <Icon name="lock" size={16} /> As outras aulas ficam fechadas até você entrar.
           </p>

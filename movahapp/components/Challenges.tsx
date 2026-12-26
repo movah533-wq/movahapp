@@ -993,7 +993,7 @@ function ChallengeDetail({
       )}
 
       {!loading && previewItem && (!canViewContent || startsInFuture) && (
-        <section className="card panel" aria-label="Aula liberada grátis">
+        <section className="card panel preview-lesson" aria-label="Aula liberada grátis">
           <div className="row" style={{ flexWrap: "wrap" }}>
             <h2 style={{ margin: 0 }}>Assista grátis: como vai ser</h2>
             <span className="badge green">Aula liberada</span>

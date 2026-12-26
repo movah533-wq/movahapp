@@ -8627,3 +8627,22 @@ html input[type="checkbox"]:disabled { cursor: not-allowed; }
   width: 100% !important; height: 100% !important;
   aspect-ratio: auto !important; border-radius: 0 !important; background: #000;
 }
+
+/* Aula liberada grátis: vídeo na largura toda, igual à plataforma.
+   Sem card dentro de card comendo margem dos dois lados. */
+.preview-lesson { padding-inline: .65rem; display: grid; gap: .65rem; }
+.preview-lesson .challenge-item {
+  border: 0; padding: 0; background: transparent; border-radius: 0;
+}
+.preview-lesson iframe, .preview-lesson video,
+.preview-lesson .challenge-video, .preview-lesson .challenge-video-thumb {
+  width: 100%; aspect-ratio: 16 / 9; max-height: none;
+  border: 0; border-radius: 14px; display: block; background: #000;
+}
+.preview-lesson .challenge-video-thumb video,
+.preview-lesson .challenge-video-thumb img {
+  width: 100%; height: 100%; max-height: none; object-fit: cover;
+}
+/* Tocador de aula fora da plataforma (janela da aula liberada):
+   sempre 16/9 na largura inteira, nunca tamanho padrão pequeno. */
+.challenge-video { aspect-ratio: 16 / 9; border: 0; }
