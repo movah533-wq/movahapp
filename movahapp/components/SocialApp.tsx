@@ -5301,6 +5301,9 @@ function ProgramsView({ me, initialProgramId, onNotice, onError, backBar }: { me
                   <span className="badge">{program.level}</span>
                   {program.duration_days && <span className="badge">{program.duration_days} dias</span>}
                   {program.enrolled && <span className="badge green">Você tem acesso</span>}
+                  {program.enrollment_status === "left" && (
+                    <span className="badge">{program.can_return ? "Você saiu — pode voltar sem pagar" : "Você saiu"}</span>
+                  )}
                   {program.status === "archived" && program.enrolled && (
                     <span className="badge">Arquivado — seu acesso continua</span>
                   )}
@@ -5316,7 +5319,7 @@ function ProgramsView({ me, initialProgramId, onNotice, onError, backBar }: { me
                     ? "Não está à venda"
                     : `${program.duration_days ? `${program.duration_days} dias · ` : ""}Acesso vitalício após a confirmação`}
                 </span>
-                <button className="btn" onClick={() => setSelected(program)}><Icon name="eye" size={19} />Ver programa</button>
+                <button className="btn" onClick={() => setSelected(program)}><Icon name="eye" size={19} />{program.enrolled ? "Abrir meu programa" : program.enrollment_status === "left" ? "Voltar ao programa" : "Ver programa"}</button>
               </div>
             </article>
           ))}
@@ -5333,6 +5336,8 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const [selectedLesson, setSelectedLesson] = useState<ProgramLesson | null>(null);
   const [content, setContent] = useState<LessonContent | null>(null);
   const [enrolled, setEnrolled] = useState(Boolean(program.enrolled));
+  const [enrollmentStatus, setEnrollmentStatus] = useState(program.enrollment_status ?? null);
+  const [canReturn, setCanReturn] = useState(Boolean(program.can_return));
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
   const [couponCode, setCouponCode] = useState("");
@@ -5559,30 +5564,68 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     }
     setBusy(true);
     try {
-      // Upsert: quem já teve matrícula inativa (expirada/revogada)
-      // reativa a mesma matrícula em vez de bater na unicidade.
-      const { error } = await getSupabase().from("program_enrollments").upsert(
-        {
-          user_id: me.id,
-          program_id: program.id,
-          source: "free",
-          status: "active",
-          payment_id: null,
-          expires_at: null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id,program_id" },
-      );
+      const { error } = await getSupabase().rpc("join_free_program", {
+        target_program_id: program.id,
+      });
       if (error) throw error;
       setEnrolled(true);
-      onNotice("Matrícula gratuita confirmada. Bom treino!");
+      setEnrollmentStatus("active");
+      setCanReturn(false);
+      onNotice(enrollmentStatus === "left"
+        ? "Você voltou ao programa. Seu progresso está aqui."
+        : "Matrícula gratuita confirmada. Bom treino!");
     } catch (err) {
-      const message = errorMessage(err);
-      onError(
-        /row-level security|policy|permission|duplicate|unique|permissão|já existe/i.test(message)
-          ? "Não foi possível reativar sua matrícula neste programa agora (pode haver uma matrícula anterior encerrada). Fale com a Movah no WhatsApp oficial para liberar seu acesso."
-          : message,
-      );
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveProgram() {
+    const guaranteedReturn = program.enrollment_source === "payment"
+      || program.enrollment_source === "admin";
+    const explanation = guaranteedReturn
+      ? "Você perde o acesso às aulas. Seu progresso fica guardado e você pode voltar " +
+        "depois sem pagar de novo. Sair não é reembolso: devolução do Pix segue as " +
+        "regras de compra, combinada com a Movah."
+      : program.price_cents > 0
+        ? "Você perde o acesso às aulas. Seu progresso fica guardado, mas, como você " +
+          "entrou sem pagar e o programa é pago, voltar depois exige o pagamento."
+        : "Você perde o acesso às aulas. Seu progresso fica guardado e você pode " +
+          "voltar quando quiser.";
+    if (!window.confirm(`Sair do programa "${program.title}"?\n\n${explanation}`)) return;
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("leave_program", {
+        target_program_id: program.id,
+      });
+      if (error) throw error;
+      setEnrolled(false);
+      setEnrollmentStatus("left");
+      setCanReturn(Boolean((data as { can_return?: boolean } | null)?.can_return));
+      setSelectedLesson(null);
+      setContent(null);
+      onNotice("Você saiu do programa. Seu progresso ficou guardado.");
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function returnToProgram() {
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("return_to_program", {
+        target_program_id: program.id,
+      });
+      if (error) throw error;
+      setEnrolled(true);
+      setEnrollmentStatus("active");
+      setCanReturn(false);
+      onNotice("Você voltou ao programa, sem pagar de novo. Seu progresso está aqui.");
+    } catch (err) {
+      onError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -5749,6 +5792,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             {program.is_example && <span className="badge">Exemplo</span>}
             {program.duration_days && <span className="badge">{program.duration_days} dias</span>}
             {hasAccess && <span className="badge green">Acesso liberado</span>}
+            {enrollmentStatus === "left" && <span className="badge">Você saiu deste programa</span>}
           </div>
           <h1 style={{ margin: 0 }}>{program.title}</h1>
           {program.subtitle && <p className="muted">{program.subtitle}</p>}
@@ -5790,15 +5834,38 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             <strong>sem prazo definido (vitalício)</strong>, sem mensalidade —
             você faz o programa no seu ritmo e pode repetir quando quiser.
           </p>
+          {enrolled && !program.is_example && (
+            <button className="btn danger secondary" onClick={() => void leaveProgram()} disabled={busy}>
+              {busy ? "Saindo..." : "Sair do programa"}
+            </button>
+          )}
+          {!hasAccess && enrollmentStatus === "left" && canReturn && (
+            <div className="list">
+              <p className="muted small" style={{ margin: 0 }}>
+                Você saiu deste programa, mas seu acesso e seu progresso ficaram guardados.
+                Pode voltar sem pagar de novo.
+              </p>
+              <button className="btn" onClick={() => void returnToProgram()} disabled={busy}>
+                {busy ? "Voltando..." : "Voltar ao programa sem pagar de novo"}
+              </button>
+            </div>
+          )}
           {!hasAccess && program.is_example && (
             <button className="btn" disabled>Exemplo — não está à venda</button>
           )}
-          {!hasAccess && !program.is_example && program.price_cents === 0 && (
-            <button className="btn" onClick={enrollFree} disabled={busy || me.is_suspended}>
-              {busy ? "Matriculando..." : me.is_suspended ? "Conta suspensa — matrícula indisponível" : "Matricular-se gratuitamente"}
-            </button>
+          {!hasAccess && !(enrollmentStatus === "left" && canReturn) && !program.is_example && program.price_cents === 0 && (
+            <div className="list">
+              {enrollmentStatus === "left" && (
+                <p className="muted small" style={{ margin: 0 }}>
+                  Você saiu deste programa. Seu progresso ficou guardado: é só voltar.
+                </p>
+              )}
+              <button className="btn" onClick={enrollFree} disabled={busy || me.is_suspended}>
+                {busy ? "Matriculando..." : me.is_suspended ? "Conta suspensa — matrícula indisponível" : enrollmentStatus === "left" ? "Voltar ao programa grátis" : "Matricular-se gratuitamente"}
+              </button>
+            </div>
           )}
-          {!hasAccess && !program.is_example && program.price_cents > 0 && (
+          {!hasAccess && !(enrollmentStatus === "left" && canReturn) && !program.is_example && program.price_cents > 0 && (
             isWhatsappSalesActive(settings)
               || (pendingPayment && isPaymentPending(pendingPayment)
                   && isValidSalesWhatsapp(pendingPayment.sales_whatsapp_number_snapshot)) ? (

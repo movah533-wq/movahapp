@@ -922,7 +922,9 @@ function AdminChallengeContent({
   const [dragDayId, setDragDayId] = useState<string | null>(null);
   const [dragItem, setDragItem] = useState<{ dayId: string; itemId: string } | null>(null);
   const [participants, setParticipants] = useState<Array<{
-    user_id: string; status: string; username: string; display_name: string;
+    user_id: string; status: string; source: string;
+    granted_by: string | null; granted_at: string | null;
+    username: string; display_name: string; granted_by_username: string | null;
   }>>([]);
   const [addUsername, setAddUsername] = useState("");
   const [quickLink, setQuickLink] = useState("");
@@ -939,23 +941,32 @@ function AdminChallengeContent({
       const [content, participantsResult] = await Promise.all([
         loadChallengeContent(challenge.id, me.id),
         getSupabase().from("challenge_participants")
-          .select("user_id,status").eq("challenge_id", challenge.id).order("joined_at"),
+          .select("user_id,status,source,granted_by,granted_at")
+          .eq("challenge_id", challenge.id).order("joined_at"),
       ]);
       setDays(content);
       setDayForm((current) => editingDay ? current : {
         ...current,
         day_number: String(content.reduce((max, day) => Math.max(max, day.day_number), 0) + 1),
       });
-      const rows = (participantsResult.data ?? []) as Array<{ user_id: string; status: string }>;
+      const rows = (participantsResult.data ?? []) as Array<{
+        user_id: string; status: string; source: string;
+        granted_by: string | null; granted_at: string | null;
+      }>;
       if (rows.length) {
+        const profileIds = [...new Set(rows.flatMap((row) =>
+          [row.user_id, row.granted_by].filter(Boolean) as string[]))];
         const { data: profiles } = await getSupabase().from("profiles")
-          .select("id,username,display_name").in("id", rows.map((row) => row.user_id));
+          .select("id,username,display_name").in("id", profileIds);
         const byId = new Map(((profiles ?? []) as Array<{ id: string; username: string; display_name: string }>)
           .map((profile) => [profile.id, profile]));
         setParticipants(rows.map((row) => ({
           ...row,
           username: byId.get(row.user_id)?.username ?? "?",
           display_name: byId.get(row.user_id)?.display_name ?? "",
+          granted_by_username: row.granted_by
+            ? byId.get(row.granted_by)?.username ?? null
+            : null,
         })));
       } else {
         setParticipants([]);
@@ -1375,14 +1386,22 @@ function AdminChallengeContent({
     await load();
   }
 
-  async function setParticipant(userId: string, active: boolean) {
+  async function setParticipant(userId: string, active: boolean, username?: string) {
+    if (!active && !window.confirm(
+      `Tirar o acesso de @${username ?? "esta pessoa"} ao desafio "${challenge.title}"?\n\n` +
+      "Ela perde as aulas, sai do grupo da turma e não volta sem pagar de novo. " +
+      "Isso não é reembolso: devolução do Pix é separada, nas regras de compra. " +
+      "A pessoa é avisada.",
+    )) return;
     const { error } = await getSupabase().rpc("admin_set_challenge_participant", {
       target_challenge_id: challenge.id,
       target_user_id: userId,
       make_active: active,
     });
     if (error) { onError(errorMessage(error)); return; }
-    onNotice(active ? "Participante adicionado (e entrou no grupo)." : "Participante removido do desafio e do grupo.");
+    onNotice(active
+      ? "Acesso liberado sem pagamento (cortesia). A pessoa foi avisada e entrou no grupo."
+      : "Acesso tirado: a pessoa saiu do desafio e do grupo, e foi avisada.");
     await load();
   }
 
@@ -1700,28 +1719,53 @@ function AdminChallengeContent({
         <section className="card panel">
           <h3>Participantes ({participants.filter((row) => row.status === "active").length} ativos)</h3>
           <p className="muted small">
-            Quem entrou no desafio. Dá para adicionar alguém de cortesia pelo @usuário:
-            a pessoa entra no desafio e no grupo da turma sem pagar.
+            Quem tem acesso ao desafio. Dá para liberar alguém de cortesia pelo @usuário,
+            sem pagamento: a pessoa entra no desafio e no grupo da turma, é avisada,
+            e fica registrado quem liberou. Tirar o acesso encerra as aulas e o grupo.
           </p>
           <form className="form" onSubmit={addParticipantByUsername}>
             <label>Adicionar pessoa de cortesia pelo @usuário
               <input value={addUsername} onChange={(e) => setAddUsername(e.target.value)}
                 placeholder="@usuario" />
             </label>
-            <button className="btn secondary small">Adicionar ao desafio e ao grupo</button>
+            <button className="btn secondary small">Liberar acesso de cortesia</button>
           </form>
           {participants.map((row) => (
             <div className="list-item" key={row.user_id}>
               <div className="grow">
                 <strong>@{row.username}</strong>
-                <span className="muted small"> {row.display_name} · {row.status === "active" ? "ativo" : row.status}</span>
+                <span className="muted small">
+                  {" "}{row.display_name} · {{
+                    active: "dentro", left: "saiu por vontade própria",
+                    revoked: "acesso tirado", refunded: "reembolsado",
+                  }[row.status] ?? row.status}
+                  {" · "}{{
+                    free: "entrou grátis", payment: "pagou",
+                    admin: "cortesia da Movah",
+                  }[row.source] ?? row.source}
+                  {row.granted_by_username
+                    ? ` · liberado por @${row.granted_by_username}`
+                    : ""}
+                </span>
               </div>
-              {row.status === "active" ? (
-                <button type="button" className="btn danger small"
-                  onClick={() => void setParticipant(row.user_id, false)}>Remover</button>
+              {row.status === "active" || row.status === "left" ? (
+                <>
+                  {row.status === "left" && (
+                    <button type="button" className="btn secondary small"
+                      onClick={() => void setParticipant(row.user_id, true, row.username)}>
+                      Liberar de novo
+                    </button>
+                  )}
+                  <button type="button" className="btn danger small"
+                    onClick={() => void setParticipant(row.user_id, false, row.username)}>
+                    Tirar acesso
+                  </button>
+                </>
               ) : (
                 <button type="button" className="btn secondary small"
-                  onClick={() => void setParticipant(row.user_id, true)}>Readmitir</button>
+                  onClick={() => void setParticipant(row.user_id, true, row.username)}>
+                  Liberar acesso
+                </button>
               )}
             </div>
           ))}

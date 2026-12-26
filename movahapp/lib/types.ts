@@ -200,6 +200,11 @@ export interface TrainingProgram {
   created_at: string;
   cover_url?: string | null;
   enrolled?: boolean;
+  /** Meu estado no programa: dentro, saiu, removido etc. */
+  enrollment_status?: "active" | "left" | "expired" | "revoked" | "refunded" | null;
+  /** Saí tendo pago/cortesia: posso voltar sem pagar de novo. */
+  can_return?: boolean;
+  enrollment_source?: "free" | "payment" | "admin" | null;
   is_example?: boolean;
   audience_gender?: AudienceGender;
   audience_age_min?: number | null;
@@ -560,7 +565,10 @@ export interface Challenge {
   videos_count?: number;
   recipes_count?: number;
   tasks_count?: number;
-  my_status?: "active" | "revoked" | "refunded" | null;
+  my_status?: "active" | "left" | "revoked" | "refunded" | null;
+  /** Saí tendo pago/cortesia: posso voltar sem pagar de novo. */
+  my_can_return?: boolean;
+  my_source?: "free" | "payment" | "admin" | null;
   my_checkins?: number;
   /** Premiação opcional cadastrada pelo dono no Admin. */
   prize_title?: string | null;

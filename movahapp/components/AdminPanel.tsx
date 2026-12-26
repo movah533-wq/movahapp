@@ -3035,6 +3035,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
     editing ? { type: "program", id: editing.id } : null,
   );
   const [contentProgram, setContentProgram] = useState<TrainingProgram | null>(null);
+  const [accessProgram, setAccessProgram] = useState<TrainingProgram | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [step, setStep] = useState(0);
   const formRef = useRef<HTMLElement | null>(null);
@@ -3423,6 +3424,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
               </div>
             </div>
             <button className="btn secondary small" disabled={busy} onClick={() => setContentProgram(program)}>Plataforma de aulas</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => setAccessProgram(program)}>Acessos</button>
             <button className="btn secondary small" disabled={busy} onClick={() => startEdit(program)}>Editar</button>
             <AdminMoreActions>
             <button className="btn secondary small" disabled={busy} onClick={() => void duplicateProgram(program)}>Duplicar</button>
@@ -3438,7 +3440,168 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
       {contentProgram && (
         <AdminProgramContent me={me} program={contentProgram} onClose={() => setContentProgram(null)} onNotice={onNotice} onError={onError} />
       )}
+      {accessProgram && (
+        <AdminProgramAccess program={accessProgram} onClose={() => setAccessProgram(null)} onNotice={onNotice} onError={onError} />
+      )}
     </div>
+  );
+}
+
+/** Acessos do programa: cortesia sem pagamento e tirar acesso,
+ *  com registro de quem liberou e aviso pra pessoa. */
+function AdminProgramAccess({
+  program, onClose, onNotice, onError,
+}: {
+  program: TrainingProgram;
+  onClose: () => void;
+  onNotice: (m: string) => void;
+  onError: (m: string) => void;
+}) {
+  const [rows, setRows] = useState<Array<{
+    user_id: string; status: string; source: string;
+    granted_by: string | null; granted_at: string | null;
+    username: string; display_name: string; granted_by_username: string | null;
+  }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [addUsername, setAddUsername] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const { data, error } = await getSupabase().from("program_enrollments")
+        .select("user_id,status,source,granted_by,granted_at")
+        .eq("program_id", program.id).order("created_at");
+      if (error) throw error;
+      const enrollments = (data ?? []) as Array<{
+        user_id: string; status: string; source: string;
+        granted_by: string | null; granted_at: string | null;
+      }>;
+      if (!enrollments.length) { setRows([]); return; }
+      const profileIds = [...new Set(enrollments.flatMap((row) =>
+        [row.user_id, row.granted_by].filter(Boolean) as string[]))];
+      const { data: profiles } = await getSupabase().from("profiles")
+        .select("id,username,display_name").in("id", profileIds);
+      const byId = new Map(((profiles ?? []) as Array<{
+        id: string; username: string; display_name: string;
+      }>).map((profile) => [profile.id, profile]));
+      setRows(enrollments.map((row) => ({
+        ...row,
+        username: byId.get(row.user_id)?.username ?? "?",
+        display_name: byId.get(row.user_id)?.display_name ?? "",
+        granted_by_username: row.granted_by
+          ? byId.get(row.granted_by)?.username ?? null
+          : null,
+      })));
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [program.id, onError]);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  async function setAccess(userId: string, active: boolean, username?: string) {
+    if (!active && !window.confirm(
+      `Tirar o acesso de @${username ?? "esta pessoa"} ao programa "${program.title}"?\n\n` +
+      "Ela perde as aulas e não volta sem pagar de novo. Isso não é reembolso: " +
+      "devolução do Pix é separada, nas regras de compra. A pessoa é avisada.",
+    )) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("admin_set_program_enrollment", {
+        target_program_id: program.id,
+        target_user_id: userId,
+        make_active: active,
+      });
+      if (error) throw error;
+      onNotice(active
+        ? "Acesso liberado sem pagamento (cortesia). A pessoa foi avisada."
+        : "Acesso tirado. A pessoa foi avisada.");
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addByUsername(event: FormEvent) {
+    event.preventDefault();
+    const username = addUsername.trim().replace(/^@/, "");
+    if (!username) return;
+    const { data } = await getSupabase().from("profiles")
+      .select("id").ilike("username", username).maybeSingle();
+    if (!data) {
+      onError("Pessoa não encontrada. Confira o @usuário.");
+      return;
+    }
+    setAddUsername("");
+    await setAccess(data.id, true, username);
+  }
+
+  return (
+    <Modal title={`Acessos — ${program.title}`} onClose={onClose} wide>
+      <div className="list">
+        <p className="muted small" style={{ margin: 0 }}>
+          Quem tem acesso ao programa. Dá para liberar alguém de cortesia pelo
+          @usuário, sem pagamento: a pessoa é avisada e fica registrado quem
+          liberou. Tirar o acesso encerra as aulas pra ela.
+        </p>
+        <form className="form" onSubmit={addByUsername}>
+          <label>Liberar acesso de cortesia pelo @usuário
+            <input value={addUsername} onChange={(e) => setAddUsername(e.target.value)}
+              placeholder="@usuario" />
+          </label>
+          <button className="btn secondary small" disabled={busy}>
+            Liberar acesso de cortesia
+          </button>
+        </form>
+        {loading ? <Loading inline /> : rows.length === 0 ? (
+          <p className="muted small">Ninguém tem acesso a este programa ainda.</p>
+        ) : rows.map((row) => (
+          <div className="list-item" key={row.user_id}>
+            <div className="grow">
+              <strong>@{row.username}</strong>
+              <span className="muted small">
+                {" "}{row.display_name} · {{
+                  active: "dentro", left: "saiu por vontade própria",
+                  expired: "acesso vencido", revoked: "acesso tirado",
+                  refunded: "reembolsado",
+                }[row.status] ?? row.status}
+                {" · "}{{
+                  free: "entrou grátis", payment: "pagou",
+                  admin: "cortesia da Movah",
+                }[row.source] ?? row.source}
+                {row.granted_by_username
+                  ? ` · liberado por @${row.granted_by_username}`
+                  : ""}
+              </span>
+            </div>
+            {row.status === "active" || row.status === "left" ? (
+              <>
+                {row.status === "left" && (
+                  <button type="button" className="btn secondary small" disabled={busy}
+                    onClick={() => void setAccess(row.user_id, true, row.username)}>
+                    Liberar de novo
+                  </button>
+                )}
+                <button type="button" className="btn danger small" disabled={busy}
+                  onClick={() => void setAccess(row.user_id, false, row.username)}>
+                  Tirar acesso
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn secondary small" disabled={busy}
+                onClick={() => void setAccess(row.user_id, true, row.username)}>
+                Liberar acesso
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </Modal>
   );
 }
 

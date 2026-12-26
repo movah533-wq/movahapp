@@ -348,6 +348,11 @@ export function ChallengesView({
                   {challenge.my_status === "active" && (
                     <span className="badge green">Você está dentro</span>
                   )}
+                  {challenge.my_status === "left" && (
+                    <span className="badge">
+                      {challenge.my_can_return ? "Você saiu — pode voltar sem pagar" : "Você saiu"}
+                    </span>
+                  )}
                   {challenge.status === "archived" && challenge.my_status === "active" && (
                     <span className="badge">Encerrado — seu acesso continua</span>
                   )}
@@ -382,7 +387,7 @@ export function ChallengesView({
                 </span>
                 <button className="btn" onClick={() => setSelectedId(challenge.id)}>
                   <Icon name="eye" size={19} />
-                  {challenge.my_status === "active" ? "Abrir meu desafio" : "Ver desafio"}
+                  {challenge.my_status === "active" ? "Abrir meu desafio" : challenge.my_status === "left" ? "Voltar ao desafio" : "Ver desafio"}
                 </button>
               </div>
             </article>
@@ -411,6 +416,8 @@ function ChallengeDetail({
   onChanged: () => void;
 }) {
   const isParticipant = challenge.my_status === "active";
+  const hasLeft = challenge.my_status === "left";
+  const canReturn = Boolean(challenge.my_can_return);
   const isAdminPreview = !isParticipant && me.role === "admin";
   const canViewContent = isParticipant || isAdminPreview;
   const todayIso = new Date().toLocaleDateString("en-CA");
@@ -604,6 +611,51 @@ function ChallengeDetail({
     }
   }
 
+  async function leaveChallenge() {
+    const guaranteedReturn = challenge.my_source === "payment" || challenge.my_source === "admin";
+    const explanation = guaranteedReturn
+      ? "Você perde o acesso às aulas e sai do grupo da turma. Seu progresso fica guardado " +
+        "e você pode voltar depois sem pagar de novo. " +
+        "Sair não é reembolso: devolução do Pix segue as regras de compra, combinada com a Movah."
+      : challenge.price_cents > 0
+        ? "Você perde o acesso às aulas e sai do grupo da turma. Seu progresso fica guardado, " +
+          "mas, como você entrou sem pagar e o desafio é pago, voltar depois exige o pagamento."
+        : "Você perde o acesso às aulas e sai do grupo da turma. Seu progresso fica guardado " +
+          "e você pode voltar quando quiser, se o desafio ainda estiver aberto e houver vaga.";
+    if (!window.confirm(`Sair do desafio "${challenge.title}"?\n\n${explanation}`)) return;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().rpc("leave_challenge", {
+        target_challenge_id: challenge.id,
+      });
+      if (error) throw error;
+      onNotice("Você saiu do desafio. Seu progresso ficou guardado.");
+      onChanged();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function returnToChallenge() {
+    setBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc("return_to_challenge", {
+        target_challenge_id: challenge.id,
+      });
+      if (error) throw error;
+      onNotice("Você voltou ao desafio, sem pagar de novo. Seu progresso está aqui.");
+      onChanged();
+      const conversationId = (data as { conversation_id?: string } | null)?.conversation_id;
+      if (conversationId) onOpenConversation(conversationId);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleCheckin(item: ChallengeItem) {
     const supabase = getSupabase();
     const query = item.done
@@ -699,6 +751,7 @@ function ChallengeDetail({
             {spotsLabel && <span className="badge">{spotsLabel}</span>}
             {challenge.is_example && <span className="badge">Exemplo</span>}
             {isParticipant && !challenge.is_example && <span className="badge green">Você está dentro</span>}
+            {hasLeft && <span className="badge">Você saiu deste desafio</span>}
             {isAdminPreview && <span className="badge">Prévia do admin — você não está participando</span>}
             {startsInFuture && startsOnLabel && <span className="badge">Pré-venda · começa em {startsOnLabel}</span>}
           </div>
@@ -776,6 +829,9 @@ function ChallengeDetail({
               <button className="btn" onClick={() => void openGroup()} disabled={busy}>
                 <Icon name="users" size={19} />Conversar com a turma
               </button>
+              <button className="btn danger secondary" onClick={() => void leaveChallenge()} disabled={busy}>
+                {busy ? "Saindo..." : "Sair do desafio"}
+              </button>
               <ShoppingListLauncher
                 userId={me.id}
                 sourceType="challenge"
@@ -786,10 +842,27 @@ function ChallengeDetail({
                 onError={onError}
               />
             </div>
+          ) : hasLeft && canReturn ? (
+            <div className="list">
+              <p className="muted small" style={{ margin: 0 }}>
+                Você saiu deste desafio, mas seu acesso e seu progresso ficaram guardados.
+                Pode voltar sem pagar de novo.
+              </p>
+              <button className="btn" onClick={() => void returnToChallenge()} disabled={busy}>
+                {busy ? "Voltando..." : "Voltar ao desafio sem pagar de novo"}
+              </button>
+            </div>
           ) : challenge.price_cents === 0 ? (
-            <button className="btn" onClick={() => void joinFree()} disabled={busy || soldOut || me.is_suspended}>
-              {busy ? "Entrando..." : soldOut ? "Vagas acabaram" : "Participar grátis"}
-            </button>
+            <div className="list">
+              {hasLeft && (
+                <p className="muted small" style={{ margin: 0 }}>
+                  Você saiu deste desafio. Seu progresso ficou guardado: é só voltar.
+                </p>
+              )}
+              <button className="btn" onClick={() => void joinFree()} disabled={busy || soldOut || me.is_suspended}>
+                {busy ? "Entrando..." : soldOut ? "Vagas acabaram" : hasLeft ? "Voltar ao desafio grátis" : "Participar grátis"}
+              </button>
+            </div>
           ) : (
             <div className="list">
               <div className="price">
@@ -930,9 +1003,11 @@ function ChallengeDetail({
           </div>
           <p className="muted small">
             Esta é a videoaula de chamada do desafio. O cronograma completo abre
-            {challenge.price_cents > 0 && !challenge.is_example
-              ? " depois que o pagamento for confirmado pela Movah."
-              : " assim que você entrar no desafio."}
+            {hasLeft && canReturn
+              ? " assim que você voltar ao desafio."
+              : challenge.price_cents > 0 && !challenge.is_example
+                ? " depois que o pagamento for confirmado pela Movah."
+                : " assim que você entrar no desafio."}
           </p>
           <ChallengeItemCard item={previewItem} canCheckin={false} onToggle={() => undefined} />
         </section>

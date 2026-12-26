@@ -1195,18 +1195,18 @@ export async function loadEvolution(userId: string): Promise<EvolutionEntry[]> {
   return rows.map((row) => ({ ...row, photo_url: row.photo_path ? urls.get(row.photo_path) ?? null : null }));
 }
 
-export async function loadPrograms(meId: string): Promise<TrainingProgram[]> {
+export async function loadPrograms(_meId: string): Promise<TrainingProgram[]> {
+  void _meId; // meu estado vem da função my_program_access (sessão)
   const supabase = getSupabase();
-  const [{ data, error }, { data: enrollments }] = await Promise.all([
+  const [{ data, error }, accessResult] = await Promise.all([
     supabase.from("training_programs").select("*").order("created_at", { ascending: false }),
-    supabase.from("program_enrollments").select("program_id,status,expires_at").eq("user_id", meId).eq("status", "active"),
+    supabase.rpc("my_program_access"),
   ]);
   throwIfError(error);
-  const enrolled = new Set(
-    (enrollments ?? [])
-      .filter((e: { expires_at: string | null }) => !e.expires_at || new Date(e.expires_at) > new Date())
-      .map((e: { program_id: string }) => e.program_id),
-  );
+  const accessRows = (accessResult.data ?? []) as Array<{
+    program_id: string; status: string; can_return: boolean; source: string;
+  }>;
+  const accessByProgram = new Map(accessRows.map((row) => [row.program_id, row]));
   const rows = (data ?? []) as TrainingProgram[];
   const urls = await signedUrls(
     "program-media",
@@ -1217,7 +1217,10 @@ export async function loadPrograms(meId: string): Promise<TrainingProgram[]> {
     cover_url: row.cover_path?.startsWith("examples/")
       ? `/${row.cover_path}`
       : row.cover_path ? urls.get(row.cover_path) ?? null : null,
-    enrolled: enrolled.has(row.id),
+    enrolled: accessByProgram.get(row.id)?.status === "active",
+    enrollment_status: (accessByProgram.get(row.id)?.status ?? null) as TrainingProgram["enrollment_status"],
+    can_return: Boolean(accessByProgram.get(row.id)?.can_return),
+    enrollment_source: (accessByProgram.get(row.id)?.source ?? null) as TrainingProgram["enrollment_source"],
   }));
 }
 
