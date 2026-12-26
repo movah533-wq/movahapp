@@ -20,7 +20,11 @@ export default function manifest(): MetadataRoute.Manifest {
     launch_handler: { client_mode: "focus-existing" },
     display: "fullscreen",
     display_override: ["fullscreen", "standalone", "minimal-ui"],
-    orientation: "portrait",
+    // Sem trava de orientação: virar o celular de lado precisa girar
+    // de verdade pra videoaula/Podcasts/Rádio tomarem a tela inteira.
+    // Com "portrait" o app instalado nunca girava e a regra de tela
+    // inteira no horizontal nunca era acionada.
+    orientation: "any",
     background_color: "#050308",
     theme_color: "#050308",
     lang: "pt-BR",
