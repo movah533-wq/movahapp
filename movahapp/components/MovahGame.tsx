@@ -347,13 +347,17 @@ export function GameView({
             <p className="game-hero-kicker"><Icon name="game" size={15} /> Movah Game</p>
             <strong>Nível {progress.current.level} · {progress.current.name}</strong>
             <span className="muted small">
-              {summary?.total_points ?? 0} pontos · {summary?.missions_done ?? 0}{" "}
+              {summary?.total_points ?? 0} XP · {summary?.missions_done ?? 0}{" "}
               {(summary?.missions_done ?? 0) === 1 ? "missão feita" : "missões feitas"}
-              {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} pontos</>}
+              {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} XP</>}
             </span>
-            {progress.next && (
+            {progress.next ? (
+              <>
+              <span className="game-xp-label">
+                Experiência (XP): faltam {progress.missing} XP pro Nível {progress.next.level} · {progress.next.name}
+              </span>
               <span
-                className="game-progress game-progress-mini"
+                className="game-progress game-xp-bar"
                 role="progressbar"
                 aria-valuemin={progress.current.points}
                 aria-valuemax={progress.next.points}
@@ -362,6 +366,9 @@ export function GameView({
               >
                 <span style={{ width: `${Math.round(progress.fraction * 100)}%` }} />
               </span>
+              </>
+            ) : (
+              <span className="game-xp-label">Experiência (XP) no topo: nível máximo alcançado.</span>
             )}
           </div>
         </header>
@@ -406,9 +413,10 @@ export function GameView({
       <section className="card game-section" role="tabpanel" id="game-panel-missoes" aria-labelledby="game-tab-missoes" aria-label="Missões de hoje">
         <h3>Missões de hoje</h3>
         <p className="muted small">
-          Aceita a missão, faz no seu ritmo e prova com foto, texto ou os dois.
-          A prova nasce privada — só você vê — e você escolhe se mostra no perfil e no feed.
-          Depois de 30 dias a foto e o texto somem, mas os pontos ficam.
+          Missão de uso do aplicativo completa sozinha quando você faz a ação de verdade,
+          sem provar nada. As outras você aceita, faz no seu ritmo e prova com foto, texto
+          ou os dois — a prova nasce privada e, depois de 30 dias, foto e texto somem,
+          mas a experiência (XP) fica.
         </p>
         {missions.length === 0 ? (
           <p className="muted">Nenhuma missão ativa hoje. Volta amanhã.</p>
@@ -425,7 +433,7 @@ export function GameView({
                   <div className="game-mission-text">
                     <strong>{mission.title}</strong>
                     {mission.description && <span>{mission.description}</span>}
-                    <span className="game-mission-points">+{mission.points} pontos</span>
+                    <span className="game-mission-points">+{mission.points} XP{mission.action_key ? " · automática, completa sozinha" : ""}</span>
                     {done && completion && proofStillVisible(completion) && (
                       <span className="game-mission-proof">
                         {completion.proof_photo_path && (
@@ -437,7 +445,10 @@ export function GameView({
                     )}
                   </div>
                   <div className="game-mission-actions">
-                    {!completion && (
+                    {!done && mission.action_key && (
+                      <span className="muted small">Faça no aplicativo que ela completa sozinha.</span>
+                    )}
+                    {!completion && !mission.action_key && (
                       <button
                         type="button"
                         className="btn small"
@@ -447,7 +458,7 @@ export function GameView({
                         {busyId === mission.id ? "Aguarde…" : "Aceitar missão"}
                       </button>
                     )}
-                    {completion && !done && (
+                    {completion && !done && !mission.action_key && (
                       <>
                         <button
                           type="button"
@@ -469,7 +480,7 @@ export function GameView({
                     {done && completion && (
                       <>
                         <span className="game-done-label"><Icon name="check" size={16} /> Feita · +{completion.points_awarded}</span>
-                        {proofStillVisible(completion) && (
+                        {proofStillVisible(completion) && !mission.action_key && (
                           <>
                             <button
                               type="button"
@@ -580,9 +591,9 @@ export function GameView({
           <p className="game-hero-kicker"><Icon name="game" size={16} /> Movah Game</p>
           <h2>Nível {progress.current.level} · {progress.current.name}</h2>
           <p className="muted">
-            Faixa {GAME_TIER_LABEL[progress.current.tier]} · {summary?.total_points ?? 0} pontos · {summary?.missions_done ?? 0}{" "}
+            Faixa {GAME_TIER_LABEL[progress.current.tier]} · {summary?.total_points ?? 0} XP · {summary?.missions_done ?? 0}{" "}
             {(summary?.missions_done ?? 0) === 1 ? "missão feita" : "missões feitas"}
-            {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} pontos</>}
+            {(summary?.today_done ?? 0) > 0 && <> · hoje: +{summary?.today_points} XP</>}
           </p>
           {progress.next ? (
             <>

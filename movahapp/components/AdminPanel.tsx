@@ -3162,11 +3162,13 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
             ? "Programa arquivado: saiu do ar, e quem comprou mantém o acesso."
             : editing
               ? "Programa salvo como rascunho: só você vê."
-              : "Programa criado como rascunho: só você vê. Agora adicione módulos e aulas antes de publicar.",
+              : "Programa criado como rascunho: só você vê. Agora adicione módulos e aulas aqui embaixo, colando o link de cada uma.",
         results,
       ));
+      const wasNewProgram = !editing && createdProgram;
       startEdit(undefined);
       await reload();
+      if (wasNewProgram) setContentProgram(createdProgram);
     } catch (err) {
       if (publishAfterCover && (createdProgram || editing)) {
         if (createdProgram) { setEditing(createdProgram); setShowForm(true); }
@@ -3467,6 +3469,10 @@ function AdminProgramContent({
   const [optimizing, setOptimizing] = useState<OptimizeProgress | null>(null);
   const optimizeAbortRef = useRef<AbortController | null>(null);
   const [lessonThumbs, setLessonThumbs] = useState<Record<string, { videoUrl: string | null; externalUrl: string | null }>>({});
+  const [quickLink, setQuickLink] = useState("");
+  const [quickModuleId, setQuickModuleId] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
+  const [ytInfo, setYtInfo] = useState<{ title: string | null; channel: string | null; id: string } | null>(null);
   const [dragModuleId, setDragModuleId] = useState<string | null>(null);
   const [dragLesson, setDragLesson] = useState<{ moduleId: string; lessonId: string } | null>(null);
 
@@ -3785,6 +3791,142 @@ function AdminProgramContent({
     }
   }
 
+  async function fetchYouTubeInfo(link: string) {
+    const id = parseYouTubeVideoId(link);
+    if (!id) { setYtInfo(null); return; }
+    const check = await checkYouTubeVideo(id);
+    if (!check.ok) { setYtInfo(null); onError(check.message); return; }
+    setYtInfo({ title: check.title, channel: check.channelName, id });
+    setLesson((current) => ({
+      ...current,
+      title: current.title.trim() ? current.title : (check.title ?? current.title),
+    }));
+  }
+
+  async function ensureModule(): Promise<ProgramModule> {
+    const existing = modules.find((m) => m.id === quickModuleId) ?? modules[modules.length - 1];
+    if (existing) return existing;
+    const { data, error } = await getSupabase().from("program_modules").insert({
+      program_id: program.id, title: "Módulo 1", description: "", position: 0,
+    }).select("*").single();
+    if (error) throw error;
+    return { ...(data as ProgramModule), lessons: [] };
+  }
+
+  async function quickAddLesson(event: FormEvent) {
+    event.preventDefault();
+    const youtubeId = parseYouTubeVideoId(quickLink);
+    if (!youtubeId) { onError("Cole o link do vídeo do YouTube (pode ser não listado)."); return; }
+    setBusy(true);
+    try {
+      const check = await checkYouTubeVideo(youtubeId);
+      if (!check.ok) { onError(check.message); return; }
+      const targetModule = await ensureModule();
+      const lessonId = crypto.randomUUID();
+      const position = Math.max(-1, ...(targetModule.lessons ?? []).map((item) => item.position)) + 1;
+      const supabase = getSupabase();
+      const { error } = await supabase.from("program_lessons").insert({
+        id: lessonId, module_id: targetModule.id,
+        title: check.title?.trim() || "Videoaula", description: "",
+        lesson_type: "video", duration_seconds: null, is_preview: false, position,
+      });
+      if (error) throw error;
+      const { error: contentError } = await supabase.from("program_lesson_contents").upsert({
+        lesson_id: lessonId, body: "", video_path: null,
+        youtube_video_id: youtubeId, youtube_channel: check.channelName,
+        cover_path: null, external_video_url: null, attachment_path: null,
+      });
+      if (contentError) throw contentError;
+      onNotice(`Aula "${check.title ?? "Videoaula"}" adicionada. Cole o próximo link pra continuar.`);
+      setQuickLink("");
+      setQuickModuleId(targetModule.id);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function addModuleQuick() {
+    const number = modules.length + 1;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("program_modules").insert({
+        program_id: program.id, title: `Módulo ${number}`, description: "",
+        position: Math.max(-1, ...modules.map((m) => m.position)) + 1,
+      });
+      if (error) throw error;
+      onNotice(`Módulo ${number} criado. Adicione as aulas dele colando os links.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function duplicateModule(module: ProgramModule) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.from("program_modules").insert({
+        program_id: program.id, title: `${module.title} (cópia)`,
+        description: module.description,
+        position: Math.max(-1, ...modules.map((m) => m.position)) + 1,
+      }).select("*").single();
+      if (error) throw error;
+      for (const [index, item] of (module.lessons ?? []).entries()) {
+        const { data: content } = await supabase.from("program_lesson_contents")
+          .select("*").eq("lesson_id", item.id).maybeSingle();
+        const newId = crypto.randomUUID();
+        const { error: lessonError } = await supabase.from("program_lessons").insert({
+          id: newId, module_id: (data as ProgramModule).id, title: item.title,
+          description: item.description, lesson_type: item.lesson_type,
+          duration_seconds: item.duration_seconds, is_preview: item.is_preview, position: index,
+        });
+        if (lessonError) throw lessonError;
+        const c = content as LessonContent | null;
+        const { error: contentError } = await supabase.from("program_lesson_contents").upsert({
+          lesson_id: newId, body: c?.body ?? "", video_path: c?.video_path ?? null,
+          youtube_video_id: c?.youtube_video_id ?? null, youtube_channel: c?.youtube_channel ?? null,
+          cover_path: c?.cover_path ?? null, external_video_url: c?.external_video_url ?? null,
+          attachment_path: c?.attachment_path ?? null,
+        });
+        if (contentError) throw contentError;
+      }
+      onNotice(`Módulo "${module.title}" duplicado com as aulas junto.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function duplicateLesson(module: ProgramModule, item: ProgramLesson) {
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data: content } = await supabase.from("program_lesson_contents")
+        .select("*").eq("lesson_id", item.id).maybeSingle();
+      const newId = crypto.randomUUID();
+      const { error } = await supabase.from("program_lessons").insert({
+        id: newId, module_id: module.id, title: `${item.title} (cópia)`,
+        description: item.description, lesson_type: item.lesson_type,
+        duration_seconds: item.duration_seconds, is_preview: item.is_preview,
+        position: Math.max(-1, ...(module.lessons ?? []).map((row) => row.position)) + 1,
+      });
+      if (error) throw error;
+      const c = content as LessonContent | null;
+      const { error: contentError } = await supabase.from("program_lesson_contents").upsert({
+        lesson_id: newId, body: c?.body ?? "", video_path: c?.video_path ?? null,
+        youtube_video_id: c?.youtube_video_id ?? null, youtube_channel: c?.youtube_channel ?? null,
+        cover_path: c?.cover_path ?? null, external_video_url: c?.external_video_url ?? null,
+        attachment_path: c?.attachment_path ?? null,
+      });
+      if (contentError) throw contentError;
+      onNotice(`Aula "${item.title}" duplicada.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  function startNewLessonIn(module: ProgramModule) {
+    resetLessonForm(module.id);
+    setYtInfo(null);
+    window.setTimeout(() => {
+      document.getElementById("admin-program-lesson-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }
+
   async function deleteLesson(item: ProgramLesson) {
     if (!window.confirm(`Excluir a aula "${item.title}"?`)) return;
     setBusy(true);
@@ -3915,6 +4057,55 @@ function AdminProgramContent({
                 : "Este programa ainda é rascunho: monte os módulos e as aulas e publique quando estiver pronto."}
           </span>
         </div>
+        <section className="card panel admin-quick-add">
+          <h3>Adicionar aula pelo link do YouTube</h3>
+          <form className="form" onSubmit={quickAddLesson}>
+            <label>Link da aula (pode ser não listado)
+              <input type="url" value={quickLink} required
+                onChange={(e) => setQuickLink(e.target.value)}
+                placeholder="Cole aqui: https://www.youtube.com/watch?v=..." />
+              <span className="muted small">A Movah traz o título e o crédito do canal sozinha. Sem módulo ainda? Ela cria o Módulo 1 pra você.</span>
+            </label>
+            {modules.length > 0 && (
+              <label>Em qual módulo
+                <select value={quickModuleId || modules[modules.length - 1].id}
+                  onChange={(e) => setQuickModuleId(e.target.value)}>
+                  {modules.map((module, index) => (
+                    <option key={module.id} value={module.id}>Módulo {index + 1} · {module.title}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button className="btn" disabled={busy}>{busy ? "Adicionando..." : "+ Adicionar aula"}</button>
+          </form>
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="btn secondary" disabled={busy} onClick={() => void addModuleQuick()}>
+              + Adicionar módulo
+            </button>
+            <button type="button" className="btn secondary" onClick={() => setShowPreview((v) => !v)}>
+              {showPreview ? "Esconder prévia" : "Ver como a pessoa vê"}
+            </button>
+          </div>
+          {showPreview && (
+            <div className="admin-preview-schedule">
+              <strong>{program.title}</strong>
+              {modules.length === 0 && <p className="muted small">Nenhum módulo ainda. Adicione a primeira aula pelo link acima.</p>}
+              {modules.map((module, moduleIndex) => (
+                <div key={module.id}>
+                  <p><strong>Módulo {moduleIndex + 1} · {module.title}</strong></p>
+                  {(module.lessons ?? []).length === 0
+                    ? <p className="muted small">Sem aulas neste módulo ainda.</p>
+                    : (module.lessons ?? []).map((item, index) => (
+                      <p key={item.id} className="muted small">
+                        {moduleIndex + 1}.{index + 1} {item.title} · {lessonTypeLabelAdmin(item.lesson_type)}
+                        {item.is_preview ? " · prévia gratuita" : ""}
+                      </p>
+                    ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
         <section className="card panel">
           <h3>{editingModule ? "Editar módulo" : "Novo módulo"}</h3>
           <form className="form" onSubmit={saveModule}>
@@ -3944,6 +4135,7 @@ function AdminProgramContent({
               <button className="btn secondary small" disabled={busy || moduleIndex === 0} onClick={() => void moveModule(module, -1)}>↑</button>
               <button className="btn secondary small" disabled={busy || moduleIndex === modules.length - 1} onClick={() => void moveModule(module, 1)}>↓</button>
               <button className="btn secondary small" disabled={busy} onClick={() => startEditModule(module)}>Editar</button>
+              <button className="btn secondary small" disabled={busy} onClick={() => void duplicateModule(module)}>Duplicar módulo</button>
               <button className="btn danger small" disabled={busy} onClick={() => void deleteModule(module)}>Excluir módulo</button>
             </div>
             {module.description && <p className="muted">{module.description}</p>}
@@ -3978,16 +4170,21 @@ function AdminProgramContent({
                   <button className="btn secondary small" disabled={busy || lessonIndex === 0} onClick={() => void moveLesson(module, item, -1)}>↑</button>
                   <button className="btn secondary small" disabled={busy || lessonIndex === (module.lessons?.length ?? 1) - 1} onClick={() => void moveLesson(module, item, 1)}>↓</button>
                   <button className="btn secondary small" disabled={busy} onClick={() => void startEditLesson(item)}>Editar</button>
+                  <button className="btn secondary small" disabled={busy} onClick={() => void duplicateLesson(module, item)}>Duplicar</button>
                   <button className="btn danger small" disabled={busy} onClick={() => void deleteLesson(item)}>Excluir</button>
                 </div>
                 );
               })}
               {(module.lessons ?? []).length === 0 && <p className="muted">Sem aulas neste módulo.</p>}
+              <button type="button" className="btn small" disabled={busy}
+                onClick={() => startNewLessonIn(module)}>
+                + Adicionar aula neste módulo
+              </button>
             </div>
           </section>
         ))}
 
-        <section className="card panel">
+        <section className="card panel" id="admin-program-lesson-form">
           <h3>{editingLesson ? "Editar aula" : "Nova aula"}</h3>
           <form className="form" onSubmit={saveLesson}>
             <label>Módulo
@@ -4013,9 +4210,24 @@ function AdminProgramContent({
               <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
             </label>
             <label>Link do YouTube da aula (pode ser não listado)
-              <input type="url" value={lesson.youtube_link} onChange={(e) => setLesson({ ...lesson, youtube_link: e.target.value })} placeholder="https://www.youtube.com/watch?v=..." />
+              <input type="url" value={lesson.youtube_link}
+                onChange={(e) => setLesson({ ...lesson, youtube_link: e.target.value })}
+                onBlur={(e) => void fetchYouTubeInfo(e.target.value)}
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData("text");
+                  if (text) window.setTimeout(() => void fetchYouTubeInfo(text), 50);
+                }}
+                placeholder="Cole o link: título, capa e crédito vêm sozinhos" />
               <span className="muted small">Suba o vídeo no YouTube como não listado, cole o link e a aula toca dentro da Movah. Conferimos se toca incorporado antes de salvar.</span>
             </label>
+            {ytInfo && (
+              <div className="admin-yt-preview">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={youTubeThumbnailUrl(ytInfo.id)} alt="" />
+                <span><strong>{ytInfo.title ?? "Videoaula"}</strong>
+                  {ytInfo.channel && <small>Crédito: {ytInfo.channel}</small>}</span>
+              </div>
+            )}
             <label>Capa da aula (foto)
               <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
               <span className="muted small">{existingContent?.cover_path && !cover ? "Já tem capa. Escolha outra só se quiser trocar." : "Aparece no cronograma, ao lado do título da aula."}</span>

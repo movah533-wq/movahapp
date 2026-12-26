@@ -8515,3 +8515,18 @@ html input[type="checkbox"]:disabled { cursor: not-allowed; }
 .course-lesson-text { display: grid; gap: 1px; min-width: 0; }
 .course-lesson-text strong { overflow-wrap: anywhere; }
 .course-empty { display: grid; justify-items: center; gap: .6rem; text-align: center; padding: 2rem 1rem; }
+
+/* Cadastro livre de desafio/programa + XP do Movah Game */
+.admin-quick-add { border-color: rgba(217,70,239,.45); }
+.admin-quick-add .btn, .admin-quick-add input, .admin-quick-add select { min-height: 48px; }
+.admin-yt-preview { display: flex; gap: .75rem; align-items: center; padding: .6rem; border: 1px solid var(--line); border-radius: 12px; }
+.admin-yt-preview img { width: 112px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; flex: 0 0 auto; }
+.admin-yt-preview span { display: grid; gap: .15rem; min-width: 0; }
+.admin-preview-schedule { margin-top: .8rem; padding: .8rem; border: 1px dashed rgba(217,70,239,.5); border-radius: 12px; }
+.admin-preview-schedule p { margin: .35rem 0; }
+.game-xp-label { display: block; margin-top: .45rem; font-weight: 700; font-size: .9rem; }
+.game-xp-bar { display: block; height: 12px; margin-top: .3rem; border-radius: 999px; }
+@media (max-width: 640px) {
+  .admin-quick-add .row .btn { flex: 1 1 100%; min-height: 48px; }
+  .admin-yt-preview img { width: 88px; }
+}

@@ -77,7 +77,7 @@ export function gameProgress(totalPoints: number): GameProgress {
 export const GAME_MISSION_ICONS = [
   "trophy", "droplet", "activity", "dumbbell", "moon", "apple",
   "timer", "flame", "globe", "heart", "music", "users",
-  "eyeOff", "checkCircle", "crown", "game",
+  "eyeOff", "checkCircle", "crown", "game", "camera", "message", "play",
 ] as const;
 
 export interface GameMission {
@@ -89,6 +89,7 @@ export interface GameMission {
   is_active: boolean;
   is_preset: boolean;
   sort_order: number;
+  action_key?: string | null;
   created_at: string;
 }
 

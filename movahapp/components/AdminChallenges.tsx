@@ -18,7 +18,7 @@ import { Empty, Loading, Modal } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
 import { friendlyErrorMessage } from "@/lib/auth";
 import { loadChallengeContent, loadChallenges } from "@/lib/challenges";
-import { checkYouTubeVideo, parseYouTubeVideoId } from "@/lib/youtube";
+import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeResult } from "@/lib/mediaCompression";
 import { formatMoney, getSupabase, safeFileName, slugify } from "@/lib/supabase";
 import type { Challenge, ChallengeDay, ChallengeItem, ChallengeItemType, Profile } from "@/lib/types";
@@ -299,12 +299,14 @@ export default function AdminChallenges({
         editing
           ? `Desafio "${payload.title}" salvo (${STATUS_LABEL[status].toLowerCase()}).`
           : status === "published"
-            ? `Desafio "${payload.title}" publicado. Agora monte os dias com videoaulas, receitas e tarefas em "Cronograma e aulas".`
-            : `Desafio "${payload.title}" criado como rascunho. Monte os dias em "Cronograma e aulas" e publique quando estiver pronto.`,
+            ? `Desafio "${payload.title}" publicado. Agora monte os dias e as aulas aqui embaixo.`
+            : `Desafio "${payload.title}" criado como rascunho. Monte os dias e as aulas aqui embaixo e publique quando estiver pronto.`,
         results,
       ));
+      const wasNew = !editing && createdRow;
       startEdit(undefined);
       await load();
+      if (wasNew) setContentChallenge(createdRow);
     } catch (err) {
       if (savedId && form.prize_enabled && prizeImage && !prizeImageStored
           && !(publishAfterCover && (createdRow || editing))) {
@@ -774,7 +776,7 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                 <li>{form.prize_enabled
                   ? `Premiação: "${form.prize_title.trim() || "sem nome ainda"}" para os ${Math.max(1, prizeWinnersCount || 1)} primeiros do ranking de participação, sem sorteio.${form.prize_rules.trim() ? " Regras escritas e visíveis antes de entrar." : " Ainda faltam as regras (obrigatórias para publicar)."}`
                   : "Sem premiação neste desafio."}</li>
-                <li>Depois de salvar, monte os dias com videoaulas, receitas e tarefas no botão “Cronograma e aulas”.</li>
+                <li>Ao salvar, abre direto o cronograma pra você adicionar dias e aulas colando o link do YouTube de cada uma.</li>
               </ul>
             </>
           )}
@@ -923,6 +925,10 @@ function AdminChallengeContent({
     user_id: string; status: string; username: string; display_name: string;
   }>>([]);
   const [addUsername, setAddUsername] = useState("");
+  const [quickLink, setQuickLink] = useState("");
+  const [quickDayId, setQuickDayId] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
+  const [ytInfo, setYtInfo] = useState<{ title: string | null; channel: string | null; id: string } | null>(null);
 
   const sortedDays = [...days]
     .sort((a, b) => a.day_number - b.day_number)
@@ -1219,6 +1225,7 @@ function AdminChallengeContent({
       ));
       setEditingItem(null);
       setIngredientRows([]);
+      setYtInfo(null);
       setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "" });
       setVideoFile(null);
       setVideoCover(null);
@@ -1229,6 +1236,125 @@ function AdminChallengeContent({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function fetchYouTubeInfo(link: string) {
+    const id = parseYouTubeVideoId(link);
+    if (!id) { setYtInfo(null); return; }
+    const check = await checkYouTubeVideo(id);
+    if (!check.ok) { setYtInfo(null); onError(check.message); return; }
+    setYtInfo({ title: check.title, channel: check.channelName, id });
+    setItemForm((current) => ({
+      ...current,
+      title: current.title.trim() ? current.title : (check.title ?? current.title),
+    }));
+  }
+
+  // Adicionar aula só colando o link: cria o Dia 1 se ainda não
+  // houver dia, traz título e crédito do YouTube e já deixa o
+  // campo pronto pra próxima aula.
+  async function quickAddLesson(event: FormEvent) {
+    event.preventDefault();
+    const youtubeId = parseYouTubeVideoId(quickLink);
+    if (!youtubeId) { onError("Cole o link do vídeo do YouTube (pode ser não listado)."); return; }
+    setBusy(true);
+    try {
+      const check = await checkYouTubeVideo(youtubeId);
+      if (!check.ok) { onError(check.message); return; }
+      const supabase = getSupabase();
+      let day = sortedDays.find((row) => row.id === quickDayId) ?? sortedDays[sortedDays.length - 1];
+      if (!day) {
+        const { data, error } = await supabase.from("challenge_days")
+          .insert({ challenge_id: challenge.id, day_number: 1, title: "Dia 1", description: "" })
+          .select("*").single();
+        if (error) throw error;
+        day = { ...(data as ChallengeDay), items: [] };
+      }
+      const { error } = await supabase.from("challenge_items").insert({
+        day_id: day.id, item_type: "video",
+        title: check.title?.trim() || "Videoaula",
+        body: "", youtube_video_id: youtubeId, youtube_channel: check.channelName,
+        position: day.items?.length ?? 0,
+      });
+      if (error) throw error;
+      onNotice(`Aula "${check.title ?? "Videoaula"}" adicionada ao Dia ${day.day_number}. Cole o próximo link pra continuar.`);
+      setQuickLink("");
+      setQuickDayId(day.id);
+      await load();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addDayQuick() {
+    const number = sortedDays.reduce((max, day) => Math.max(max, day.day_number), 0) + 1;
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("challenge_days").insert({
+        challenge_id: challenge.id, day_number: number, title: `Dia ${number}`, description: "",
+      });
+      if (error) throw error;
+      onNotice(`Dia ${number} criado. Adicione as aulas dele colando os links.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function createAllDays() {
+    const total = Math.max(1, challenge.duration_days || 1);
+    const existing = new Set(sortedDays.map((day) => day.day_number));
+    const rows = Array.from({ length: total }, (_, i) => i + 1)
+      .filter((number) => !existing.has(number))
+      .map((number) => ({ challenge_id: challenge.id, day_number: number, title: `Dia ${number}`, description: "" }));
+    if (!rows.length) { onNotice("Todos os dias já estão criados."); return; }
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("challenge_days").insert(rows);
+      if (error) throw error;
+      onNotice(`${rows.length} dia(s) criado(s). Agora é só colar os links das aulas em cada dia.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function duplicateDay(day: ChallengeDay) {
+    const number = sortedDays.reduce((max, row) => Math.max(max, row.day_number), 0) + 1;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.from("challenge_days").insert({
+        challenge_id: challenge.id, day_number: number,
+        title: `${day.title} (cópia)`, description: day.description,
+      }).select("*").single();
+      if (error) throw error;
+      const items = (day.items ?? []).map((item, index) => ({
+        day_id: (data as ChallengeDay).id, item_type: item.item_type, title: item.title,
+        body: item.body, ingredients: item.ingredients, preparation: item.preparation,
+        youtube_video_id: item.youtube_video_id, youtube_channel: item.youtube_channel,
+        duration_seconds: item.duration_seconds, position: index,
+      }));
+      if (items.length) {
+        const { error: itemsError } = await supabase.from("challenge_items").insert(items);
+        if (itemsError) throw itemsError;
+      }
+      onNotice(`Dia ${day.day_number} duplicado como Dia ${number}, com as aulas junto.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function duplicateItem(day: ChallengeDay, item: ChallengeItem) {
+    setBusy(true);
+    try {
+      const { error } = await getSupabase().from("challenge_items").insert({
+        day_id: day.id, item_type: item.item_type, title: `${item.title} (cópia)`,
+        body: item.body, ingredients: item.ingredients, preparation: item.preparation,
+        youtube_video_id: item.youtube_video_id, youtube_channel: item.youtube_channel,
+        duration_seconds: item.duration_seconds, position: day.items?.length ?? 0,
+      });
+      if (error) throw error;
+      onNotice(`"${item.title}" duplicada no Dia ${day.day_number}.`);
+      await load();
+    } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
   }
 
   async function removeItem(item: ChallengeItem) {
@@ -1268,10 +1394,64 @@ function AdminChallengeContent({
     <Modal title={`Cronograma e aulas — ${challenge.title}`} onClose={onClose} wide>
       <div className="list">
         <p className="muted small" style={{ margin: 0 }}>
-          Monte como uma plataforma de aulas: cada dia é um capítulo, e dentro dele vão as
-          videoaulas, receitas e tarefas na ordem que a turma assiste. Para mudar a ordem,
-          arraste pela alça ⠿ ou use as setinhas ↑ ↓.
+          Monte do seu jeito, sem limite: crie quantos dias quiser e adicione aula atrás de
+          aula colando o link do YouTube de cada uma. Para mudar a ordem, arraste pela
+          alça ⠿ ou use as setinhas ↑ ↓.
         </p>
+        <section className="card panel admin-quick-add">
+          <h3>Adicionar aula pelo link do YouTube</h3>
+          <form className="form" onSubmit={quickAddLesson}>
+            <label>Link da aula (pode ser não listado)
+              <input type="url" value={quickLink} required
+                onChange={(e) => setQuickLink(e.target.value)}
+                placeholder="Cole aqui: https://www.youtube.com/watch?v=..." />
+              <span className="muted small">A Movah traz o título e o crédito do canal sozinha. Sem dia criado ainda? Ela cria o Dia 1 pra você.</span>
+            </label>
+            {sortedDays.length > 0 && (
+              <label>Em qual dia
+                <select value={quickDayId || sortedDays[sortedDays.length - 1].id}
+                  onChange={(e) => setQuickDayId(e.target.value)}>
+                  {sortedDays.map((day) => (
+                    <option key={day.id} value={day.id}>Dia {day.day_number} — {day.title}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button className="btn" disabled={busy}>{busy ? "Adicionando..." : "+ Adicionar aula"}</button>
+          </form>
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="btn secondary" disabled={busy} onClick={() => void addDayQuick()}>
+              + Adicionar dia
+            </button>
+            {sortedDays.length < (challenge.duration_days || 0) && (
+              <button type="button" className="btn secondary" disabled={busy} onClick={() => void createAllDays()}>
+                Criar os {challenge.duration_days} dias de uma vez
+              </button>
+            )}
+            <button type="button" className="btn secondary" onClick={() => setShowPreview((v) => !v)}>
+              {showPreview ? "Esconder prévia" : "Ver como a pessoa vê"}
+            </button>
+          </div>
+          {showPreview && (
+            <div className="admin-preview-schedule">
+              <strong>{challenge.title}</strong>
+              {sortedDays.length === 0 && <p className="muted small">Nenhum dia ainda. Adicione a primeira aula pelo link acima.</p>}
+              {sortedDays.map((day) => (
+                <div key={day.id}>
+                  <p><strong>Dia {day.day_number} — {day.title}</strong></p>
+                  {(day.items ?? []).length === 0
+                    ? <p className="muted small">Sem aulas neste dia ainda.</p>
+                    : (day.items ?? []).map((item, index) => (
+                      <p key={item.id} className="muted small">
+                        {index + 1}. {item.title} · {ITEM_LABEL[item.item_type]}
+                        {item.youtube_channel ? ` · ${item.youtube_channel}` : ""}
+                      </p>
+                    ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
         <section className="card panel">
           <h3>{editingDay ? `Editar Dia ${editingDay.day_number}` : "Adicionar dia"}</h3>
           <form className="form" onSubmit={saveDay}>
@@ -1334,6 +1514,8 @@ function AdminChallengeContent({
                 onClick={() => { setEditingDay(day); setDayForm({ day_number: String(day.day_number), title: day.title, description: day.description }); }}>
                 Editar dia
               </button>
+              <button type="button" className="btn secondary small" disabled={busy}
+                onClick={() => void duplicateDay(day)}>Duplicar dia</button>
               <button type="button" className="btn danger small" onClick={() => void removeDay(day)}>
                 Excluir dia
               </button>
@@ -1377,12 +1559,13 @@ function AdminChallengeContent({
                     disabled={busy || itemIndex === (day.items ?? []).length - 1}
                     aria-label={`Descer ${item.title}`} onClick={() => moveItem(day, item.id, 1)}>↓</button>
                   <button type="button" className="btn secondary small" onClick={() => startEditItem(day, item)}>Editar</button>
+                  <button type="button" className="btn secondary small" disabled={busy} onClick={() => void duplicateItem(day, item)}>Duplicar</button>
                   <button type="button" className="btn danger small" onClick={() => void removeItem(item)}>Excluir</button>
                 </div>
               );
             })}
             <button type="button" className="btn small" onClick={() => startEditItem(day)}>
-              <Icon name="plus" size={18} />Adicionar conteúdo no Dia {day.day_number}
+              <Icon name="plus" size={18} />Adicionar aula no Dia {day.day_number}
             </button>
           </section>
         ))}
@@ -1435,13 +1618,26 @@ function AdminChallengeContent({
                   <label>Link do YouTube da aula (pode ser não listado)
                     <input type="url" value={itemForm.youtube_link}
                       onChange={(e) => setItemForm({ ...itemForm, youtube_link: e.target.value })}
-                      placeholder="https://www.youtube.com/watch?v=..." />
+                      onBlur={(e) => void fetchYouTubeInfo(e.target.value)}
+                      onPaste={(e) => {
+                        const text = e.clipboardData.getData("text");
+                        if (text) window.setTimeout(() => void fetchYouTubeInfo(text), 50);
+                      }}
+                      placeholder="Cole o link: título, capa e crédito vêm sozinhos" />
                     <span className="muted small">
                       Suba o vídeo no YouTube como não listado, cole o link aqui e a
                       aula toca dentro da Movah. Conferimos se ele toca incorporado
                       antes de salvar. Deixe vazio se for enviar o arquivo abaixo.
                     </span>
                   </label>
+                  {ytInfo && (
+                    <div className="admin-yt-preview">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={youTubeThumbnailUrl(ytInfo.id)} alt="" />
+                      <span><strong>{ytInfo.title ?? "Videoaula"}</strong>
+                        {ytInfo.channel && <small>Crédito: {ytInfo.channel}</small>}</span>
+                    </div>
+                  )}
                   <label>Duração da aula (minutos, opcional)
                     <input type="number" min={0} step="0.5" value={itemForm.duration_minutes}
                       onChange={(e) => setItemForm({ ...itemForm, duration_minutes: e.target.value })} />
