@@ -1099,7 +1099,7 @@ function ChallengeItemCard({
 }) {
   const [playing, setPlaying] = useState(false);
   return (
-    <article className={`challenge-item ${item.done ? "done" : ""}`}>
+    <article className={`challenge-item ${item.done ? "done" : ""}${embedded ? " embedded" : ""}`}>
       {!embedded && (
       <div className="row" style={{ alignItems: "flex-start" }}>
         <span className="challenge-item-icon">

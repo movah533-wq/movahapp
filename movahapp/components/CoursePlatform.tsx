@@ -8,7 +8,7 @@
  * é a administração; aqui só assiste quem já tem acesso liberado.
  */
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 
 export interface CourseLesson {
@@ -62,6 +62,35 @@ export function CoursePlatform({
   const nextPending = flat.find(({ lesson }) => !lesson.done) ?? null;
   const playerRef = useRef<HTMLElement>(null);
   const restoredRef = useRef(false);
+  const [hasVideo, setHasVideo] = useState(false);
+
+  // Botão próprio de tela inteira só aparece quando a aula tem vídeo.
+  useEffect(() => {
+    const check = () => setHasVideo(Boolean(
+      playerRef.current?.querySelector("iframe, video, .challenge-video-thumb"),
+    ));
+    check();
+    const timer = window.setTimeout(check, 400);
+    return () => window.clearTimeout(timer);
+  }, [selectedId]);
+
+  // Tela inteira da aula: abre o tocador tomando a tela toda e
+  // tenta deitar o celular; sair volta ao normal sem reiniciar.
+  function openFullscreen() {
+    const el = playerRef.current?.querySelector<HTMLElement>(
+      "iframe, video, .challenge-video-thumb",
+    );
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+      return;
+    }
+    void el.requestFullscreen?.().then(() => {
+      const orientation = window.screen?.orientation as
+        ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      void orientation?.lock?.("landscape").catch(() => undefined);
+    }).catch(() => undefined);
+  }
 
   // Continuar de onde parou: última aula aberta neste aparelho;
   // sem registro, a primeira que ainda não foi concluída.
@@ -162,6 +191,12 @@ export function CoursePlatform({
                     onClick={() => onToggleDone(selected.lesson.id)}>
                     <Icon name="checkCircle" size={18} />
                     {selected.lesson.done ? "Concluída ✓" : "Marcar como concluída"}
+                  </button>
+                )}
+                {hasVideo && (
+                  <button type="button" className="btn secondary small"
+                    onClick={openFullscreen}>
+                    <Icon name="expand" size={17} />Tela inteira
                   </button>
                 )}
                 <button type="button" className="btn secondary small"
