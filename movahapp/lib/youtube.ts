@@ -111,3 +111,15 @@ export async function checkYouTubeVideo(videoId: string): Promise<YouTubeCheck> 
     return { ok: false, message: "Não foi possível conferir o vídeo agora. Confira sua conexão e tente de novo." };
   }
 }
+
+/** Incorporação oficial para videoaula: controles do YouTube visíveis,
+ *  sem relacionados de outros canais ao fim. */
+export function youTubeLessonEmbedUrl(videoId: string): string {
+  const params = new URLSearchParams({
+    rel: "0",
+    playsinline: "1",
+    modestbranding: "1",
+    iv_load_policy: "3",
+  });
+  return `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`;
+}

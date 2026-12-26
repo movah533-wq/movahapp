@@ -3420,7 +3420,7 @@ function AdminPrograms({ me, globalQuery, programs, reload, onNotice, onError }:
                 {` · público: ${audienceLabel(program)}`}
               </div>
             </div>
-            <button className="btn secondary small" disabled={busy} onClick={() => setContentProgram(program)}>Aulas e módulos</button>
+            <button className="btn secondary small" disabled={busy} onClick={() => setContentProgram(program)}>Plataforma de aulas</button>
             <button className="btn secondary small" disabled={busy} onClick={() => startEdit(program)}>Editar</button>
             <AdminMoreActions>
             <button className="btn secondary small" disabled={busy} onClick={() => void duplicateProgram(program)}>Duplicar</button>
@@ -3457,9 +3457,10 @@ function AdminProgramContent({
   const [existingContent, setExistingContent] = useState<LessonContent | null>(null);
   const [lesson, setLesson] = useState({
     module_id: "", title: "", description: "", lesson_type: "video",
-    duration_minutes: "", is_preview: false, body: "", external_video_url: "",
+    duration_minutes: "", is_preview: false, body: "", external_video_url: "", youtube_link: "",
   });
   const [video, setVideo] = useState<File | null>(null);
+  const [cover, setCover] = useState<File | null>(null);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [ingredientRows, setIngredientRows] = useState<IngredientDraft[]>([]);
   const [busy, setBusy] = useState(false);
@@ -3606,6 +3607,7 @@ function AdminProgramContent({
     setExistingContent(null);
     setIngredientRows([]);
     setVideo(null);
+    setCover(null);
     setAttachment(null);
     setLesson({
       module_id: moduleId,
@@ -3616,6 +3618,7 @@ function AdminProgramContent({
       is_preview: false,
       body: "",
       external_video_url: "",
+      youtube_link: "",
     });
   }
 
@@ -3638,6 +3641,7 @@ function AdminProgramContent({
       setEditingLesson(item);
       setExistingContent(content);
       setVideo(null);
+      setCover(null);
       setAttachment(null);
       setLesson({
         module_id: item.module_id,
@@ -3648,6 +3652,8 @@ function AdminProgramContent({
         is_preview: item.is_preview,
         body: content?.body ?? "",
         external_video_url: content?.external_video_url ?? "",
+        youtube_link: content?.youtube_video_id
+          ? `https://www.youtube.com/watch?v=${content.youtube_video_id}` : "",
       });
     } catch (err) {
       onError(errorMessage(err));
@@ -3662,6 +3668,20 @@ function AdminProgramContent({
     if (lesson.lesson_type === "recipe") {
       const ingredientError = validateRecipeIngredients(ingredientRows);
       if (ingredientError) { onError(ingredientError); return; }
+    }
+    // Vídeo por URL do YouTube (pode ser não listado): confere se
+    // toca incorporado antes de salvar, e guarda o canal pro crédito.
+    let youtubeId: string | null = null;
+    let youtubeChannel: string | null = null;
+    if (lesson.youtube_link.trim()) {
+      youtubeId = parseYouTubeVideoId(lesson.youtube_link);
+      if (!youtubeId) {
+        onError("Esse link não parece ser do YouTube. Cole o endereço do vídeo (pode ser não listado).");
+        return;
+      }
+      const check = await checkYouTubeVideo(youtubeId);
+      if (!check.ok) { onError(check.message); return; }
+      youtubeChannel = check.channelName;
     }
     setBusy(true);
     const supabase = getSupabase();
@@ -3681,6 +3701,7 @@ function AdminProgramContent({
       // e a aula editada continua como estava.
       const lessonId = editingLesson?.id ?? crypto.randomUUID();
       let videoPath = existingContent?.video_path ?? null;
+      let coverPath = existingContent?.cover_path ?? null;
       let attachmentPath = existingContent?.attachment_path ?? null;
       const results: OptimizeResult[] = [];
       if (video) {
@@ -3694,6 +3715,13 @@ function AdminProgramContent({
         results.push(result);
         videoPath = `${program.id}/lessons/${lessonId}/${safeFileName(result.file.name)}`;
         const { error: uploadError } = await uploadMediaWithVariants("program-media", videoPath, result.file, { upsert: true });
+        if (uploadError) throw uploadError;
+      }
+      if (cover) {
+        const result = await optimizeMediaForUpload(cover);
+        results.push(result);
+        coverPath = `${program.id}/lessons/${lessonId}/capa-${safeFileName(result.file.name)}`;
+        const { error: uploadError } = await uploadMediaWithVariants("program-media", coverPath, result.file, { upsert: true });
         if (uploadError) throw uploadError;
       }
       if (attachment) {
@@ -3726,6 +3754,9 @@ function AdminProgramContent({
         lesson_id: lessonId,
         body: lesson.body,
         video_path: videoPath,
+        youtube_video_id: youtubeId,
+        youtube_channel: youtubeChannel,
+        cover_path: coverPath,
         external_video_url: lesson.external_video_url.trim() || null,
         attachment_path: attachmentPath,
       });
@@ -3872,7 +3903,7 @@ function AdminProgramContent({
   }
 
   return (
-    <Modal title={`Aulas e módulos: ${program.title}`} onClose={onClose} wide>
+    <Modal title={`Plataforma de aulas: ${program.title}`} onClose={onClose} wide>
       <div className="list">
         <div className="row" style={{ flexWrap: "wrap" }}>
           <AdminUxStatusBadge status={program.status} long />
@@ -3981,7 +4012,15 @@ function AdminProgramContent({
               {editingLesson && existingContent?.video_path ? "Substituir vídeo da aula" : "Vídeo da aula"}
               <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
             </label>
-            <label>Ou link do vídeo (endereço https)<input type="url" value={lesson.external_video_url} onChange={(e) => setLesson({ ...lesson, external_video_url: e.target.value })} placeholder="https://..." /></label>
+            <label>Link do YouTube da aula (pode ser não listado)
+              <input type="url" value={lesson.youtube_link} onChange={(e) => setLesson({ ...lesson, youtube_link: e.target.value })} placeholder="https://www.youtube.com/watch?v=..." />
+              <span className="muted small">Suba o vídeo no YouTube como não listado, cole o link e a aula toca dentro da Movah. Conferimos se toca incorporado antes de salvar.</span>
+            </label>
+            <label>Capa da aula (foto)
+              <input type="file" accept="image/*" onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
+              <span className="muted small">{existingContent?.cover_path && !cover ? "Já tem capa. Escolha outra só se quiser trocar." : "Aparece no cronograma, ao lado do título da aula."}</span>
+            </label>
+            <label>Ou outro link de vídeo (endereço https)<input type="url" value={lesson.external_video_url} onChange={(e) => setLesson({ ...lesson, external_video_url: e.target.value })} placeholder="https://..." /></label>
             <label>
               {editingLesson && existingContent?.attachment_path ? "Substituir material complementar" : "Material complementar"}
               <input type="file" accept="application/pdf,image/*" onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Accordion } from "@/components/Accordion";
+import { CoursePlatform } from "@/components/CoursePlatform";
+import { youTubeLessonEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
 import { ShoppingListLauncher, type ShoppingScope } from "@/components/ShoppingList";
 import {
   formatQuantity,
@@ -428,6 +430,7 @@ function ChallengeDetail({
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
   const [couponCode, setCouponCode] = useState("");
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
   const interestSentRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -609,7 +612,11 @@ function ChallengeDetail({
       return;
     }
     onNotice(item.done ? "Desmarcado." : "Feito! Continue assim.");
-    await load();
+    setDays((current) => current.map((day) => ({
+      ...day,
+      items: (day.items ?? []).map((row) =>
+        row.id === item.id ? { ...row, done: !item.done } : row),
+    })));
     onChanged();
   }
 
@@ -652,8 +659,6 @@ function ChallengeDetail({
       shoppingScopes.push({ id: "all", label: "Desafio inteiro", recipes: allRecipes });
     }
   }
-  const doneCount = allItems.filter((item) => item.done).length;
-  const progress = allItems.length ? Math.round((doneCount / allItems.length) * 100) : 0;
   const spotsLabel = challengeSpotsLabel(challenge);
   const soldOut = spotsLabel === "Vagas acabaram" && !isParticipant;
 
@@ -729,7 +734,7 @@ function ChallengeDetail({
               por isso não há botão de marcar como feito aqui.
               {challenge.price_cents === 0 && !challenge.is_example
                 ? " Se quiser participar de verdade, toque em Participar grátis abaixo."
-                : " Para entrar como participante, adicione sua conta em Admin → Desafios → Dias e conteúdo → participantes."}
+                : " Para entrar como participante, adicione sua conta em Admin → Desafios → Cronograma e aulas → participantes."}
             </div>
           )}
 
@@ -761,17 +766,6 @@ function ChallengeDetail({
             </div>
           ) : isParticipant ? (
             <div className="list">
-              {!startsInFuture && (
-                <div className="challenge-progress" aria-label={`Seu progresso: ${progress}%`}>
-                  <div className="challenge-progress-bar">
-                    <span style={{ width: `${progress}%` }} />
-                  </div>
-                  <strong>{progress}%</strong>
-                  <span className="muted small">
-                    {doneCount} de {allItems.length} itens feitos
-                  </span>
-                </div>
-              )}
               <button className="btn" onClick={() => void openGroup()} disabled={busy}>
                 <Icon name="users" size={19} />Conversar com a turma
               </button>
@@ -927,37 +921,50 @@ function ChallengeDetail({
             ? `Os dias com videoaulas, receitas e tarefas abrem em ${startsOnLabel}. Até lá, sua vaga fica garantida.`
             : "A Movah ainda está montando os dias deste desafio."}</p>
         </Empty>
+      ) : canViewContent && !startsInFuture ? (
+        <CoursePlatform
+          storageKey={`movah-desafio-${challenge.id}-ultima-aula`}
+          sections={[...days].sort((a, b) => a.day_number - b.day_number).map((day) => ({
+            id: day.id,
+            title: `Dia ${day.day_number} — ${day.title}`,
+            description: day.description || undefined,
+            lessons: [...(day.items ?? [])].sort((a, b) => a.position - b.position).map((item) => ({
+              id: item.id,
+              title: item.title,
+              meta: `${ITEM_LABEL[item.item_type]}${item.duration_seconds ? ` · ${Math.ceil(item.duration_seconds / 60)} min` : ""}${item.youtube_channel ? ` · ${item.youtube_channel}` : ""}`,
+              icon: ITEM_ICON[item.item_type],
+              done: Boolean(item.done),
+              thumbUrl: item.video_cover_url ?? item.image_url
+                ?? (item.youtube_video_id ? youTubeThumbnailUrl(item.youtube_video_id) : null),
+            })),
+          }))}
+          selectedId={selectedLessonId}
+          onSelect={setSelectedLessonId}
+          canMarkDone={isParticipant && !(hasPrize && ended)}
+          onToggleDone={(lessonId) => {
+            const item = allItems.find((row) => row.id === lessonId);
+            if (item) void toggleCheckin(item);
+          }}
+          emptyText="As aulas deste desafio ainda estão sendo montadas."
+          renderLesson={(lessonId) => {
+            const item = allItems.find((row) => row.id === lessonId);
+            return item ? (
+              <ChallengeItemCard item={item} embedded canCheckin={false} onToggle={() => undefined} />
+            ) : null;
+          }}
+        />
       ) : (
-        days.map((day) => (
+        [...days].sort((a, b) => a.day_number - b.day_number).map((day) => (
           <section className="card panel" key={day.id}>
-            <h2 style={{ marginTop: 0 }}>
-              Dia {day.day_number} — {day.title}
-            </h2>
+            <h2 style={{ marginTop: 0 }}>Dia {day.day_number} — {day.title}</h2>
             {day.description && <p className="muted">{day.description}</p>}
-            {!canViewContent ? (
-              <p className="muted small">
-                <Icon name="lock" size={16} /> {startsInFuture && startsOnLabel
-                  ? `Videoaulas, receitas e tarefas deste dia abrem em ${startsOnLabel}, para quem estiver no desafio.`
-                  : "Videoaulas, receitas e tarefas deste dia abrem para quem está no desafio."}
-              </p>
-            ) : (day.items ?? []).length === 0 ? (
-              <p className="muted small">
-                {startsInFuture && startsOnLabel
-                  ? `Este dia abre em ${startsOnLabel}, no início do desafio.`
-                  : "Nada neste dia ainda."}
-              </p>
-            ) : (
-              <div className="list">
-                {(day.items ?? []).map((item) => (
-                  <ChallengeItemCard
-                    key={item.id}
-                    item={item}
-                    canCheckin={isParticipant && !startsInFuture && !(hasPrize && ended)}
-                    onToggle={() => void toggleCheckin(item)}
-                  />
-                ))}
-              </div>
-            )}
+            <p className="muted small">
+              <Icon name="lock" size={16} /> {startsInFuture && startsOnLabel
+                ? `As aulas deste dia abrem em ${startsOnLabel}, para quem estiver no desafio.`
+                : challenge.price_cents > 0 && !challenge.is_example
+                  ? "As aulas abrem depois que o pagamento for confirmado pela Movah."
+                  : "As aulas abrem assim que você entrar no desafio."}
+            </p>
           </section>
         ))
       )}
@@ -1081,15 +1088,19 @@ function ChallengePrizeBlock({
 function ChallengeItemCard({
   item,
   canCheckin = true,
+  embedded = false,
   onToggle,
 }: {
   item: ChallengeItem;
   canCheckin?: boolean;
+  /** Dentro da plataforma de aulas: título e botão ficam na plataforma. */
+  embedded?: boolean;
   onToggle: () => void;
 }) {
   const [playing, setPlaying] = useState(false);
   return (
     <article className={`challenge-item ${item.done ? "done" : ""}`}>
+      {!embedded && (
       <div className="row" style={{ alignItems: "flex-start" }}>
         <span className="challenge-item-icon">
           <Icon name={ITEM_ICON[item.item_type]} size={20} />
@@ -1110,6 +1121,22 @@ function ChallengeItemCard({
           </button>
         )}
       </div>
+      )}
+      {item.youtube_video_id && (
+        <>
+          <iframe
+            className="challenge-video"
+            src={youTubeLessonEmbedUrl(item.youtube_video_id)}
+            title={item.title}
+            allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+            allowFullScreen
+            loading="lazy"
+          />
+          {item.youtube_channel && (
+            <span className="muted small">Vídeo do canal {item.youtube_channel}, no YouTube.</span>
+          )}
+        </>
+      )}
       {item.item_type === "video" && item.video_url && (
         playing ? (
           <video

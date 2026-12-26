@@ -227,6 +227,8 @@ export interface ProgramLesson {
   is_preview: boolean;
   position: number;
   completed?: boolean;
+  cover_url?: string | null;
+  youtube_video_id?: string | null;
 }
 
 export interface LessonContent {
@@ -234,8 +236,12 @@ export interface LessonContent {
   body: string;
   video_path: string | null;
   external_video_url: string | null;
+  youtube_video_id?: string | null;
+  youtube_channel?: string | null;
+  cover_path?: string | null;
   attachment_path: string | null;
   video_url?: string | null;
+  cover_url?: string | null;
   attachment_url?: string | null;
 }
 
@@ -586,6 +592,9 @@ export interface ChallengeItem {
   preparation: string;
   video_path: string | null;
   video_cover_path: string | null;
+  youtube_video_id?: string | null;
+  youtube_channel?: string | null;
+  duration_seconds?: number | null;
   image_path: string | null;
   position: number;
   video_url?: string | null;

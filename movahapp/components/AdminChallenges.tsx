@@ -18,6 +18,7 @@ import { Empty, Loading, Modal } from "@/components/ui";
 import { logAdminAction } from "@/lib/admin";
 import { friendlyErrorMessage } from "@/lib/auth";
 import { loadChallengeContent, loadChallenges } from "@/lib/challenges";
+import { checkYouTubeVideo, parseYouTubeVideoId } from "@/lib/youtube";
 import { optimizeMediaForUpload, withOptimizationNotice, type OptimizeResult } from "@/lib/mediaCompression";
 import { formatMoney, getSupabase, safeFileName, slugify } from "@/lib/supabase";
 import type { Challenge, ChallengeDay, ChallengeItem, ChallengeItemType, Profile } from "@/lib/types";
@@ -298,8 +299,8 @@ export default function AdminChallenges({
         editing
           ? `Desafio "${payload.title}" salvo (${STATUS_LABEL[status].toLowerCase()}).`
           : status === "published"
-            ? `Desafio "${payload.title}" publicado. Agora monte os dias com videoaulas, receitas e tarefas em "Dias e conteúdo".`
-            : `Desafio "${payload.title}" criado como rascunho. Monte os dias em "Dias e conteúdo" e publique quando estiver pronto.`,
+            ? `Desafio "${payload.title}" publicado. Agora monte os dias com videoaulas, receitas e tarefas em "Cronograma e aulas".`
+            : `Desafio "${payload.title}" criado como rascunho. Monte os dias em "Cronograma e aulas" e publique quando estiver pronto.`,
         results,
       ));
       startEdit(undefined);
@@ -486,7 +487,7 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
       if (copyFailures.length) {
         onError(
           `Cópia criada como rascunho: "${title}", mas não foi possível copiar ${copyFailures.join(", ")}. ` +
-          "Abra a cópia em Dias e conteúdo e envie essa mídia de novo antes de publicar.",
+          "Abra a cópia em Cronograma e aulas e envie essa mídia de novo antes de publicar.",
         );
       } else {
         onNotice(`Cópia criada como rascunho: "${title}". Edite o que quiser e publique quando estiver pronta.`);
@@ -773,7 +774,7 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                 <li>{form.prize_enabled
                   ? `Premiação: "${form.prize_title.trim() || "sem nome ainda"}" para os ${Math.max(1, prizeWinnersCount || 1)} primeiros do ranking de participação, sem sorteio.${form.prize_rules.trim() ? " Regras escritas e visíveis antes de entrar." : " Ainda faltam as regras (obrigatórias para publicar)."}`
                   : "Sem premiação neste desafio."}</li>
-                <li>Depois de salvar, monte os dias com videoaulas, receitas e tarefas no botão “Dias e conteúdo”.</li>
+                <li>Depois de salvar, monte os dias com videoaulas, receitas e tarefas no botão “Cronograma e aulas”.</li>
               </ul>
             </>
           )}
@@ -850,7 +851,7 @@ A cópia nasce como rascunho, com os mesmos dias e conteúdo, sem participantes.
                 </div>
               </div>
               <button className="btn secondary small" onClick={() => setContentChallenge(challenge)}>
-                Dias e conteúdo
+                Cronograma e aulas
               </button>
               <button className="btn secondary small" onClick={() => {
                 startEdit(challenge);
@@ -910,6 +911,7 @@ function AdminChallengeContent({
   const [editingItem, setEditingItem] = useState<ChallengeItem | null>(null);
   const [itemForm, setItemForm] = useState({
     item_type: "video" as ChallengeItemType, title: "", body: "", ingredients: "", preparation: "",
+    youtube_link: "", duration_minutes: "",
   });
   const [ingredientRows, setIngredientRows] = useState<IngredientDraft[]>([]);
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -1116,7 +1118,10 @@ function AdminChallengeContent({
     setItemForm(item ? {
       item_type: item.item_type, title: item.title, body: item.body,
       ingredients: item.ingredients, preparation: item.preparation,
-    } : { item_type: "video", title: "", body: "", ingredients: "", preparation: "" });
+      youtube_link: item.youtube_video_id
+        ? `https://www.youtube.com/watch?v=${item.youtube_video_id}` : "",
+      duration_minutes: item.duration_seconds ? String(item.duration_seconds / 60) : "",
+    } : { item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "" });
     setIngredientRows((item?.recipe_ingredients ?? []).map((row) => ({
       name: row.name, quantity: row.quantity, unit: row.unit, section: row.section,
     })));
@@ -1147,6 +1152,20 @@ function AdminChallengeContent({
         return;
       }
     }
+    // Vídeo por URL do YouTube (pode ser não listado): confere se
+    // toca incorporado antes de salvar, e guarda o canal pro crédito.
+    let youtubeId: string | null = null;
+    let youtubeChannel: string | null = null;
+    if (itemForm.youtube_link.trim()) {
+      youtubeId = parseYouTubeVideoId(itemForm.youtube_link);
+      if (!youtubeId) {
+        onError("Esse link não parece ser do YouTube. Cole o endereço do vídeo (pode ser não listado).");
+        return;
+      }
+      const check = await checkYouTubeVideo(youtubeId);
+      if (!check.ok) { onError(check.message); return; }
+      youtubeChannel = check.channelName;
+    }
     setBusy(true);
     const supabase = getSupabase();
     try {
@@ -1158,6 +1177,10 @@ function AdminChallengeContent({
         body: itemForm.body,
         ingredients: itemForm.item_type === "recipe" ? itemForm.ingredients : "",
         preparation: itemForm.item_type === "recipe" ? itemForm.preparation : "",
+        youtube_video_id: youtubeId,
+        youtube_channel: youtubeChannel,
+        duration_seconds: itemForm.duration_minutes
+          ? Math.round(Number(itemForm.duration_minutes) * 60) : null,
         position: editingItem ? editingItem.position : (day?.items?.length ?? 0),
         updated_at: new Date().toISOString(),
       };
@@ -1196,7 +1219,7 @@ function AdminChallengeContent({
       ));
       setEditingItem(null);
       setIngredientRows([]);
-      setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "" });
+      setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "" });
       setVideoFile(null);
       setVideoCover(null);
       setImageFile(null);
@@ -1242,7 +1265,7 @@ function AdminChallengeContent({
   }
 
   return (
-    <Modal title={`Dias e conteúdo — ${challenge.title}`} onClose={onClose} wide>
+    <Modal title={`Cronograma e aulas — ${challenge.title}`} onClose={onClose} wide>
       <div className="list">
         <p className="muted small" style={{ margin: 0 }}>
           Monte como uma plataforma de aulas: cada dia é um capítulo, e dentro dele vão as
@@ -1344,7 +1367,7 @@ function AdminChallengeContent({
                     <strong>{itemIndex + 1}. {item.title}</strong>{" "}
                     <span className="badge admin-ux-badge-type">{ITEM_LABEL[item.item_type]}</span>
                     <div className="muted small">
-                      {item.video_path ? "Com vídeo" : item.item_type === "video" ? "Sem vídeo ainda" : ""}
+                      {item.youtube_video_id ? `YouTube${item.youtube_channel ? ` · ${item.youtube_channel}` : ""}` : item.video_path ? "Com vídeo" : item.item_type === "video" ? "Sem vídeo ainda" : ""}
                       {item.image_path ? `${item.video_path ? " · " : ""}com foto` : ""}
                     </div>
                   </div>
@@ -1409,7 +1432,21 @@ function AdminChallengeContent({
               )}
               {itemForm.item_type === "video" && (
                 <>
-                  <label>Vídeo da aula
+                  <label>Link do YouTube da aula (pode ser não listado)
+                    <input type="url" value={itemForm.youtube_link}
+                      onChange={(e) => setItemForm({ ...itemForm, youtube_link: e.target.value })}
+                      placeholder="https://www.youtube.com/watch?v=..." />
+                    <span className="muted small">
+                      Suba o vídeo no YouTube como não listado, cole o link aqui e a
+                      aula toca dentro da Movah. Conferimos se ele toca incorporado
+                      antes de salvar. Deixe vazio se for enviar o arquivo abaixo.
+                    </span>
+                  </label>
+                  <label>Duração da aula (minutos, opcional)
+                    <input type="number" min={0} step="0.5" value={itemForm.duration_minutes}
+                      onChange={(e) => setItemForm({ ...itemForm, duration_minutes: e.target.value })} />
+                  </label>
+                  <label>Ou envie o arquivo do vídeo
                     <input type="file" accept="video/*"
                       onChange={(e) => { setVideoFile(e.target.files?.[0] ?? null); setVideoCover(null); }} />
                     <span className="muted small">

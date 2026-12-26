@@ -41,7 +41,8 @@ import VideoCoverPicker from "@/components/VideoCoverPicker";
 import MediaEditor, { probeVideoDuration } from "@/components/MediaEditor";
 import PreviewVideo from "@/components/PreviewVideo";
 import { validateMediaFiles } from "@/lib/mediaValidation";
-import { checkYouTubeVideo, parseYouTubeVideoId, youTubeThumbnailUrl } from "@/lib/youtube";
+import { checkYouTubeVideo, parseYouTubeVideoId, youTubeLessonEmbedUrl, youTubeThumbnailUrl } from "@/lib/youtube";
+import { CoursePlatform } from "@/components/CoursePlatform";
 import { openOverlay } from "@/lib/overlay";
 import { captureVideoFrame, optimizeMediaForUpload, withOptimizationNotice, type OptimizeProgress, type OptimizeResult } from "@/lib/mediaCompression";
 import { ActionMenu, Icon, IconButton, type IconName } from "@/components/icons";
@@ -73,7 +74,7 @@ import {
   searchProfiles,
   type Page,
 } from "@/lib/data";
-import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, timeAgo } from "@/lib/supabase";
+import { formatDate, formatMoney, getSupabase, safeFileName, signedUrl, signedUrls, timeAgo } from "@/lib/supabase";
 import {
   PAYMENT_BUYER_COLUMNS,
   cancelMyManualPixRequest,
@@ -5336,6 +5337,8 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const [pendingPayment, setPendingPayment] = useState<Payment | null>(null);
   const [couponCode, setCouponCode] = useState("");
   const [recipeIngredients, setRecipeIngredients] = useState<Record<string, RecipeIngredient[]>>({});
+  const [lessonPositions, setLessonPositions] = useState<Record<string, number>>({});
+  const [platformLessonId, setPlatformLessonId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!program.enrolled && !program.is_example) {
@@ -5355,16 +5358,47 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
         moduleIds.length
           ? supabase.from("program_lessons").select("*").in("module_id", moduleIds).order("position")
           : Promise.resolve({ data: [], error: null }),
-        supabase.from("lesson_progress").select("lesson_id,completed_at").eq("user_id", me.id),
+        supabase.from("lesson_progress").select("lesson_id,completed_at,last_position_seconds").eq("user_id", me.id),
       ]);
       if (lessonError) throw lessonError;
       const completed = new Set((progressRows ?? []).filter((p: { completed_at: string | null }) => p.completed_at).map((p: { lesson_id: string }) => p.lesson_id));
+      setLessonPositions(Object.fromEntries(
+        ((progressRows ?? []) as Array<{ lesson_id: string; last_position_seconds: number }>)
+          .map((row) => [row.lesson_id, row.last_position_seconds ?? 0]),
+      ));
       const lessonList = (lessonRows ?? []) as ProgramLesson[];
+      // Capas e YouTube das aulas pra vitrine da plataforma. O banco
+      // só entrega conteúdo de quem tem acesso (ou prévia gratuita).
+      const { data: contentMeta } = lessonList.length
+        ? await supabase.from("program_lesson_contents")
+            .select("lesson_id,youtube_video_id,cover_path")
+            .in("lesson_id", lessonList.map((lesson) => lesson.id))
+        : { data: [] };
+      const metaRows = (contentMeta ?? []) as Array<{
+        lesson_id: string; youtube_video_id: string | null; cover_path: string | null;
+      }>;
+      const coverUrls = await signedUrls(
+        "program-media",
+        metaRows.map((row) => row.cover_path).filter((path) => path && !path.startsWith("examples/")),
+      );
+      const metaByLesson = new Map(metaRows.map((row) => [row.lesson_id, row]));
       setModules(((moduleRows ?? []) as ProgramModule[]).map((module) => ({
         ...module,
         lessons: lessonList
           .filter((lesson) => lesson.module_id === module.id)
-          .map((lesson) => ({ ...lesson, completed: completed.has(lesson.id) })),
+          .map((lesson) => {
+            const meta = metaByLesson.get(lesson.id);
+            return {
+              ...lesson,
+              completed: completed.has(lesson.id),
+              youtube_video_id: meta?.youtube_video_id ?? null,
+              cover_url: meta?.cover_path
+                ? (meta.cover_path.startsWith("examples/")
+                    ? `/${meta.cover_path}`
+                    : coverUrls.get(meta.cover_path) ?? null)
+                : null,
+            };
+          }),
       })));
       const recipeLessonIds = lessonList
         .filter((lesson) => lesson.lesson_type === "recipe")
@@ -5535,11 +5569,12 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
         return;
       }
       const row = data as LessonContent;
-      const [videoUrl, attachmentUrl] = await Promise.all([
+      const [videoUrl, attachmentUrl, coverUrl] = await Promise.all([
         signedUrl("program-media", row.video_path),
         signedUrl("program-media", row.attachment_path),
+        signedUrl("program-media", row.cover_path ?? null),
       ]);
-      setContent({ ...row, video_url: videoUrl, attachment_url: attachmentUrl });
+      setContent({ ...row, video_url: videoUrl, attachment_url: attachmentUrl, cover_url: coverUrl });
     } catch (err) {
       onError(errorMessage(err));
     } finally {
@@ -5556,7 +5591,26 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     });
     if (error) { onError(errorMessage(error)); return; }
     onNotice(completed ? "Aula marcada como concluída." : "Aula marcada como não concluída.");
-    await load();
+    setModules((current) => current.map((module) => ({
+      ...module,
+      lessons: (module.lessons ?? []).map((row) =>
+        row.id === lesson.id ? { ...row, completed } : row),
+    })));
+    setSelectedLesson((current) =>
+      current?.id === lesson.id ? { ...current, completed } : current);
+  }
+
+  // Continuar de onde parou no vídeo enviado: guarda a posição.
+  async function saveLessonPosition(lessonId: string, seconds: number) {
+    const rounded = Math.floor(seconds);
+    if (rounded < 5) return;
+    setLessonPositions((current) => ({ ...current, [lessonId]: rounded }));
+    await getSupabase().from("lesson_progress").upsert({
+      user_id: me.id,
+      lesson_id: lessonId,
+      last_position_seconds: rounded,
+      updated_at: new Date().toISOString(),
+    });
   }
 
   const hasAccess = enrolled || me.role === "admin";
@@ -5581,6 +5635,68 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       shoppingScopes.push({ id: "all", label: "Programa inteiro", recipes: allRecipes });
     }
   }
+  function lessonBody(lesson: ProgramLesson) {
+    if (!content) return <p className="muted">Conteúdo indisponível.</p>;
+    const startAt = lessonPositions[lesson.id] ?? 0;
+    return (
+      <>
+        {lesson.description && <p className="muted" style={{ margin: 0 }}>{lesson.description}</p>}
+        {content.youtube_video_id ? (
+          <>
+            <iframe
+              src={youTubeLessonEmbedUrl(content.youtube_video_id)}
+              title={lesson.title}
+              allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+              allowFullScreen
+              loading="lazy"
+            />
+            {content.youtube_channel && (
+              <span className="muted small">Vídeo do canal {content.youtube_channel}, no YouTube.</span>
+            )}
+          </>
+        ) : content.video_url ? (
+          <video
+            key={lesson.id}
+            src={content.video_url}
+            poster={content.cover_url ?? undefined}
+            controls
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={(event) => {
+              primeVideoFrame(event.currentTarget);
+              if (startAt > 5 && event.currentTarget.duration > startAt + 5) {
+                event.currentTarget.currentTime = startAt;
+              }
+            }}
+            onPause={(event) => void saveLessonPosition(lesson.id, event.currentTarget.currentTime)}
+            onEnded={() => void saveLessonPosition(lesson.id, 0)}
+          />
+        ) : content.external_video_url ? (
+          <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer"><Icon name="play" size={18} />Abrir vídeo da aula</a></p>
+        ) : null}
+        {lesson.lesson_type === "recipe" && (recipeIngredients[lesson.id]?.length ?? 0) > 0 && (
+          <div>
+            <strong>Ingredientes</strong>
+            <ul className="caption" style={{ margin: ".35rem 0 0", paddingLeft: "1.2rem" }}>
+              {recipeIngredients[lesson.id].map((ingredient) => (
+                <li key={ingredient.id}>
+                  {ingredient.name}
+                  {formatQuantity(ingredient.quantity, ingredient.unit)
+                    ? ` — ${formatQuantity(ingredient.quantity, ingredient.unit)}`
+                    : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {content.body && <div className="caption">{content.body}</div>}
+        {content.attachment_url && (
+          <p><a className="btn secondary" href={content.attachment_url} target="_blank" rel="noreferrer"><Icon name="download" size={18} />Baixar material da aula</a></p>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="list">
       <button className="btn secondary" onClick={onBack} style={{ justifySelf: "start" }}><Icon name="back" size={19} />Voltar aos programas</button>
@@ -5729,76 +5845,83 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       )}
 
       {loading ? <Loading inline /> : modules.length === 0 ? (
-        <Empty title="Conteúdo em preparação"><p>A administração ainda não cadastrou módulos neste programa.</p></Empty>
-      ) : modules.map((module) => (
+        <Empty title="Conteúdo em preparação"><p>A Movah ainda não cadastrou módulos neste programa.</p></Empty>
+      ) : hasAccess ? (
+        <CoursePlatform
+          storageKey={`movah-programa-${program.id}-ultima-aula`}
+          sections={modules.map((module, moduleIndex) => ({
+            id: module.id,
+            title: `Módulo ${moduleIndex + 1} — ${module.title}`,
+            description: module.description || undefined,
+            lessons: (module.lessons ?? []).map((lesson) => ({
+              id: lesson.id,
+              title: lesson.title,
+              meta: `${lessonTypeLabel(lesson.lesson_type)}${lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}${lesson.is_preview ? " · prévia gratuita" : ""}`,
+              icon: lesson.lesson_type === "recipe" ? "flame" as const
+                : lesson.lesson_type === "text" ? "file" as const
+                : lesson.lesson_type === "workout" ? "dumbbell" as const : "video" as const,
+              done: Boolean(lesson.completed),
+              thumbUrl: lesson.cover_url
+                ?? (lesson.youtube_video_id ? youTubeThumbnailUrl(lesson.youtube_video_id) : null),
+            })),
+          }))}
+          selectedId={platformLessonId}
+          onSelect={(lessonId) => {
+            setPlatformLessonId(lessonId);
+            const lesson = modules.flatMap((module) => module.lessons ?? [])
+              .find((row) => row.id === lessonId);
+            if (lesson && selectedLesson?.id !== lessonId) void openLesson(lesson);
+          }}
+          canMarkDone
+          onToggleDone={(lessonId) => {
+            const lesson = modules.flatMap((module) => module.lessons ?? [])
+              .find((row) => row.id === lessonId);
+            if (lesson) void toggleProgress(lesson);
+          }}
+          emptyText="As aulas deste programa ainda estão sendo montadas."
+          renderLesson={(lessonId) => (
+            selectedLesson?.id !== lessonId || busy
+              ? <Loading inline text="Carregando aula..." />
+              : lessonBody(selectedLesson)
+          )}
+        />
+      ) : modules.map((module, moduleIndex) => (
         <section className="card panel" key={module.id}>
-          <h2>{module.title}</h2>
+          <h2>Módulo {moduleIndex + 1} — {module.title}</h2>
           {module.description && <p className="muted">{module.description}</p>}
           <div className="list">
-            {(module.lessons ?? []).map((lesson) => {
-              const canOpen = hasAccess || lesson.is_preview;
-              return (
-                <div className="list-item" key={lesson.id}>
-                  <div className="grow">
-                    <strong>{lesson.title}</strong>
-                    <div className="muted small">
-                      {lessonTypeLabel(lesson.lesson_type)}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
-                      {lesson.is_preview ? " · prévia gratuita" : ""}
-                    </div>
-                    {lesson.description && <div className="muted small">{lesson.description}</div>}
+            {(module.lessons ?? []).map((lesson) => (
+              <div className="list-item" key={lesson.id}>
+                <div className="grow">
+                  <strong>{lesson.title}</strong>
+                  <div className="muted small">
+                    {lessonTypeLabel(lesson.lesson_type)}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
+                    {lesson.is_preview ? " · prévia gratuita" : ""}
                   </div>
-                  {canOpen ? (
-                    <>
-                      <span className="lesson-actions">
-                        <IconButton icon="play" label={`Abrir aula ${lesson.title}`} onClick={() => void openLesson(lesson)} disabled={busy} />
-                        <IconButton
-                          icon="checkCircle"
-                          label={lesson.completed ? "Desmarcar aula como concluída" : "Marcar aula como concluída"}
-                          active={Boolean(lesson.completed)}
-                          filled={Boolean(lesson.completed)}
-                          onClick={() => void toggleProgress(lesson)}
-                        />
-                      </span>
-                    </>
-                  ) : (
-                    <span className="badge"><Icon name="lock" size={14} />Pago via Pix</span>
-                  )}
+                  {lesson.description && <div className="muted small">{lesson.description}</div>}
                 </div>
-              );
-            })}
+                {lesson.is_preview ? (
+                  <span className="lesson-actions">
+                    <IconButton icon="play" label={`Assistir prévia ${lesson.title}`} onClick={() => void openLesson(lesson)} disabled={busy} />
+                  </span>
+                ) : (
+                  <span className="badge"><Icon name="lock" size={14} />
+                    {program.price_cents > 0 && !program.is_example
+                      ? "Abre após o pagamento confirmado"
+                      : "Abre ao se matricular"}
+                  </span>
+                )}
+              </div>
+            ))}
             {(module.lessons ?? []).length === 0 && <p className="muted">Nenhuma aula neste módulo ainda.</p>}
           </div>
         </section>
       ))}
 
-      {selectedLesson && (
+      {!hasAccess && selectedLesson && (
         <Modal title={selectedLesson.title} onClose={() => { setSelectedLesson(null); setContent(null); }} wide>
           {busy && <Loading inline text="Carregando aula..." />}
-          {content?.video_url && <video src={content.video_url} controls playsInline preload="metadata" onLoadedMetadata={(event) => primeVideoFrame(event.currentTarget)} style={{ width: "100%", borderRadius: 16, background: "#000" }} />}
-          {!content?.video_url && content?.external_video_url && (
-            <p><a className="btn" href={content.external_video_url} target="_blank" rel="noreferrer"><Icon name="play" size={18} />Abrir vídeo da aula</a></p>
-          )}
-          {selectedLesson.lesson_type === "recipe" && (recipeIngredients[selectedLesson.id]?.length ?? 0) > 0 && (
-            <div style={{ marginTop: "1rem" }}>
-              <strong>Ingredientes</strong>
-              <ul className="caption" style={{ margin: ".35rem 0 0", paddingLeft: "1.2rem" }}>
-                {recipeIngredients[selectedLesson.id].map((ingredient) => (
-                  <li key={ingredient.id}>
-                    {ingredient.name}
-                    {formatQuantity(ingredient.quantity, ingredient.unit)
-                      ? ` — ${formatQuantity(ingredient.quantity, ingredient.unit)}`
-                      : ""}
-                  </li>
-                ))}
-              </ul>
-              <p className="muted small">Monte a lista de mercado no botão acima dos módulos.</p>
-            </div>
-          )}
-          {content?.body && <div className="caption" style={{ marginTop: "1rem" }}>{content.body}</div>}
-          {content?.attachment_url && (
-            <p><a className="btn secondary" href={content.attachment_url} target="_blank" rel="noreferrer"><Icon name="download" size={18} />Baixar material da aula</a></p>
-          )}
-          {!busy && !content && <p className="muted">Conteúdo indisponível.</p>}
+          {!busy && lessonBody(selectedLesson)}
         </Modal>
       )}
     </div>
