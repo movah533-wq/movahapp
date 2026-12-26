@@ -5339,6 +5339,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const [recipeIngredients, setRecipeIngredients] = useState<Record<string, RecipeIngredient[]>>({});
   const [lessonPositions, setLessonPositions] = useState<Record<string, number>>({});
   const [platformLessonId, setPlatformLessonId] = useState<string | null>(null);
+  const [previewLesson, setPreviewLesson] = useState<ProgramLesson | null>(null);
 
   useEffect(() => {
     if (!program.enrolled && !program.is_example) {
@@ -5350,6 +5351,40 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
   const load = useCallback(async () => {
     try {
       const supabase = getSupabase();
+      // Sem acesso, só a videoaula de chamada liberada: o banco
+      // não entrega módulos nem títulos das outras aulas até
+      // participar (grátis entra na hora; pago, após a confirmação).
+      if (!enrolled && me.role !== "admin") {
+        const { data: previewRow, error: previewError } = await supabase
+          .from("program_lessons")
+          .select("*, program_modules!inner(program_id)")
+          .eq("program_modules.program_id", program.id)
+          .eq("is_preview", true)
+          .maybeSingle();
+        if (previewError) throw previewError;
+        setModules([]);
+        if (!previewRow) { setPreviewLesson(null); return; }
+        const lesson = previewRow as ProgramLesson;
+        const { data: meta } = await supabase.from("program_lesson_contents")
+          .select("lesson_id,youtube_video_id,cover_path")
+          .eq("lesson_id", lesson.id).maybeSingle();
+        const metaRow = meta as { youtube_video_id: string | null; cover_path: string | null } | null;
+        const coverUrls = await signedUrls(
+          "program-media",
+          [metaRow?.cover_path].filter((path) => path && !path.startsWith("examples/")),
+        );
+        setPreviewLesson({
+          ...lesson,
+          youtube_video_id: metaRow?.youtube_video_id ?? null,
+          cover_url: metaRow?.cover_path
+            ? (metaRow.cover_path.startsWith("examples/")
+                ? `/${metaRow.cover_path}`
+                : coverUrls.get(metaRow.cover_path) ?? null)
+            : null,
+        });
+        return;
+      }
+      setPreviewLesson(null);
       const { data: moduleRows, error: moduleError } = await supabase
         .from("program_modules").select("*").eq("program_id", program.id).order("position");
       if (moduleError) throw moduleError;
@@ -5416,7 +5451,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     } finally {
       setLoading(false);
     }
-  }, [me.id, onError, program.id]);
+  }, [me.id, me.role, enrolled, onError, program.id]);
 
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -5844,7 +5879,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
         />
       )}
 
-      {loading ? <Loading inline /> : modules.length === 0 ? (
+      {loading ? <Loading inline /> : hasAccess && modules.length === 0 ? (
         <Empty title="Conteúdo em preparação"><p>A Movah ainda não cadastrou módulos neste programa.</p></Empty>
       ) : hasAccess ? (
         <CoursePlatform
@@ -5856,7 +5891,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             lessons: (module.lessons ?? []).map((lesson) => ({
               id: lesson.id,
               title: lesson.title,
-              meta: `${lessonTypeLabel(lesson.lesson_type)}${lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}${lesson.is_preview ? " · prévia gratuita" : ""}`,
+              meta: `${lessonTypeLabel(lesson.lesson_type)}${lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}${lesson.is_preview ? " · aula liberada grátis" : ""}`,
               icon: lesson.lesson_type === "recipe" ? "flame" as const
                 : lesson.lesson_type === "text" ? "file" as const
                 : lesson.lesson_type === "workout" ? "dumbbell" as const : "video" as const,
@@ -5885,38 +5920,44 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
               : lessonBody(selectedLesson)
           )}
         />
-      ) : modules.map((module, moduleIndex) => (
-        <section className="card panel" key={module.id}>
-          <h2>Módulo {moduleIndex + 1} — {module.title}</h2>
-          {module.description && <p className="muted">{module.description}</p>}
-          <div className="list">
-            {(module.lessons ?? []).map((lesson) => (
-              <div className="list-item" key={lesson.id}>
-                <div className="grow">
-                  <strong>{lesson.title}</strong>
-                  <div className="muted small">
-                    {lessonTypeLabel(lesson.lesson_type)}{lesson.duration_seconds ? ` · ${Math.ceil(lesson.duration_seconds / 60)} min` : ""}
-                    {lesson.is_preview ? " · prévia gratuita" : ""}
-                  </div>
-                  {lesson.description && <div className="muted small">{lesson.description}</div>}
-                </div>
-                {lesson.is_preview ? (
-                  <span className="lesson-actions">
-                    <IconButton icon="play" label={`Assistir prévia ${lesson.title}`} onClick={() => void openLesson(lesson)} disabled={busy} />
-                  </span>
-                ) : (
-                  <span className="badge"><Icon name="lock" size={14} />
-                    {program.price_cents > 0 && !program.is_example
-                      ? "Abre após o pagamento confirmado"
-                      : "Abre ao se matricular"}
-                  </span>
-                )}
-              </div>
-            ))}
-            {(module.lessons ?? []).length === 0 && <p className="muted">Nenhuma aula neste módulo ainda.</p>}
+      ) : previewLesson ? (
+        <section className="card panel" aria-label="Aula liberada grátis">
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0 }}>Assista grátis: como vai ser</h2>
+            <span className="badge green">Aula liberada</span>
           </div>
+          <p className="muted small">
+            Esta é a videoaula de chamada do programa. O cronograma completo abre
+            {program.price_cents > 0 && !program.is_example
+              ? " depois que o pagamento for confirmado pela Movah."
+              : " assim que você se matricular."}
+          </p>
+          <div className="list-item">
+            <div className="grow">
+              <strong>{previewLesson.title}</strong>
+              <div className="muted small">
+                {lessonTypeLabel(previewLesson.lesson_type)}
+                {previewLesson.duration_seconds ? ` · ${Math.ceil(previewLesson.duration_seconds / 60)} min` : ""}
+              </div>
+              {previewLesson.description && <div className="muted small">{previewLesson.description}</div>}
+            </div>
+            <button className="btn small" onClick={() => void openLesson(previewLesson)} disabled={busy}>
+              <Icon name="play" size={18} />Assistir agora
+            </button>
+          </div>
+          <p className="muted small" style={{ marginBottom: 0 }}>
+            <Icon name="lock" size={16} /> As outras aulas ficam fechadas até você entrar.
+          </p>
         </section>
-      ))}
+      ) : (
+        <section className="card panel">
+          <p className="muted small" style={{ margin: 0 }}>
+            <Icon name="lock" size={16} /> {program.price_cents > 0 && !program.is_example
+              ? "O cronograma completo, com todas as aulas, abre depois que o pagamento for confirmado pela Movah."
+              : "O cronograma completo, com todas as aulas, abre assim que você se matricular."}
+          </p>
+        </section>
+      )}
 
       {!hasAccess && selectedLesson && (
         <Modal title={selectedLesson.title} onClose={() => { setSelectedLesson(null); setContent(null); }} wide>

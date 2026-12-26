@@ -595,6 +595,8 @@ export interface ChallengeItem {
   youtube_video_id?: string | null;
   youtube_channel?: string | null;
   duration_seconds?: number | null;
+  /** Videoaula de chamada liberada antes de entrar (uma por desafio). */
+  is_preview?: boolean;
   image_path: string | null;
   position: number;
   video_url?: string | null;

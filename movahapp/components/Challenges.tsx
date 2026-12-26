@@ -20,7 +20,7 @@ import {
   challengeHasPrize,
   challengeSpotsLabel,
   loadChallengeContent,
-  loadChallengeDays,
+  loadChallengePreview,
   loadChallengeRanking,
   loadChallengeWinners,
   loadChallenges,
@@ -421,6 +421,7 @@ function ChallengeDetail({
       })
     : null;
   const [days, setDays] = useState<ChallengeDay[]>([]);
+  const [previewItem, setPreviewItem] = useState<ChallengeItem | null>(null);
   const [ranking, setRanking] = useState<ChallengeRankingRow[]>([]);
   const [winners, setWinners] = useState<ChallengeRankingRow[]>([]);
   const hasPrize = challengeHasPrize(challenge);
@@ -442,7 +443,7 @@ function ChallengeDetail({
             .then((result) => result.winners)
             .catch(() => [] as ChallengeRankingRow[])
         : Promise.resolve([] as ChallengeRankingRow[]);
-      if (canViewContent) {
+      if (canViewContent && !startsInFuture) {
         const [content, rankingRows, winnerRows] = await Promise.all([
           loadChallengeContent(challenge.id, me.id),
           loadChallengeRanking(challenge.id).catch(() => [] as ChallengeRankingRow[]),
@@ -451,12 +452,18 @@ function ChallengeDetail({
         setDays(content);
         setRanking(rankingRows);
         setWinners(winnerRows);
+        setPreviewItem(null);
       } else {
-        const [dayRows, winnerRows] = await Promise.all([
-          loadChallengeDays(challenge.id),
+        // Quem não entrou (ou pré-venda) vê só a vitrine e a
+        // videoaula de chamada liberada. Cronograma e títulos
+        // das aulas ficam fechados no banco até participar —
+        // gratuito entra na hora, pago após o pagamento confirmado.
+        const [preview, winnerRows] = await Promise.all([
+          loadChallengePreview(challenge.id).catch(() => null),
           winnersPromise,
         ]);
-        setDays(dayRows);
+        setDays([]);
+        setPreviewItem(preview);
         setWinners(winnerRows);
       }
     } catch (err) {
@@ -464,7 +471,7 @@ function ChallengeDetail({
     } finally {
       setLoading(false);
     }
-  }, [challenge.id, canViewContent, me.id, onError, hasPrize, ended]);
+  }, [challenge.id, canViewContent, startsInFuture, me.id, onError, hasPrize, ended]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
@@ -915,11 +922,25 @@ function ChallengeDetail({
         </section>
       )}
 
-      {loading ? <Loading inline /> : days.length === 0 ? (
-        <Empty title={startsInFuture ? "Conteúdo abre no início do desafio" : "Conteúdo em preparação"}>
-          <p>{startsInFuture && startsOnLabel
-            ? `Os dias com videoaulas, receitas e tarefas abrem em ${startsOnLabel}. Até lá, sua vaga fica garantida.`
-            : "A Movah ainda está montando os dias deste desafio."}</p>
+      {!loading && previewItem && (!canViewContent || startsInFuture) && (
+        <section className="card panel" aria-label="Aula liberada grátis">
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0 }}>Assista grátis: como vai ser</h2>
+            <span className="badge green">Aula liberada</span>
+          </div>
+          <p className="muted small">
+            Esta é a videoaula de chamada do desafio. O cronograma completo abre
+            {challenge.price_cents > 0 && !challenge.is_example
+              ? " depois que o pagamento for confirmado pela Movah."
+              : " assim que você entrar no desafio."}
+          </p>
+          <ChallengeItemCard item={previewItem} canCheckin={false} onToggle={() => undefined} />
+        </section>
+      )}
+
+      {loading ? <Loading inline /> : canViewContent && !startsInFuture && days.length === 0 ? (
+        <Empty title="Conteúdo em preparação">
+          <p>A Movah ainda está montando os dias deste desafio.</p>
         </Empty>
       ) : canViewContent && !startsInFuture ? (
         <CoursePlatform
@@ -954,19 +975,15 @@ function ChallengeDetail({
           }}
         />
       ) : (
-        [...days].sort((a, b) => a.day_number - b.day_number).map((day) => (
-          <section className="card panel" key={day.id}>
-            <h2 style={{ marginTop: 0 }}>Dia {day.day_number} — {day.title}</h2>
-            {day.description && <p className="muted">{day.description}</p>}
-            <p className="muted small">
-              <Icon name="lock" size={16} /> {startsInFuture && startsOnLabel
-                ? `As aulas deste dia abrem em ${startsOnLabel}, para quem estiver no desafio.`
-                : challenge.price_cents > 0 && !challenge.is_example
-                  ? "As aulas abrem depois que o pagamento for confirmado pela Movah."
-                  : "As aulas abrem assim que você entrar no desafio."}
-            </p>
-          </section>
-        ))
+        <section className="card panel">
+          <p className="muted small" style={{ margin: 0 }}>
+            <Icon name="lock" size={16} /> {startsInFuture && startsOnLabel
+              ? `O cronograma completo, com todas as aulas, abre em ${startsOnLabel}, para quem estiver no desafio.`
+              : challenge.price_cents > 0 && !challenge.is_example
+                ? "O cronograma completo, com todas as aulas, abre depois que o pagamento for confirmado pela Movah."
+                : "O cronograma completo, com todas as aulas, abre assim que você entrar no desafio."}
+          </p>
+        </section>
       )}
 
       {canViewContent && ranking.length > 0 && (

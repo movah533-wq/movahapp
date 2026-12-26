@@ -87,24 +87,7 @@ export async function loadChallengeContent(
   const ingredients = recipeIds.length
     ? await loadRecipeIngredients({ challengeItemIds: recipeIds }).catch(() => [])
     : [];
-  const urls = await signedUrls(
-    "program-media",
-    [
-      ...items.map((item) => item.video_path),
-      ...items.map((item) => item.video_cover_path),
-      ...items.map((item) => item.image_path),
-    ].filter((path) => path && !path.startsWith("examples/")),
-  );
-  const resolve = (path: string | null) =>
-    path?.startsWith("examples/") ? `/${path}` : path ? urls.get(path) ?? null : null;
-  const hydrated = items.map((item) => ({
-    ...item,
-    video_url: resolve(item.video_path),
-    video_cover_url: resolve(item.video_cover_path),
-    image_url: resolve(item.image_path),
-    done: done.has(item.id),
-    recipe_ingredients: ingredients.filter((row) => row.challenge_item_id === item.id),
-  }));
+  const hydrated = await hydrateChallengeItems(items, done, ingredients);
   return days.map((day) => ({
     ...day,
     items: hydrated.filter((item) => item.day_id === day.id),
@@ -179,4 +162,49 @@ export function challengeSpotsLabel(challenge: Challenge): string | null {
   );
   if (left === 0) return "Vagas acabaram";
   return left === 1 ? "Última vaga" : `${left} vagas restantes`;
+}
+
+async function hydrateChallengeItems(
+  items: ChallengeItem[],
+  done: Set<string> = new Set(),
+  ingredients: Awaited<ReturnType<typeof loadRecipeIngredients>> = [],
+): Promise<ChallengeItem[]> {
+  const urls = await signedUrls(
+    "program-media",
+    [
+      ...items.map((item) => item.video_path),
+      ...items.map((item) => item.video_cover_path),
+      ...items.map((item) => item.image_path),
+    ].filter((path) => path && !path.startsWith("examples/")),
+  );
+  const resolve = (path: string | null) =>
+    path?.startsWith("examples/") ? `/${path}` : path ? urls.get(path) ?? null : null;
+  return items.map((item) => ({
+    ...item,
+    video_url: resolve(item.video_path),
+    video_cover_url: resolve(item.video_cover_path),
+    image_url: resolve(item.image_path),
+    done: done.has(item.id),
+    recipe_ingredients: ingredients.filter((row) => row.challenge_item_id === item.id),
+  }));
+}
+
+/**
+ * A videoaula de chamada liberada antes de entrar: é a única
+ * aula que quem não participa enxerga (o banco trava o resto,
+ * inclusive os títulos dos dias). Nulo se ainda não houver.
+ */
+export async function loadChallengePreview(
+  challengeId: string,
+): Promise<ChallengeItem | null> {
+  const { data, error } = await getSupabase()
+    .from("challenge_items")
+    .select("*, challenge_days!inner(challenge_id)")
+    .eq("challenge_days.challenge_id", challengeId)
+    .eq("is_preview", true)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const [item] = await hydrateChallengeItems([data as ChallengeItem]);
+  return item ?? null;
 }

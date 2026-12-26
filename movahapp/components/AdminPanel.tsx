@@ -3699,7 +3699,7 @@ function AdminProgramContent({
         description: lesson.description,
         lesson_type: lesson.lesson_type,
         duration_seconds: lesson.duration_minutes ? Math.round(Number(lesson.duration_minutes) * 60) : null,
-        is_preview: lesson.is_preview,
+        is_preview: lesson.lesson_type === "video" && lesson.is_preview,
       };
 
       // Mídia sobe ANTES de criar/atualizar a aula: se o upload
@@ -3875,7 +3875,7 @@ function AdminProgramContent({
         const { error: lessonError } = await supabase.from("program_lessons").insert({
           id: newId, module_id: (data as ProgramModule).id, title: item.title,
           description: item.description, lesson_type: item.lesson_type,
-          duration_seconds: item.duration_seconds, is_preview: item.is_preview, position: index,
+          duration_seconds: item.duration_seconds, is_preview: false, position: index,
         });
         if (lessonError) throw lessonError;
         const c = content as LessonContent | null;
@@ -3902,7 +3902,7 @@ function AdminProgramContent({
       const { error } = await supabase.from("program_lessons").insert({
         id: newId, module_id: module.id, title: `${item.title} (cópia)`,
         description: item.description, lesson_type: item.lesson_type,
-        duration_seconds: item.duration_seconds, is_preview: item.is_preview,
+        duration_seconds: item.duration_seconds, is_preview: false,
         position: Math.max(-1, ...(module.lessons ?? []).map((row) => row.position)) + 1,
       });
       if (error) throw error;
@@ -3925,6 +3925,14 @@ function AdminProgramContent({
     window.setTimeout(() => {
       document.getElementById("admin-program-lesson-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 80);
+  }
+
+  async function setPreviewLesson(item: ProgramLesson) {
+    const { error } = await getSupabase().from("program_lessons")
+      .update({ is_preview: true }).eq("id", item.id);
+    if (error) { onError(errorMessage(error)); return; }
+    onNotice(`"${item.title}" é agora a aula liberada grátis (chamada) deste programa.`);
+    await load();
   }
 
   async function deleteLesson(item: ProgramLesson) {
@@ -4098,7 +4106,7 @@ function AdminProgramContent({
                     : (module.lessons ?? []).map((item, index) => (
                       <p key={item.id} className="muted small">
                         {moduleIndex + 1}.{index + 1} {item.title} · {lessonTypeLabelAdmin(item.lesson_type)}
-                        {item.is_preview ? " · prévia gratuita" : ""}
+                        {item.is_preview ? " · aula liberada grátis" : ""}
                       </p>
                     ))}
                 </div>
@@ -4163,12 +4171,15 @@ function AdminProgramContent({
                   <span className="grow">
                     <strong>Aula {moduleIndex + 1}.{lessonIndex + 1} · {item.title}</strong>
                     <span className="muted small" style={{ display: "block" }}>
-                      {lessonTypeLabelAdmin(item.lesson_type)}{item.is_preview ? " · prévia gratuita" : ""}
+                      {lessonTypeLabelAdmin(item.lesson_type)}{item.is_preview ? " · aula liberada grátis" : ""}
                       {item.duration_seconds ? ` · ${Math.round(item.duration_seconds / 60)} min` : ""}
                     </span>
                   </span>
                   <button className="btn secondary small" disabled={busy || lessonIndex === 0} onClick={() => void moveLesson(module, item, -1)}>↑</button>
                   <button className="btn secondary small" disabled={busy || lessonIndex === (module.lessons?.length ?? 1) - 1} onClick={() => void moveLesson(module, item, 1)}>↓</button>
+                  {item.lesson_type === "video" && !item.is_preview && (
+                    <button className="btn secondary small" disabled={busy} onClick={() => void setPreviewLesson(item)}>Liberar grátis</button>
+                  )}
                   <button className="btn secondary small" disabled={busy} onClick={() => void startEditLesson(item)}>Editar</button>
                   <button className="btn secondary small" disabled={busy} onClick={() => void duplicateLesson(module, item)}>Duplicar</button>
                   <button className="btn danger small" disabled={busy} onClick={() => void deleteLesson(item)}>Excluir</button>
@@ -4242,8 +4253,8 @@ function AdminProgramContent({
               <IngredientEditor value={ingredientRows} onChange={setIngredientRows} />
             )}
             <label className="checkbox">
-              <input type="checkbox" checked={lesson.is_preview} onChange={(e) => setLesson({ ...lesson, is_preview: e.target.checked })} />
-              Aula de prévia gratuita (qualquer pessoa pode assistir, sem comprar)
+              <input type="checkbox" checked={lesson.is_preview && lesson.lesson_type === "video"} disabled={lesson.lesson_type !== "video"} onChange={(e) => setLesson({ ...lesson, is_preview: e.target.checked })} />
+              Aula liberada grátis — vídeo de chamada que qualquer pessoa assiste antes de entrar (só uma por programa; marcar esta troca a anterior)
             </label>
             {optimizing && (
               <MediaOptimizeProgress

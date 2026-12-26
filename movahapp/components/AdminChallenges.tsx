@@ -913,7 +913,7 @@ function AdminChallengeContent({
   const [editingItem, setEditingItem] = useState<ChallengeItem | null>(null);
   const [itemForm, setItemForm] = useState({
     item_type: "video" as ChallengeItemType, title: "", body: "", ingredients: "", preparation: "",
-    youtube_link: "", duration_minutes: "",
+    youtube_link: "", duration_minutes: "", is_preview: false,
   });
   const [ingredientRows, setIngredientRows] = useState<IngredientDraft[]>([]);
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -1127,7 +1127,8 @@ function AdminChallengeContent({
       youtube_link: item.youtube_video_id
         ? `https://www.youtube.com/watch?v=${item.youtube_video_id}` : "",
       duration_minutes: item.duration_seconds ? String(item.duration_seconds / 60) : "",
-    } : { item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "" });
+      is_preview: Boolean(item.is_preview),
+    } : { item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "", is_preview: false });
     setIngredientRows((item?.recipe_ingredients ?? []).map((row) => ({
       name: row.name, quantity: row.quantity, unit: row.unit, section: row.section,
     })));
@@ -1187,6 +1188,7 @@ function AdminChallengeContent({
         youtube_channel: youtubeChannel,
         duration_seconds: itemForm.duration_minutes
           ? Math.round(Number(itemForm.duration_minutes) * 60) : null,
+        is_preview: itemForm.item_type === "video" && itemForm.is_preview,
         position: editingItem ? editingItem.position : (day?.items?.length ?? 0),
         updated_at: new Date().toISOString(),
       };
@@ -1226,7 +1228,7 @@ function AdminChallengeContent({
       setEditingItem(null);
       setIngredientRows([]);
       setYtInfo(null);
-      setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "" });
+      setItemForm({ item_type: "video", title: "", body: "", ingredients: "", preparation: "", youtube_link: "", duration_minutes: "", is_preview: false });
       setVideoFile(null);
       setVideoCover(null);
       setImageFile(null);
@@ -1357,6 +1359,14 @@ function AdminChallengeContent({
     } catch (err) { onError(errorMessage(err)); } finally { setBusy(false); }
   }
 
+  async function setPreviewItem(item: ChallengeItem) {
+    const { error } = await getSupabase().from("challenge_items")
+      .update({ is_preview: true }).eq("id", item.id);
+    if (error) { onError(errorMessage(error)); return; }
+    onNotice(`"${item.title}" é agora a aula liberada grátis (chamada) deste desafio.`);
+    await load();
+  }
+
   async function removeItem(item: ChallengeItem) {
     if (!window.confirm(`Excluir "${item.title}"?`)) return;
     const { error } = await getSupabase().from("challenge_items").delete().eq("id", item.id);
@@ -1396,7 +1406,9 @@ function AdminChallengeContent({
         <p className="muted small" style={{ margin: 0 }}>
           Monte do seu jeito, sem limite: crie quantos dias quiser e adicione aula atrás de
           aula colando o link do YouTube de cada uma. Para mudar a ordem, arraste pela
-          alça ⠿ ou use as setinhas ↑ ↓.
+          alça ⠿ ou use as setinhas ↑ ↓. Quem não entrou vê só a aula liberada grátis
+          (a primeira videoaula, ou a que você marcar em “Liberar grátis”); o cronograma
+          completo abre depois de participar.
         </p>
         <section className="card panel admin-quick-add">
           <h3>Adicionar aula pelo link do YouTube</h3>
@@ -1548,6 +1560,7 @@ function AdminChallengeContent({
                   <div className="grow">
                     <strong>{itemIndex + 1}. {item.title}</strong>{" "}
                     <span className="badge admin-ux-badge-type">{ITEM_LABEL[item.item_type]}</span>
+                    {item.is_preview && <span className="badge green">Aula liberada grátis</span>}
                     <div className="muted small">
                       {item.youtube_video_id ? `YouTube${item.youtube_channel ? ` · ${item.youtube_channel}` : ""}` : item.video_path ? "Com vídeo" : item.item_type === "video" ? "Sem vídeo ainda" : ""}
                       {item.image_path ? `${item.video_path ? " · " : ""}com foto` : ""}
@@ -1558,6 +1571,9 @@ function AdminChallengeContent({
                   <button type="button" className="btn secondary small"
                     disabled={busy || itemIndex === (day.items ?? []).length - 1}
                     aria-label={`Descer ${item.title}`} onClick={() => moveItem(day, item.id, 1)}>↓</button>
+                  {item.item_type === "video" && !item.is_preview && (
+                    <button type="button" className="btn secondary small" disabled={busy} onClick={() => void setPreviewItem(item)}>Liberar grátis</button>
+                  )}
                   <button type="button" className="btn secondary small" onClick={() => startEditItem(day, item)}>Editar</button>
                   <button type="button" className="btn secondary small" disabled={busy} onClick={() => void duplicateItem(day, item)}>Duplicar</button>
                   <button type="button" className="btn danger small" onClick={() => void removeItem(item)}>Excluir</button>
@@ -1641,6 +1657,11 @@ function AdminChallengeContent({
                   <label>Duração da aula (minutos, opcional)
                     <input type="number" min={0} step="0.5" value={itemForm.duration_minutes}
                       onChange={(e) => setItemForm({ ...itemForm, duration_minutes: e.target.value })} />
+                  </label>
+                  <label className="checkbox">
+                    <input type="checkbox" checked={itemForm.is_preview}
+                      onChange={(e) => setItemForm({ ...itemForm, is_preview: e.target.checked })} />
+                    Aula liberada grátis — vídeo de chamada que qualquer pessoa assiste antes de entrar (só uma por desafio; marcar esta troca a anterior)
                   </label>
                   <label>Ou envie o arquivo do vídeo
                     <input type="file" accept="video/*"
