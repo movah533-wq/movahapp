@@ -5646,7 +5646,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
             <iframe
               src={youTubeLessonEmbedUrl(content.youtube_video_id)}
               title={lesson.title}
-              allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+              allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen"
               allowFullScreen
               loading="lazy"
             />

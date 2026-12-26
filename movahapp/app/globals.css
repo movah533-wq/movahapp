@@ -8531,15 +8531,37 @@ html input[type="checkbox"]:disabled { cursor: not-allowed; }
   .admin-yt-preview img { width: 88px; }
 }
 
-/* Celular deitado: vídeo/música do YouTube toma a tela inteira
-   (videoaula, Podcasts e Rádio; Movah Play fica como está).
-   É só o tamanho do mesmo tocador mudando — nada remonta, então
-   não reinicia. Voltou pra vertical, volta ao tamanho normal.
-   Sem exigir pointer: coarse (nem todo aparelho reporta) e com
-   altura até 600px (celular grande deitado passa de 540px em
-   alguns navegadores). O manifesto usa orientation: any, senão
-   o app instalado nem gira. */
-@media (orientation: landscape) and (max-height: 600px) {
+/* Tela inteira de verdade no tocador incorporado (videoaula,
+   Podcasts e Rádio; Movah Play fica como está).
+   1) Botão de tela cheia do próprio YouTube: sem isto, o
+      aspect-ratio 16/9 + width 100% do iframe segurava a altura
+      e o vídeo abria no meio da tela, com faixa sobrando.
+   2) Celular deitado: o mesmo tocador toma a tela toda, sem
+      remontar (não reinicia); voltou pra vertical, volta ao normal. */
+.course-lesson-body iframe:fullscreen,
+.course-lesson-body video:fullscreen,
+.challenge-video:fullscreen,
+.audio-player-frame:fullscreen,
+.audio-player-frame iframe:fullscreen {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #000;
+}
+.audio-player-frame:fullscreen iframe {
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  border: 0;
+  display: block;
+}
+@media (orientation: landscape) and (max-height: 600px),
+       (orientation: landscape) and (pointer: coarse) and (max-width: 1024px) {
   .challenge-video,
   .course-lesson-body iframe,
   .course-lesson-body video,

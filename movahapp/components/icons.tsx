@@ -18,7 +18,7 @@ export type IconName =
   | "activity" | "droplet" | "flame" | "timer" | "reply" | "forward"
   | "list" | "printer" | "swap" | "headphones" | "music" | "mic"
   | "skipNext" | "skipPrev" | "trophy" | "moon" | "briefcase" | "badgeCheck"
-  | "game" | "crown" | "apple";
+  | "game" | "crown" | "apple" | "expand";
 
 const PATHS: Record<IconName, ReactNode> = {
   heart: <path d="M12 20.7C6.4 16.9 3 13.6 3 9.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 3.9c0 3.7-3.4 7-9 10.8Z" />,
@@ -100,6 +100,7 @@ const PATHS: Record<IconName, ReactNode> = {
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" /></>,
   skipNext: <><path d="m6 6 8 6-8 6Z" fill="currentColor" stroke="none" /><path d="M17.5 5.5v13" /></>,
   skipPrev: <><path d="m18 6-8 6 8 6Z" fill="currentColor" stroke="none" /><path d="M6.5 5.5v13" /></>,
+  expand: <path d="M8 3.5H3.5V8M16 3.5h4.5V8M8 20.5H3.5V16M16 20.5h4.5V16" />,
   moon: <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z" />,
   briefcase: <><rect x="3" y="8" width="18" height="12" rx="2.5" /><path d="M9 8V6a3 3 0 0 1 3-3h0a3 3 0 0 1 3 3v2M3 13h18" /></>,
   badgeCheck: <><path d="m12 3 1.9 1.7 2.5-.4.9 2.4 2.4.9-.4 2.5L21 12l-1.7 1.9.4 2.5-2.4.9-.9 2.4-2.5-.4L12 21l-1.9-1.7-2.5.4-.9-2.4-2.4-.9.4-2.5L3 12l1.7-1.9-.4-2.5 2.4-.9.9-2.4 2.5.4Z" /><path d="m9.3 12.3 1.9 1.9 3.6-3.9" /></>,

@@ -124,6 +124,7 @@ export default function AudioExperience({
   const pocketPointerRef = useRef<number | null>(null);
   const [progress, setProgress] = useState<{ current: number; duration: number }>({ current: 0, duration: 0 });
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const frameWrapRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(false);
   const playingRef = useRef(false);
   const wantPlayRef = useRef(false);
@@ -552,13 +553,14 @@ export default function AudioExperience({
 
   const player = current ? (
     <div className={active && !pocketOpen ? "audio-player card" : "audio-docked"}>
-      <div className="audio-player-frame">
+      <div className="audio-player-frame" ref={frameWrapRef}>
         <iframe
           key={current.id}
           ref={frameRef}
           src={youTubeEmbedUrl(current.youtube_video_id, { autoplay: playerAutoplay, muted })}
           title={current.title}
-          allow="autoplay; encrypted-media; picture-in-picture"
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
           onLoad={() => {
             readyRef.current = true;
@@ -618,6 +620,23 @@ export default function AudioExperience({
               if (value > 0) sendCommand("setVolume", [value]);
             }}
           />
+          <button
+            type="button"
+            className="round-icon-btn"
+            onClick={() => {
+              const el = frameWrapRef.current;
+              if (!el) return;
+              if (document.fullscreenElement) { void document.exitFullscreen().catch(() => undefined); return; }
+              void el.requestFullscreen?.().then(() => {
+                const orientation = window.screen?.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+                void orientation?.lock?.("landscape").catch(() => undefined);
+              }).catch(() => undefined);
+            }}
+            aria-label="Tela inteira"
+            title="Tela inteira"
+          >
+            <Icon name="expand" size={20} />
+          </button>
           <button
             type="button"
             className="round-icon-btn"
@@ -809,6 +828,7 @@ export default function AudioExperience({
             <Icon name="skipNext" size={18} />
           </button>
           {!pocketOpen && (
+          
           <button
             type="button"
             className="round-icon-btn"

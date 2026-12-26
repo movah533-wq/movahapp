@@ -1128,7 +1128,7 @@ function ChallengeItemCard({
             className="challenge-video"
             src={youTubeLessonEmbedUrl(item.youtube_video_id)}
             title={item.title}
-            allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+            allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen"
             allowFullScreen
             loading="lazy"
           />
