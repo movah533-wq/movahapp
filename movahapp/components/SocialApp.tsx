@@ -5359,7 +5359,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       // Sem acesso, só a videoaula de chamada liberada: o banco
       // não entrega módulos nem títulos das outras aulas até
       // participar (grátis entra na hora; pago, após a confirmação).
-      if (!enrolled && me.role !== "admin") {
+      if (!enrolled) {
         const { data: previewRow, error: previewError } = await supabase
           .from("program_lessons")
           .select("*, program_modules!inner(program_id)")
@@ -5456,7 +5456,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     } finally {
       setLoading(false);
     }
-  }, [me.id, me.role, enrolled, onError, program.id]);
+  }, [me.id, enrolled, onError, program.id]);
 
   // Busca de dados no Supabase ao montar/trocar dependências; setState ocorre após awaits.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -5605,6 +5605,9 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
       setCanReturn(Boolean((data as { can_return?: boolean } | null)?.can_return));
       setSelectedLesson(null);
       setContent(null);
+      setModules([]);
+      setRecipeIngredients({});
+      setPlatformLessonId(null);
       onNotice("Você saiu do programa. Seu progresso ficou guardado.");
     } catch (err) {
       onError(errorMessage(err));
@@ -5691,7 +5694,7 @@ function ProgramDetail({ me, program, onBack, onNotice, onError }: { me: Profile
     });
   }
 
-  const hasAccess = enrolled || me.role === "admin";
+  const hasAccess = enrolled;
   const shoppingScopes: ShoppingScope[] = [];
   if (hasAccess) {
     const recipeForList = (lesson: ProgramLesson): RecipeForList => ({

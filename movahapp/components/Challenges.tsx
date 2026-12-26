@@ -415,11 +415,16 @@ function ChallengeDetail({
   onOpenConversation: (conversationId: string) => void;
   onChanged: () => void;
 }) {
-  const isParticipant = challenge.my_status === "active";
-  const hasLeft = challenge.my_status === "left";
-  const canReturn = Boolean(challenge.my_can_return);
-  const isAdminPreview = !isParticipant && me.role === "admin";
-  const canViewContent = isParticipant || isAdminPreview;
+  // Sem prévia automática de admin na área do usuário: quem não
+  // está participando — inclusive o admin, e quem acabou de sair —
+  // vê só a vitrine e a aula liberada. Conferir tudo é no Admin.
+  const [statusOverride, setStatusOverride] = useState<string | null>(null);
+  const [canReturnOverride, setCanReturnOverride] = useState<boolean | null>(null);
+  const myStatus = statusOverride ?? challenge.my_status;
+  const isParticipant = myStatus === "active";
+  const hasLeft = myStatus === "left";
+  const canReturn = canReturnOverride ?? Boolean(challenge.my_can_return);
+  const canViewContent = isParticipant;
   const todayIso = new Date().toLocaleDateString("en-CA");
   const startsInFuture = Boolean(challenge.starts_on && challenge.starts_on > todayIso);
   const startsOnLabel = challenge.starts_on
@@ -518,6 +523,8 @@ function ChallengeDetail({
         target_challenge_id: challenge.id,
       });
       if (error) throw error;
+      setStatusOverride("active");
+      setCanReturnOverride(false);
       onNotice("Você entrou no desafio! Bom desafio pra você.");
       onChanged();
       const conversationId = (data as { conversation_id?: string } | null)?.conversation_id;
@@ -629,6 +636,15 @@ function ChallengeDetail({
         target_challenge_id: challenge.id,
       });
       if (error) throw error;
+      // Limpa já, sem esperar recarregar: nada do cronograma
+      // pode continuar na tela depois de sair.
+      setStatusOverride("left");
+      setCanReturnOverride(
+        challenge.my_source === "payment" || challenge.my_source === "admin",
+      );
+      setDays([]);
+      setRanking([]);
+      setSelectedLessonId(null);
       onNotice("Você saiu do desafio. Seu progresso ficou guardado.");
       onChanged();
     } catch (err) {
@@ -645,6 +661,8 @@ function ChallengeDetail({
         target_challenge_id: challenge.id,
       });
       if (error) throw error;
+      setStatusOverride("active");
+      setCanReturnOverride(false);
       onNotice("Você voltou ao desafio, sem pagar de novo. Seu progresso está aqui.");
       onChanged();
       const conversationId = (data as { conversation_id?: string } | null)?.conversation_id;
@@ -752,7 +770,6 @@ function ChallengeDetail({
             {challenge.is_example && <span className="badge">Exemplo</span>}
             {isParticipant && !challenge.is_example && <span className="badge green">Você está dentro</span>}
             {hasLeft && <span className="badge">Você saiu deste desafio</span>}
-            {isAdminPreview && <span className="badge">Prévia do admin — você não está participando</span>}
             {startsInFuture && startsOnLabel && <span className="badge">Pré-venda · começa em {startsOnLabel}</span>}
           </div>
           <h1 style={{ margin: 0 }}>{challenge.title}</h1>
@@ -788,35 +805,15 @@ function ChallengeDetail({
                 : " Você já pode garantir sua vaga agora; as videoaulas, receitas e tarefas abrem na data de início."}
             </div>
           )}
-          {isAdminPreview && (
+          {me.role === "admin" && !isParticipant && (
             <div className="notice" role="note">
-              Você está vendo o conteúdo como <strong>admin</strong>, sem participar do desafio:
-              por isso não há botão de marcar como feito aqui.
-              {challenge.price_cents === 0 && !challenge.is_example
-                ? " Se quiser participar de verdade, toque em Participar grátis abaixo."
-                : " Para entrar como participante, adicione sua conta em Admin → Desafios → Cronograma e aulas → participantes."}
+              Você está vendo como participante que ainda não entrou: só a aula liberada.
+              Pra conferir o cronograma inteiro, use o Admin.
             </div>
           )}
 
-          {challenge.is_example && me.role !== "admin" ? (
+          {challenge.is_example ? (
             <button className="btn" disabled>Exemplo — não está à venda</button>
-          ) : isAdminPreview ? (
-            <div className="list">
-              {challenge.price_cents === 0 && !challenge.is_example && (
-                <button className="btn" onClick={() => void joinFree()} disabled={busy || soldOut || me.is_suspended}>
-                  {busy ? "Entrando..." : soldOut ? "Vagas acabaram" : "Participar grátis (entrar de verdade)"}
-                </button>
-              )}
-              <ShoppingListLauncher
-                userId={me.id}
-                sourceType="challenge"
-                sourceId={challenge.id}
-                sourceTitle={challenge.title}
-                scopes={shoppingScopes}
-                onNotice={onNotice}
-                onError={onError}
-              />
-            </div>
           ) : ended && hasPrize && !isParticipant ? (
             <div className="notice" role="note">
               Este desafio já terminou e não aceita novas entradas.
