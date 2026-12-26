@@ -8530,3 +8530,32 @@ html input[type="checkbox"]:disabled { cursor: not-allowed; }
   .admin-quick-add .row .btn { flex: 1 1 100%; min-height: 48px; }
   .admin-yt-preview img { width: 88px; }
 }
+
+/* Celular deitado: vídeo/música do YouTube toma a tela inteira
+   (videoaula, Movah Play, Podcasts e Rádio). É só o tamanho do
+   mesmo tocador mudando — nada remonta, então não reinicia.
+   Voltou pra vertical, volta ao tamanho normal. */
+@media (orientation: landscape) and (max-height: 540px) and (pointer: coarse) {
+  .challenge-video,
+  .course-lesson-body iframe,
+  .course-lesson-body video,
+  .audio-player .audio-player-frame,
+  .reel-youtube.is-active {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100dvw !important;
+    height: 100dvh !important;
+    max-height: none !important;
+    aspect-ratio: auto !important;
+    border-radius: 0 !important;
+    z-index: 9999;
+    background: #000;
+  }
+  .audio-player .audio-player-frame iframe,
+  .reel-youtube.is-active .reel-youtube-frame {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+  }
+  .reel-youtube.is-active .reel-tap { position: fixed; inset: 0; z-index: 10000; }
+}

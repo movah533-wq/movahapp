@@ -1330,7 +1330,7 @@ function YouTubeReel({
   }, [onError, onPlayingChange, onProgress, active, paused, sendCommand, disableCaptions]);
 
   return (
-    <div className="reel-youtube">
+    <div className={`reel-youtube${active ? " is-active" : ""}`}>
       {/* Fundo borrado só no vídeo atual: blur em tela cheia de
           vários vizinhos pesava na memória do celular. */}
       {active && (
